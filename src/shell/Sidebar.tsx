@@ -9,6 +9,7 @@ import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import {
   activeEnvId,
   activeTab,
+  archiveModalTabId,
   clearProjectHistory,
   createScratchpadTab,
   deleteEndpointFromProject,
@@ -19,10 +20,12 @@ import {
   openEndpointTab,
   openResponseDiffWithHistory,
   project,
+  projectHubOpen,
   runCollectionAdvancedSuite,
   runnerBusy,
   runnerReport,
   saveSchemaModel,
+  scratchpadModalOpen,
   sidebarFilter,
   sidebarSection,
   type SidebarSection,
@@ -36,11 +39,18 @@ export function protocolBadgeStyle(kind?: ProtocolKind, method?: string): {
   if (kind === "aisse") return { label: "SSE", color: "#a855f7" };
   if (kind === "mcp") return { label: "MCP", color: "#ec4899" };
   if (kind === "grpc") return { label: "gRPC", color: "#06b6d4" };
-  const m = (method ?? "GET").toUpperCase();
+  const m = (method ?? "GET").trim().toUpperCase() || "GET";
+  if (m === "GET") return { label: "GET", color: "#22c55e" };
+  if (m === "HEAD") return { label: "HEAD", color: "#64748b" };
   if (m === "POST") return { label: "POST", color: "#f59e0b" };
-  if (m === "PUT" || m === "PATCH") return { label: m, color: "#3b82f6" };
+  if (m === "PUT") return { label: "PUT", color: "#3b82f6" };
   if (m === "DELETE") return { label: "DEL", color: "#ef4444" };
-  return { label: m, color: "#22c55e" };
+  if (m === "CONNECT") return { label: "CONN", color: "#06b6d4" };
+  if (m === "OPTIONS") return { label: "OPT", color: "#0ea5e9" };
+  if (m === "TRACE") return { label: "TRACE", color: "#14b8a6" };
+  if (m === "PATCH") return { label: "PATCH", color: "#8b5cf6" };
+  if (m === "QUERY") return { label: "QUERY", color: "#10b981" };
+  return { label: m.slice(0, 6), color: "#ec4899" };
 }
 
 export function AppSidebar() {
@@ -221,7 +231,7 @@ export function AppSidebar() {
                 <View class="flex-row gap-1">
                   <Button
                     testID="new-scratchpad-btn"
-                    onPress={() => createScratchpadTab("http")}
+                    onPress={() => scratchpadModalOpen.set(true)}
                     class="px-1.5 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
                   >
                     <Text class="text-[10px] text-secondary-foreground">⚡ 速调</Text>
@@ -243,7 +253,37 @@ export function AppSidebar() {
               />
             </View>
 
-            <Tree
+            <If
+              when={Boolean(project())}
+              else={
+                <View class="flex-1 p-3 items-center justify-center gap-2.5">
+                  <Text class="text-xs font-semibold text-foreground">当前未打开项目</Text>
+                  <Text class="text-[11px] text-muted-foreground">
+                    打开本地 YAML 项目目录，或直接使用多协议速调
+                  </Text>
+                  <View class="gap-1.5 w-full">
+                    <Button
+                      onPress={() => {
+                        archiveModalTabId.set(null);
+                        projectHubOpen.set(true);
+                      }}
+                      class="h-7 px-2.5 rounded bg-primary items-center justify-center"
+                    >
+                      <Text class="text-xs font-semibold text-primary-foreground">
+                        打开 / 新建项目
+                      </Text>
+                    </Button>
+                    <Button
+                      onPress={() => scratchpadModalOpen.set(true)}
+                      class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+                    >
+                      <Text class="text-xs text-secondary-foreground">⚡ 新建多协议速调</Text>
+                    </Button>
+                  </View>
+                </View>
+              }
+            >
+              <Tree
               class="flex-1"
               listClass="p-1.5 gap-0.5"
               items={treeModel().items}
@@ -384,6 +424,7 @@ export function AppSidebar() {
                 );
               }}
             />
+            </If>
           </View>
         </If>
 

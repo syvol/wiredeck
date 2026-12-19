@@ -368,7 +368,16 @@ pub fn import_openapi(root: &Path, spec_text: &str) -> Result<Vec<String>, Strin
                 let method_upper = method_key.to_ascii_uppercase();
                 if !matches!(
                     method_upper.as_str(),
-                    "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+                    "GET"
+                        | "HEAD"
+                        | "POST"
+                        | "PUT"
+                        | "DELETE"
+                        | "CONNECT"
+                        | "OPTIONS"
+                        | "TRACE"
+                        | "PATCH"
+                        | "QUERY"
                 ) {
                     continue;
                 }
@@ -554,10 +563,22 @@ pub fn generate_code(
         }
         "rust" => {
             let mut out = String::from("let client = reqwest::Client::new();\n");
-            out.push_str(&format!(
-                "let res = client.{}(\"{url}\")\n",
-                endpoint.method.to_ascii_lowercase()
-            ));
+            let m_lower = endpoint.method.trim().to_ascii_lowercase();
+            let m_upper = if endpoint.method.trim().is_empty() {
+                "GET".to_owned()
+            } else {
+                endpoint.method.trim().to_ascii_uppercase()
+            };
+            if matches!(
+                m_lower.as_str(),
+                "get" | "post" | "put" | "patch" | "delete" | "head"
+            ) {
+                out.push_str(&format!("let res = client.{m_lower}(\"{url}\")\n"));
+            } else {
+                out.push_str(&format!(
+                    "let res = client.request(reqwest::Method::from_bytes(b\"{m_upper}\")?, \"{url}\")\n"
+                ));
+            }
             for (k, v) in &headers {
                 out.push_str(&format!("    .header(\"{k}\", \"{}\")\n", v.replace('"', "\\\"")));
             }

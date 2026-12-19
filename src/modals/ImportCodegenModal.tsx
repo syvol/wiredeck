@@ -9,6 +9,7 @@ import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import {
   createEndpointInProject,
+  createScratchpadTab,
   importCurlCommand,
   importMcpServersJson,
   importModalOpen,
@@ -19,6 +20,7 @@ import {
   newEndpointModalOpen,
   notify,
   project,
+  scratchpadModalOpen,
 } from "../state/store";
 
 export function ImportExportModal() {
@@ -338,6 +340,127 @@ export function NewEndpointModal() {
           <Text class="text-xs font-semibold text-primary-foreground">创建接口</Text>
         </Button>
       </View>
+      </View>
+    </Dialog>
+  );
+}
+
+const SCRATCHPAD_PROTOCOLS: {
+  kind: ProtocolKind;
+  badge: string;
+  color: string;
+  title: string;
+  desc: string;
+}[] = [
+  {
+    kind: "http",
+    badge: "HTTP",
+    color: "#22c55e",
+    title: "HTTP / REST / GraphQL",
+    desc: "支持全量 MDN 方法、自定义 Method、五段耗时瀑布图与契约偏离检测",
+  },
+  {
+    kind: "ws",
+    badge: "WS",
+    color: "#0ea5e9",
+    title: "WebSocket 全双工长连接",
+    desc: "自定义握手头、自动心跳保活、预设消息包与实时帧时间线",
+  },
+  {
+    kind: "aisse",
+    badge: "SSE",
+    color: "#a855f7",
+    title: "AI SSE 流式推理 & Agent",
+    desc: "实时观测 Thinking 思考链、Markdown 增量流、TTFT/TPS 与 MCP Tool 联调",
+  },
+  {
+    kind: "mcp",
+    badge: "MCP",
+    color: "#ec4899",
+    title: "MCP Server 工具联调",
+    desc: "支持 Streamable HTTP / SSE / Stdio 传输、Tools 探测与 JSON-RPC 抓包",
+  },
+  {
+    kind: "grpc",
+    badge: "gRPC",
+    color: "#06b6d4",
+    title: "gRPC / Protobuf 调用",
+    desc: "免 protoc 直接解析 .proto 或 Server Reflection，支持 Unary 与双向流",
+  },
+];
+
+export function NewScratchpadModal() {
+  return (
+    <Dialog
+      open={scratchpadModalOpen()}
+      animation="fade"
+      onOpenChange={(e) => {
+        if (!e.open) scratchpadModalOpen.set(false);
+      }}
+      backdropClass="bg-black/60"
+      class="w-full h-full items-center justify-center p-12"
+      style={{ pointerEvents: "box-none" }}
+    >
+      <View
+        testID="new-scratchpad-dialog"
+        style={{ pointerEvents: "auto" }}
+        class="w-[500px] max-w-[92%] bg-card border border-border rounded-xl shadow-2xl p-4 gap-3"
+      >
+        <View class="flex-row items-center justify-between gap-2">
+          <View class="gap-0.5 flex-1 min-w-0">
+            <Text class="text-sm font-bold text-foreground">
+              新建多协议速调请求 (Scratchpad)
+            </Text>
+            <Text class="text-[11px] text-muted-foreground">
+              选择协议立即开始零负担调试，随时可一键归档为项目 YAML 接口
+            </Text>
+          </View>
+          <Button
+            testID="scratchpad-modal-close-btn"
+            onPress={() => scratchpadModalOpen.set(false)}
+            class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
+          >
+            <Text class="text-xs text-secondary-foreground">关闭</Text>
+          </Button>
+        </View>
+
+        <View class="gap-1.5">
+          {SCRATCHPAD_PROTOCOLS.map((item) => (
+            <Button
+              testID={`scratchpad-pick-${item.kind}`}
+              onPress={() => {
+                createScratchpadTab(item.kind);
+                scratchpadModalOpen.set(false);
+              }}
+              class="p-2.5 rounded-lg bg-background border border-border hover:border-primary/60 hover:bg-accent/50 flex-row items-center gap-3"
+            >
+              <View
+                style={{
+                  backgroundColor: `${item.color}22`,
+                  borderColor: `${item.color}66`,
+                  borderWidth: 1,
+                }}
+                class="w-12 py-1 rounded items-center justify-center shrink-0"
+              >
+                <Text
+                  style={{ color: item.color }}
+                  class="text-[11px] font-bold font-mono"
+                >
+                  {item.badge}
+                </Text>
+              </View>
+              <View class="flex-1 min-w-0 gap-0.5">
+                <Text class="text-xs font-semibold text-foreground">
+                  {item.title}
+                </Text>
+                <Text class="text-[11px] text-muted-foreground line-clamp-1">
+                  {item.desc}
+                </Text>
+              </View>
+              <Text class="text-xs text-muted-foreground shrink-0">→</Text>
+            </Button>
+          ))}
+        </View>
       </View>
     </Dialog>
   );

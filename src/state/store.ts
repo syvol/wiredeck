@@ -114,6 +114,8 @@ export const importModalTab = signal<
 >("curl");
 export const newEndpointModalOpen = signal<boolean>(false);
 export const newEndpointDefaultFolder = signal<string>("collections/order");
+export const scratchpadModalOpen = signal<boolean>(false);
+export const closeConfirmKind = signal<"project" | "app" | null>(null);
 export const diffModal = signal<DiffModalState>({
   open: false,
   title: "",
@@ -311,6 +313,35 @@ export async function createNewProjectAt(rootPath: string, name: string) {
   }
 }
 
+export function closeCurrentProject() {
+  closeAllStreams();
+  batch(() => {
+    openTabs.set([]);
+    activeTabId.set("");
+    splitRightTabId.set(null);
+    project.set(null);
+    historyEntries.set([]);
+    runnerReport.set(null);
+    closeConfirmKind.set(null);
+  });
+  notify("已关闭当前项目", "info");
+}
+
+export function handleProgressiveClose() {
+  if (closeConfirmKind() !== null) return;
+  const tabs = openTabs();
+  if (tabs.length > 0) {
+    const cur = activeTab() ?? tabs[tabs.length - 1];
+    if (cur) closeTab(cur.id);
+    return;
+  }
+  if (project() !== null) {
+    closeConfirmKind.set("project");
+    return;
+  }
+  closeConfirmKind.set("app");
+}
+
 export async function switchEnvironment(envId: string) {
   const p = project();
   activeEnvId.set(envId);
@@ -447,16 +478,18 @@ export function createScratchpadTab(kind: ProtocolKind = "http", initialDoc?: En
         kind,
         name: `Scratchpad ${kind.toUpperCase()}`,
         status: "developing",
-        service: "",
         method: kind === "aisse" ? "POST" : kind === "http" ? "GET" : kind.toUpperCase(),
+        service: kind === "grpc" ? "order_grpc" : "",
         path:
           kind === "ws"
             ? "wss://echo.websocket.events"
             : kind === "aisse"
               ? "https://api.openai.com/v1/chat/completions"
-              : kind === "grpc"
-                ? "127.0.0.1:50051"
-                : "https://httpbin.org/get",
+              : kind === "mcp"
+                ? "http://127.0.0.1:3001/mcp"
+                : kind === "grpc"
+                  ? "order/v1/order.proto"
+                  : "https://httpbin.org/get",
         bodyType: "json",
         body:
           kind === "aisse"
@@ -469,7 +502,11 @@ export function createScratchpadTab(kind: ProtocolKind = "http", initialDoc?: En
                 null,
                 2,
               )
-            : "",
+            : kind === "ws"
+              ? '{\n  "ping": "hello"\n}'
+              : kind === "grpc"
+                ? "{\n  \n}"
+                : "",
         headers: [],
         query: [],
         aiAdapter: "openai-chat",

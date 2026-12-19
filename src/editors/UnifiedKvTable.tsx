@@ -1,9 +1,10 @@
 //! Mode-aware unified KV Parameter table:
-//! - Blended mode (`showDocMeta = true`): renders Debug columns (`✓`, `Key`, `Value` with automatic `<Select>` for enum params)
+//! - Blended mode (`showDocMeta = true`): renders Debug columns (`✓`, `Key`, `Value` with automatic `<Select>` for enum params + custom value override)
 //!   side-by-side with Spec documentation columns (`类型/必填`, `说明与枚举`).
 //! - Zen Debug / Split-Right mode (`showDocMeta = false`): compact Key/Value editor only.
+//! - Prominent top/empty/inline `+ 添加` actions and `批量编辑` (`key: value`) for effortless custom Query/Header authoring.
 
-import { Scroll, Text, View } from "nsh";
+import { Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Input } from "nsh/base";
 import type { KvParam } from "wiredeck-native";
 import { AppSelect } from "./AppSelect";
@@ -14,10 +15,16 @@ export interface UnifiedKvTableProps {
   keyPlaceholder?: string;
   valuePlaceholder?: string;
   emptyLabel?: string;
+  addLabel?: string;
+  testIDPrefix?: string;
   onChange: (nextRows: KvParam[], editedSpecMeta: boolean) => void;
 }
 
 export function UnifiedKvTable(props: UnifiedKvTableProps) {
+  const bulkMode = signal(false);
+  const bulkText = signal("");
+  const customEnumRows = signal<Record<number, boolean>>({});
+
   const updateRow = (
     idx: number,
     patch: Partial<KvParam>,
@@ -35,6 +42,9 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
   };
 
   const addRow = () => {
+    if (bulkMode()) {
+      bulkMode.set(false);
+    }
     const next: KvParam[] = [
       ...props.rows(),
       {
@@ -51,11 +61,69 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
     props.onChange(next, false);
   };
 
+  const openBulkEditor = () => {
+    const lines = props.rows().map((r) => {
+      const prefix = r.enabled === false ? "# " : "";
+      return `${prefix}${r.key ?? ""}: ${r.value ?? ""}`;
+    });
+    bulkText.set(lines.join("\n"));
+    bulkMode.set(true);
+  };
+
+  const applyBulkEditor = () => {
+    const existingByKey = new Map<string, KvParam>();
+    for (const r of props.rows()) {
+      if (r.key) existingByKey.set(r.key, r);
+    }
+    const parsed: KvParam[] = [];
+    for (const rawLine of bulkText().split("\n")) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      let enabled = true;
+      let line = trimmed;
+      if (line.startsWith("#")) {
+        enabled = false;
+        line = line.slice(1).trim();
+      }
+      if (!line) continue;
+      const colonIdx = line.indexOf(":");
+      const eqIdx = line.indexOf("=");
+      const sepIdx =
+        colonIdx >= 0 && eqIdx >= 0
+          ? Math.min(colonIdx, eqIdx)
+          : colonIdx >= 0
+            ? colonIdx
+            : eqIdx;
+      const key = (sepIdx >= 0 ? line.slice(0, sepIdx) : line).trim();
+      const value = (sepIdx >= 0 ? line.slice(sepIdx + 1) : "").trim();
+      if (!key) continue;
+      const prev = existingByKey.get(key);
+      parsed.push(
+        prev
+          ? { ...prev, key, value, enabled }
+          : {
+              key,
+              value,
+              enabled,
+              paramType: "string",
+              required: false,
+              description: "",
+              example: "",
+              enumValues: [],
+            },
+      );
+    }
+    props.onChange(parsed, false);
+    bulkMode.set(false);
+  };
+
+  const addButtonLabel = () => props.addLabel ?? "+ 添加参数";
+
   return (
     <View class="flex-1 flex-col bg-card border border-border rounded-md overflow-hidden">
-      {/* Header Row */}
-      <View class="flex-row items-center bg-muted/60 border-b border-border px-2 py-1.5 gap-2">
-        <View class="w-6 items-center">
+      {/* Header Row with Always-Visible Bulk Edit + Add Custom Parameter Actions */}
+      <View class="flex-row items-center bg-muted/60 border-b border-border px-2 py-1 gap-2">
+        <View class="w-6 items-center shrink-0">
           <Text class="text-[11px] font-semibold text-muted-foreground">✓</Text>
         </View>
         <View class="flex-1 min-w-28">
@@ -64,166 +132,273 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
         <View class="flex-1 min-w-36">
           <Text class="text-[11px] font-semibold text-muted-foreground">调试值 (Value)</Text>
         </View>
-        <If when={props.showDocMeta()}>
-          <View class="w-28">
+        <If when={props.showDocMeta() && !bulkMode()}>
+          <View class="w-28 shrink-0">
             <Text class="text-[11px] font-semibold text-muted-foreground">类型 / 必填</Text>
           </View>
-          <View class="flex-1 min-w-40">
-            <Text class="text-[11px] font-semibold text-muted-foreground">文档说明与枚举 (Spec)</Text>
+          <View class="flex-1 min-w-32">
+            <Text class="text-[11px] font-semibold text-muted-foreground">文档说明与枚举</Text>
           </View>
         </If>
-        <View class="w-7" />
+        <View class="flex-row items-center gap-1 shrink-0">
+          <Button
+            testID={props.testIDPrefix ? `${props.testIDPrefix}-bulk-btn` : undefined}
+            onPress={() => (bulkMode() ? applyBulkEditor() : openBulkEditor())}
+            class={
+              bulkMode()
+                ? "px-2 py-0.5 rounded bg-primary items-center justify-center"
+                : "px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+            }
+          >
+            <Text
+              class={
+                bulkMode()
+                  ? "text-[10px] font-semibold text-primary-foreground"
+                  : "text-[10px] text-secondary-foreground"
+              }
+            >
+              {bulkMode() ? "应用表格" : "批量编辑"}
+            </Text>
+          </Button>
+          <Button
+            testID={props.testIDPrefix ? `${props.testIDPrefix}-add-btn` : undefined}
+            onPress={addRow}
+            class="px-2 py-0.5 rounded bg-primary/15 hover:bg-primary/25 border border-primary/40 items-center justify-center"
+          >
+            <Text class="text-[10px] font-semibold text-primary">{addButtonLabel()}</Text>
+          </Button>
+        </View>
       </View>
 
-      <Scroll class="flex-1">
-        <If
-          when={props.rows().length > 0}
-          else={
-            <View class="px-3 py-4 items-center justify-center">
-              <Text class="text-xs text-muted-foreground">
-                {props.emptyLabel ?? "暂无参数，点击下方添加"}
+      <If
+        when={!bulkMode()}
+        else={
+          <View class="flex-1 flex-col p-2 gap-1.5 min-h-0">
+            <Input
+              multiline={true}
+              value={bulkText()}
+              placeholder={"每行一组 key: value（以 # 开头表示禁用该行）\n例如：\nX-Trace-Id: {{$uuid}}\nchannel: web"}
+              onChange={(e) => bulkText.set(e.value)}
+              class="flex-1 p-2 text-xs font-mono bg-background text-foreground border border-input rounded"
+            />
+            <View class="flex-row items-center justify-between gap-2">
+              <Text class="text-[10px] text-muted-foreground">
+                支持 `key: value` 或 `key=value`，以 `#` 开头保留为禁用项
               </Text>
-            </View>
-          }
-        >
-          <Each of={props.rows()} key="index">
-            {(row, idx) => (
-              <View class="flex-row items-center border-b border-border/60 px-2 py-1 gap-2">
-                <View class="w-6 items-center justify-center">
-                  <Checkbox
-                    checked={row().enabled ?? true}
-                    onChange={(e) => updateRow(idx(), { enabled: e.checked }, false)}
-                    class="items-center justify-center"
-                    indicatorClass="size-4 rounded border border-input bg-background checked:bg-primary checked:border-primary items-center justify-center"
-                    indicator={
-                      <If when={row().enabled ?? true}>
-                        <Text class="text-[10px] font-bold text-primary-foreground">✓</Text>
-                      </If>
-                    }
-                  />
-                </View>
-
-                <View class="flex-1 min-w-28">
-                  <Input
-                    value={row().key ?? ""}
-                    placeholder={props.keyPlaceholder ?? "key"}
-                    onChange={(e) => updateRow(idx(), { key: e.value }, false)}
-                    class="h-7 px-2 text-xs font-mono text-foreground bg-background border border-border rounded"
-                  />
-                </View>
-
-                <View class="flex-1 min-w-36">
-                  <If
-                    when={(row().enumValues ?? []).length > 0}
-                    else={
-                      <Input
-                        value={row().value ?? ""}
-                        placeholder={row().example || props.valuePlaceholder || "{{var}}"}
-                        onChange={(e) => updateRow(idx(), { value: e.value }, false)}
-                        class="h-7 px-2 text-xs font-mono text-foreground bg-background border border-border rounded"
-                      />
-                    }
-                  >
-                    <AppSelect
-                      value={row().value || null}
-                      options={(row().enumValues ?? []).map((v) => ({ value: v, title: v }))}
-                      onChange={(val) => {
-                        if (val !== null) updateRow(idx(), { value: val }, false);
-                      }}
-                      popupClass="min-w-40"
-                      trigger={
-                        <View class="h-7 px-2 flex-row items-center justify-between bg-background border border-primary/50 hover:bg-accent/50 rounded">
-                          <Text class="text-xs font-mono text-foreground line-clamp-1">
-                            {row().value || row().enumValues?.[0] || "选择枚举"}
-                          </Text>
-                          <Text class="text-xs text-muted-foreground shrink-0">▾</Text>
-                        </View>
-                      }
-                    />
-                  </If>
-                </View>
-
-                <If when={props.showDocMeta()}>
-                  <View class="w-28 flex-row items-center gap-1">
-                    <AppSelect
-                      value={row().paramType || "string"}
-                      options={[
-                        { value: "string", title: "string" },
-                        { value: "integer", title: "integer" },
-                        { value: "number", title: "number" },
-                        { value: "boolean", title: "boolean" },
-                        { value: "enum", title: "enum" },
-                      ]}
-                      onChange={(val) => {
-                        if (val) updateRow(idx(), { paramType: val }, true);
-                      }}
-                      popupClass="min-w-32"
-                      trigger={
-                        <View class="h-7 px-1.5 flex-row items-center gap-1 bg-muted/60 hover:bg-accent border border-border rounded">
-                          <Text class="text-[11px] font-mono text-foreground">
-                            {row().paramType || "string"}
-                          </Text>
-                          <Text class="text-[10px] text-muted-foreground">▾</Text>
-                        </View>
-                      }
-                    />
-                    <Button
-                      onPress={() => updateRow(idx(), { required: !(row().required ?? false) }, true)}
-                      class={
-                        row().required
-                          ? "h-6 px-1.5 rounded bg-destructive/15 border border-destructive/40 items-center justify-center"
-                          : "h-6 px-1.5 rounded bg-muted border border-border items-center justify-center"
-                      }
-                    >
-                      <Text
-                        class={
-                          row().required
-                            ? "text-[10px] font-semibold text-destructive"
-                            : "text-[10px] text-muted-foreground"
-                        }
-                      >
-                        {row().required ? "*必填" : "选填"}
-                      </Text>
-                    </Button>
-                  </View>
-
-                  <View class="flex-1 min-w-40">
-                    <Input
-                      value={row().description ?? ""}
-                      placeholder="字段说明 / 业务约束"
-                      onChange={(e) => updateRow(idx(), { description: e.value }, true)}
-                      class="h-7 px-2 text-xs text-muted-foreground bg-background/70 border border-border/70 rounded"
-                    />
-                  </View>
-                </If>
-
-                <View class="w-7 items-center justify-center">
-                  <Button
-                    onPress={() => removeRow(idx())}
-                    class="size-6 rounded hover:bg-destructive/15 items-center justify-center"
-                  >
-                    <Text class="text-xs text-muted-foreground">×</Text>
-                  </Button>
-                </View>
+              <View class="flex-row items-center gap-1.5 shrink-0">
+                <Button
+                  onPress={() => bulkMode.set(false)}
+                  class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border"
+                >
+                  <Text class="text-[11px] text-secondary-foreground">取消</Text>
+                </Button>
+                <Button
+                  onPress={applyBulkEditor}
+                  class="px-3 py-1 rounded bg-primary"
+                >
+                  <Text class="text-[11px] font-semibold text-primary-foreground">应用到表格</Text>
+                </Button>
               </View>
-            )}
-          </Each>
-        </If>
-      </Scroll>
+            </View>
+          </View>
+        }
+      >
+        <Scroll class="flex-1">
+          <If
+            when={props.rows().length > 0}
+            else={
+              <View class="px-3 py-6 items-center justify-center gap-2.5">
+                <Text class="text-xs text-muted-foreground">
+                  {props.emptyLabel ?? "暂无参数"}
+                </Text>
+                <Button
+                  testID={props.testIDPrefix ? `${props.testIDPrefix}-empty-add-btn` : undefined}
+                  onPress={addRow}
+                  class="px-3 py-1.5 rounded-md bg-primary/15 hover:bg-primary/25 border border-primary/40 items-center justify-center"
+                >
+                  <Text class="text-xs font-semibold text-primary">{addButtonLabel()}</Text>
+                </Button>
+              </View>
+            }
+          >
+            <View>
+              <Each of={props.rows()} key="index">
+                {(row, idx) => {
+                  const hasEnums = () => (row().enumValues ?? []).length > 0;
+                  const useCustomVal = () => Boolean(customEnumRows()[idx()]);
+                  return (
+                    <View class="flex-row items-center border-b border-border/60 px-2 py-1 gap-2">
+                      <View class="w-6 items-center justify-center shrink-0">
+                        <Checkbox
+                          checked={row().enabled ?? true}
+                          onChange={(e) => updateRow(idx(), { enabled: e.checked }, false)}
+                          class="items-center justify-center"
+                          indicatorClass="size-4 rounded border border-input bg-background checked:bg-primary checked:border-primary items-center justify-center"
+                          indicator={
+                            <If when={row().enabled ?? true}>
+                              <Text class="text-[10px] font-bold text-primary-foreground">✓</Text>
+                            </If>
+                          }
+                        />
+                      </View>
 
-      <View class="flex-row items-center justify-between px-2 py-1 bg-muted/30 border-t border-border">
-        <Button
-          onPress={addRow}
-          class="px-2 py-1 rounded bg-secondary hover:bg-accent border border-border"
-        >
-          <Text class="text-[11px] font-medium text-secondary-foreground">+ 添加参数</Text>
-        </Button>
+                      <View class="flex-1 min-w-28">
+                        <Input
+                          testID={
+                            props.testIDPrefix
+                              ? `${props.testIDPrefix}-key-${idx()}`
+                              : undefined
+                          }
+                          value={row().key ?? ""}
+                          placeholder={props.keyPlaceholder ?? "key"}
+                          onChange={(e) => updateRow(idx(), { key: e.value }, false)}
+                          class="h-7 px-2 text-xs font-mono text-foreground bg-background border border-border rounded"
+                        />
+                      </View>
+
+                      <View class="flex-1 min-w-36 flex-row items-center gap-1">
+                        <If
+                          when={hasEnums() && !useCustomVal()}
+                          else={
+                            <Input
+                              testID={
+                                props.testIDPrefix
+                                  ? `${props.testIDPrefix}-val-${idx()}`
+                                  : undefined
+                              }
+                              value={row().value ?? ""}
+                              placeholder={row().example || props.valuePlaceholder || "{{var}}"}
+                              onChange={(e) => updateRow(idx(), { value: e.value }, false)}
+                              class="flex-1 h-7 px-2 text-xs font-mono text-foreground bg-background border border-border rounded"
+                            />
+                          }
+                        >
+                          <View class="flex-1 min-w-0">
+                            <AppSelect
+                              value={row().value || null}
+                              options={(row().enumValues ?? []).map((v) => ({ value: v, title: v }))}
+                              onChange={(val) => {
+                                if (val !== null) updateRow(idx(), { value: val }, false);
+                              }}
+                              popupClass="min-w-40"
+                              trigger={
+                                <View class="h-7 px-2 flex-row items-center justify-between bg-background border border-primary/50 hover:bg-accent/50 rounded">
+                                  <Text class="text-xs font-mono text-foreground line-clamp-1">
+                                    {row().value || row().enumValues?.[0] || "选择枚举"}
+                                  </Text>
+                                  <Text class="text-xs text-muted-foreground shrink-0">▾</Text>
+                                </View>
+                              }
+                            />
+                          </View>
+                        </If>
+                        <If when={hasEnums()}>
+                          <Button
+                            onPress={() => {
+                              const i = idx();
+                              customEnumRows.update((prev) => ({ ...prev, [i]: !prev[i] }));
+                            }}
+                            class="h-7 px-1.5 rounded bg-muted hover:bg-accent border border-border items-center justify-center shrink-0"
+                          >
+                            <Text class="text-[10px] text-muted-foreground">
+                              {useCustomVal() ? "枚举" : "自定义"}
+                            </Text>
+                          </Button>
+                        </If>
+                      </View>
+
+                      <If when={props.showDocMeta()}>
+                        <View class="w-28 flex-row items-center gap-1 shrink-0">
+                          <AppSelect
+                            value={row().paramType || "string"}
+                            options={[
+                              { value: "string", title: "string" },
+                              { value: "integer", title: "integer" },
+                              { value: "number", title: "number" },
+                              { value: "boolean", title: "boolean" },
+                              { value: "enum", title: "enum" },
+                            ]}
+                            onChange={(val) => {
+                              if (val) updateRow(idx(), { paramType: val }, true);
+                            }}
+                            popupClass="min-w-32"
+                            trigger={
+                              <View class="h-7 px-1.5 flex-row items-center gap-1 bg-muted/60 hover:bg-accent border border-border rounded">
+                                <Text class="text-[11px] font-mono text-foreground">
+                                  {row().paramType || "string"}
+                                </Text>
+                                <Text class="text-[10px] text-muted-foreground">▾</Text>
+                              </View>
+                            }
+                          />
+                          <Button
+                            onPress={() =>
+                              updateRow(idx(), { required: !(row().required ?? false) }, true)
+                            }
+                            class={
+                              row().required
+                                ? "h-6 px-1.5 rounded bg-destructive/15 border border-destructive/40 items-center justify-center"
+                                : "h-6 px-1.5 rounded bg-muted border border-border items-center justify-center"
+                            }
+                          >
+                            <Text
+                              class={
+                                row().required
+                                  ? "text-[10px] font-semibold text-destructive"
+                                  : "text-[10px] text-muted-foreground"
+                              }
+                            >
+                              {row().required ? "*必填" : "选填"}
+                            </Text>
+                          </Button>
+                        </View>
+
+                        <View class="flex-1 min-w-32">
+                          <Input
+                            value={row().description ?? ""}
+                            placeholder="字段说明 / 业务约束"
+                            onChange={(e) => updateRow(idx(), { description: e.value }, true)}
+                            class="h-7 px-2 text-xs text-muted-foreground bg-background/70 border border-border/70 rounded"
+                          />
+                        </View>
+                      </If>
+
+                      <View class="w-7 items-center justify-center shrink-0">
+                        <Button
+                          onPress={() => removeRow(idx())}
+                          class="size-6 rounded hover:bg-destructive/15 items-center justify-center"
+                        >
+                          <Text class="text-xs text-muted-foreground">×</Text>
+                        </Button>
+                      </View>
+                    </View>
+                  );
+                }}
+              </Each>
+
+              {/* Inline Row Appender directly beneath existing rows */}
+              <View class="px-2 py-1.5">
+                <Button
+                  onPress={addRow}
+                  class="h-7 px-2.5 rounded border border-dashed border-border hover:border-primary/50 hover:bg-accent/40 flex-row items-center justify-center"
+                >
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    + 添加一行自定义参数
+                  </Text>
+                </Button>
+              </View>
+            </View>
+          </If>
+        </Scroll>
+
         <If when={props.showDocMeta()}>
-          <Text class="text-[10px] text-muted-foreground">
-            修改 Value 仅存本地草稿 · 修改类型/说明将标记为文档 Spec 变更
-          </Text>
+          <View class="flex-row items-center justify-end px-2.5 py-1 bg-muted/30 border-t border-border">
+            <Text class="text-[10px] text-muted-foreground">
+              修改 Value 仅存本地草稿 · 修改类型/说明将标记为文档 Spec 变更
+            </Text>
+          </View>
         </If>
-      </View>
+      </If>
     </View>
   );
 }

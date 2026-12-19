@@ -253,7 +253,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
       <ResizablePanelGroup
         axis="vertical"
         class="flex-1 min-h-0"
-        handleClass="bg-border group-hover:bg-primary"
+        handleClass="bg-transparent hover:bg-primary/40"
       >
         <ResizablePanel size={250} minSize={130} class="flex-col min-h-0 overflow-hidden gap-1.5 pb-1.5">
           <View class="flex-row items-center justify-between border-b border-border pb-1">
@@ -314,6 +314,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
               showDocMeta={props.showDocMeta}
               keyPlaceholder="authorization"
               emptyLabel="无 gRPC Initial Metadata"
+              addLabel="+ 添加 Metadata"
               onChange={(rows, isSpec) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, headers: rows }), isSpec)
               }

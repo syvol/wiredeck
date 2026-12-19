@@ -147,6 +147,7 @@ export function WsPanel(props: WsPanelProps) {
             rows={() => props.tab().endpoint.headers ?? []}
             showDocMeta={props.showDocMeta}
             emptyLabel="无自定义握手头"
+            addLabel="+ 添加握手 Header"
             onChange={(rows, isSpec) =>
               updateTabDraft(props.tab().id, (ep) => ({ ...ep, headers: rows }), isSpec)
             }

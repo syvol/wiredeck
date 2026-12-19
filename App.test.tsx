@@ -216,8 +216,13 @@ test("centers modal dialogs and anchors toast overlay away from window origin", 
   );
   await app.press("diff-close-btn");
 
-  // 6. Dropdown Select (`AppSelect`) must open below its trigger (`cover={false}`), not covering it
+  // 6. Scratchpad Protocol Picker modal & Dropdown Select (`AppSelect`) opening below trigger
   await app.press("new-scratchpad-btn");
+  await app.waitUntil(() => app.shows("new-scratchpad-dialog"), { timeout: 3000 });
+  const scratchBox = app.layout("new-scratchpad-dialog");
+  expect(scratchBox).not.toBeNull();
+  expect(Math.abs(scratchBox!.x + scratchBox!.width / 2 - 640)).toBeLessThan(12);
+  await app.press("scratchpad-pick-http");
   await app.waitUntil(() => app.shows("http-service-select"), { timeout: 3000 });
   const svcTrigger = app.layout("http-service-select");
   expect(svcTrigger).not.toBeNull();
@@ -236,4 +241,96 @@ test("centers modal dialogs and anchors toast overlay away from window origin", 
   expect(toastBox).not.toBeNull();
   expect(toastBox!.x).toBeGreaterThan(700);
   expect(toastBox!.y).toBeGreaterThan(500);
+});
+
+test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Query/Header, secret reveal, and progressive close", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+  });
+
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+
+  // 1. Scratchpad protocol picker offers all 5 protocols and creates chosen protocol tab (WS, then HTTP)
+  await app.press("new-scratchpad-btn");
+  await app.waitUntil(() => app.shows("new-scratchpad-dialog"), { timeout: 3000 });
+  expect(app.shows("scratchpad-pick-http")).toBe(true);
+  expect(app.shows("scratchpad-pick-ws")).toBe(true);
+  expect(app.shows("scratchpad-pick-aisse")).toBe(true);
+  expect(app.shows("scratchpad-pick-mcp")).toBe(true);
+  expect(app.shows("scratchpad-pick-grpc")).toBe(true);
+  await app.press("scratchpad-pick-ws");
+  await app.waitUntil(() => app.shows("ws-connect-btn"), { timeout: 3000 });
+
+  await app.press("tabbar-scratchpad-btn");
+  await app.waitUntil(() => app.shows("scratchpad-pick-http"), { timeout: 3000 });
+  await app.press("scratchpad-pick-http");
+  await app.waitUntil(() => app.shows("http-method-select"), { timeout: 3000 });
+
+  // 2. HTTP method dropdown includes all 10 MDN methods (CONNECT, TRACE, QUERY, ...) plus Custom Method input
+  await app.press("http-method-select");
+  await app.waitUntil(() => app.shows("text:CONNECT"), { timeout: 3000 });
+  expect(app.shows("text:TRACE")).toBe(true);
+  expect(app.shows("text:OPTIONS")).toBe(true);
+  expect(app.shows("text:QUERY")).toBe(true);
+  await app.press("text:✎ 自定义 Method...");
+  await app.waitUntil(() => app.shows("http-custom-method-input"), { timeout: 3000 });
+  await app.type("http-custom-method-input", "purge");
+  await app.waitUntil(() => app.texts().join("\n").includes("PURGE"), { timeout: 3000 });
+
+  // 3. Add custom Query & Header rows on an empty scratchpad tab and verify URL/count update
+  await app.press("http-subtab-query");
+  await app.waitUntil(() => app.shows("http-query-empty-add-btn"), { timeout: 3000 });
+  await app.press("http-query-empty-add-btn");
+  await app.waitUntil(() => app.shows("http-query-key-0"), { timeout: 3000 });
+  await app.type("http-query-key-0", "custom_k");
+  await app.type("http-query-val-0", "val123");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("custom%5Fk=val123") || app.texts().join("\n").includes("custom_k=val123"),
+    { timeout: 3000 },
+  );
+
+  await app.press("http-subtab-headers");
+  await app.waitUntil(() => app.shows("http-header-add-btn"), { timeout: 3000 });
+  await app.press("http-header-add-btn");
+  await app.waitUntil(() => app.shows("http-header-key-0"), { timeout: 3000 });
+  await app.type("http-header-key-0", "X-Custom-Header");
+  await app.type("http-header-val-0", "wiredeck-ok");
+  await app.waitUntil(() => app.texts().join("\n").includes("Headers (1)"), { timeout: 3000 });
+
+  // 4. `.env.local` secrets reveal toggle switches between masked and unmasked raw values
+  await app.press("env-manager-btn");
+  await app.waitUntil(() => app.shows("env-tab-secrets"), { timeout: 3000 });
+  await app.press("env-tab-secrets");
+  await app.waitUntil(() => app.shows("secrets-reveal-all-btn"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("显示全部原值");
+  await app.press("secret-reveal-btn-0");
+  await app.waitUntil(() => app.texts().join("\n").includes("隐藏"), { timeout: 3000 });
+  await app.press("secrets-reveal-all-btn");
+  await app.waitUntil(() => app.texts().join("\n").includes("隐藏全部原值"), { timeout: 3000 });
+  await app.press("关闭");
+
+  // 5. Progressive close flow: close all open tabs -> confirm close project -> confirm quit app
+  let safety = 10;
+  while (safety-- > 0 && !app.shows("empty-close-project-btn")) {
+    await app.press("close-active-tab-btn");
+    await app.wait(40);
+  }
+  await app.waitUntil(() => app.shows("empty-close-project-btn"), { timeout: 3000 });
+
+  // Stage 2: closing with 0 tabs prompts project close confirmation
+  await app.press("empty-close-project-btn");
+  await app.waitUntil(() => app.shows("close-confirm-project-btn"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("确认关闭当前项目？");
+  await app.press("close-confirm-project-btn");
+  await app.waitUntil(() => app.shows("empty-quit-app-btn"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("未打开项目");
+
+  // Stage 3: closing with no project open prompts app quit confirmation
+  await app.press("empty-quit-app-btn");
+  await app.waitUntil(() => app.shows("close-confirm-quit-btn"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("确认退出 Wiredeck？");
+  await app.press("close-confirm-cancel-btn");
+  await app.waitUntil(() => !app.shows("close-confirm-dialog"), { timeout: 3000 });
 });

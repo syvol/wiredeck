@@ -46,7 +46,7 @@ export function AppTitleBar() {
             class="h-7 px-2.5 flex-row items-center gap-1.5 rounded bg-card border border-border hover:bg-accent shrink-0"
           >
             <Text class="text-xs font-semibold text-foreground line-clamp-1">
-              {project()?.name ?? "加载项目中..."}
+              {project()?.name ?? "未打开项目"}
             </Text>
             <Text class="text-xs text-muted-foreground shrink-0">▾</Text>
           </Button>
@@ -89,23 +89,27 @@ export function AppTitleBar() {
         <View class="flex-row items-center gap-2 shrink-0">
           <Button
             testID="env-switcher"
+            disabled={!project()}
             onPress={() => {
+              if (!project()) return;
               projectMenuOpen.set(false);
               envMenuOpen.update((v) => !v);
             }}
-            class="h-7 px-2.5 flex-row items-center gap-1.5 rounded bg-card border border-border hover:bg-accent shrink-0"
+            class="h-7 px-2.5 flex-row items-center gap-1.5 rounded bg-card border border-border hover:bg-accent disabled:opacity-50 shrink-0"
           >
             <View
               style={{
                 width: 8,
                 height: 8,
                 borderRadius: 4,
-                backgroundColor: activeEnvironment()?.color || "#3b82f6",
+                backgroundColor: project()
+                  ? activeEnvironment()?.color || "#3b82f6"
+                  : "#64748b",
               }}
               class="shrink-0"
             />
             <Text class="text-xs font-medium text-foreground">
-              {activeEnvironment()?.name ?? activeEnvId()}
+              {project() ? (activeEnvironment()?.name ?? activeEnvId()) : "无环境"}
             </Text>
             <Text class="text-xs text-muted-foreground shrink-0">▾</Text>
           </Button>

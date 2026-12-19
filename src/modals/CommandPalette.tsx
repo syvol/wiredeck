@@ -10,6 +10,7 @@ import {
   commandOpen,
   createScratchpadTab,
   envModalOpen,
+  handleProgressiveClose,
   importCurlCommand,
   importModalOpen,
   importModalTab,
@@ -17,6 +18,7 @@ import {
   openResponseDiffWithHistory,
   project,
   projectHubOpen,
+  scratchpadModalOpen,
   setTabMode,
   switchEnvironment,
   toggleTheme,
@@ -63,8 +65,13 @@ export function CommandPalette() {
       { id: "mode:split", label: "视图模式: ◫ 分屏对照 (Split)", group: "工作台视图", shortcut: "mod+2" },
       { id: "mode:debug", label: "视图模式: ⚡ 纯调试模式 (Zen Debug)", group: "工作台视图", shortcut: "mod+3" },
       { id: "mode:doc", label: "视图模式: 📖 纯文档模式 (Doc Studio)", group: "工作台视图", shortcut: "mod+4" },
-      { id: "action:new-http", label: "新建 Scratchpad HTTP 速调", group: "快捷操作", shortcut: "mod+n" },
+      { id: "action:new-scratchpad", label: "新建多协议速调请求 (选择协议)...", group: "快捷操作", shortcut: "mod+n" },
+      { id: "action:new-http", label: "新建 Scratchpad HTTP 速调", group: "快捷操作" },
+      { id: "action:new-ws", label: "新建 Scratchpad WebSocket 速调", group: "快捷操作" },
       { id: "action:new-aisse", label: "新建 Scratchpad AI SSE 速调", group: "快捷操作" },
+      { id: "action:new-mcp", label: "新建 Scratchpad MCP 速调", group: "快捷操作" },
+      { id: "action:new-grpc", label: "新建 Scratchpad gRPC 速调", group: "快捷操作" },
+      { id: "action:progressive-close", label: "关闭当前标签页 / 项目", group: "快捷操作", shortcut: "mod+w" },
       { id: "action:project-hub", label: "打开 / 新建本地 YAML 项目", group: "快捷操作" },
       { id: "action:reload-git", label: "重新扫描磁盘 YAML (Git 热重载)", group: "快捷操作" },
       { id: "action:open-env", label: "管理环境、多前置服务与 .env.local 密钥", group: "快捷操作", shortcut: "mod+e" },
@@ -101,8 +108,13 @@ export function CommandPalette() {
       if (cur) setTabMode(cur.id, id.slice(5) as "blended" | "split" | "debug" | "doc");
       return;
     }
+    if (id === "action:new-scratchpad") scratchpadModalOpen.set(true);
     if (id === "action:new-http") createScratchpadTab("http");
+    if (id === "action:new-ws") createScratchpadTab("ws");
     if (id === "action:new-aisse") createScratchpadTab("aisse");
+    if (id === "action:new-mcp") createScratchpadTab("mcp");
+    if (id === "action:new-grpc") createScratchpadTab("grpc");
+    if (id === "action:progressive-close") handleProgressiveClose();
     if (id === "action:project-hub") {
       archiveModalTabId.set(null);
       projectHubOpen.set(true);

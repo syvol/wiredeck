@@ -35,24 +35,61 @@ export interface HttpPanelProps {
   showDocMeta: () => boolean;
 }
 
-const HTTP_METHODS: { value: string; color: string }[] = [
-  { value: "GET", color: "#22c55e" },
-  { value: "POST", color: "#f59e0b" },
-  { value: "PUT", color: "#3b82f6" },
-  { value: "PATCH", color: "#8b5cf6" },
-  { value: "DELETE", color: "#ef4444" },
-  { value: "HEAD", color: "#64748b" },
-  { value: "OPTIONS", color: "#64748b" },
+const HTTP_METHODS: { value: string; color: string; desc: string }[] = [
+  { value: "GET", color: "#22c55e", desc: "获取资源" },
+  { value: "HEAD", color: "#64748b", desc: "仅响应头" },
+  { value: "POST", color: "#f59e0b", desc: "提交实体" },
+  { value: "PUT", color: "#3b82f6", desc: "全量替换" },
+  { value: "DELETE", color: "#ef4444", desc: "删除资源" },
+  { value: "CONNECT", color: "#06b6d4", desc: "建立隧道" },
+  { value: "OPTIONS", color: "#0ea5e9", desc: "通信选项" },
+  { value: "TRACE", color: "#14b8a6", desc: "回环诊断" },
+  { value: "PATCH", color: "#8b5cf6", desc: "局部修改" },
+  { value: "QUERY", color: "#10b981", desc: "带体安全查询" },
 ];
 
+const CUSTOM_METHOD_SENTINEL = "__CUSTOM__";
+
+function isStandardMethod(m: string): boolean {
+  const upper = m.trim().toUpperCase();
+  return HTTP_METHODS.some((x) => x.value === upper);
+}
+
+function sanitizeHttpMethodToken(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9!#$%&'*+\-.^_`|~]/g, "").toUpperCase();
+}
+
 function methodColor(m: string): string {
-  return HTTP_METHODS.find((x) => x.value === m.toUpperCase())?.color ?? "#3b82f6";
+  return HTTP_METHODS.find((x) => x.value === m.trim().toUpperCase())?.color ?? "#ec4899";
 }
 
 export function HttpPanel(props: HttpPanelProps) {
   const reqSubTab = signal<"query" | "headers" | "body" | "auth" | "pipeline" | "scripts">("body");
   const respSubTab = signal<"body" | "headers" | "waterfall" | "assertions" | "spec">("body");
   const showSchemaSidebar = signal<boolean>(true);
+  const showBasicPassword = signal<boolean>(false);
+  const customMethodTabs = signal<Record<string, boolean>>({});
+
+  const showCustomMethodInput = computed(() => {
+    const id = props.tab().id;
+    const m = (props.tab().endpoint.method ?? "").trim().toUpperCase();
+    return Boolean(customMethodTabs()[id]) || (m.length > 0 && !isStandardMethod(m));
+  });
+
+  const methodOptions = computed(() => [
+    ...HTTP_METHODS.map((m) => ({
+      value: m.value,
+      title: m.value,
+      subtitle: m.desc,
+      badgeColor: m.color,
+    })),
+    {
+      value: CUSTOM_METHOD_SENTINEL,
+      title: "✎ 自定义 Method...",
+      subtitle: "如 PURGE / PROPFIND / LOCK",
+      badgeColor: "#ec4899",
+    },
+  ]);
 
   const response = computed<UnaryResult | null>(
     () => unaryResults()[props.tab().id] ?? null,
@@ -134,31 +171,85 @@ export function HttpPanel(props: HttpPanelProps) {
     <View class="flex-1 flex-col gap-2 overflow-hidden">
       {/* Request URL & Send Bar */}
       <View class="flex-row items-center gap-1.5 min-w-0">
-        <AppSelect
-          value={props.tab().endpoint.method || "GET"}
-          options={HTTP_METHODS.map((m) => ({
-            value: m.value,
-            title: m.value,
-            badgeColor: m.color,
-          }))}
-          onChange={(val) => {
-            if (val) {
-              updateTabDraft(props.tab().id, (ep) => ({ ...ep, method: val }));
-            }
-          }}
-          popupClass="min-w-32"
-          trigger={
-            <View class="h-8 w-20 px-2.5 flex-row items-center justify-between rounded bg-card hover:bg-accent border border-input shrink-0">
-              <Text
-                style={{ color: methodColor(props.tab().endpoint.method || "GET") }}
-                class="text-xs font-bold font-mono"
-              >
-                {props.tab().endpoint.method || "GET"}
-              </Text>
-              <Text class="text-xs text-muted-foreground">▾</Text>
-            </View>
+        <If
+          when={showCustomMethodInput()}
+          else={
+            <AppSelect
+              testID="http-method-select"
+              value={(props.tab().endpoint.method || "GET").trim().toUpperCase()}
+              options={methodOptions()}
+              onChange={(val) => {
+                if (!val) return;
+                const tabId = props.tab().id;
+                if (val === CUSTOM_METHOD_SENTINEL) {
+                  customMethodTabs.update((prev) => ({ ...prev, [tabId]: true }));
+                  if (isStandardMethod(props.tab().endpoint.method ?? "")) {
+                    updateTabDraft(tabId, (ep) => ({ ...ep, method: "" }));
+                  }
+                  return;
+                }
+                customMethodTabs.update((prev) => ({ ...prev, [tabId]: false }));
+                updateTabDraft(tabId, (ep) => ({ ...ep, method: val }));
+              }}
+              popupClass="w-64"
+              listClass="max-h-96 gap-0.5"
+              trigger={
+                <View class="h-8 min-w-24 px-2.5 flex-row items-center justify-between gap-1.5 rounded bg-card hover:bg-accent border border-input shrink-0">
+                  <Text
+                    style={{ color: methodColor(props.tab().endpoint.method || "GET") }}
+                    class="text-xs font-bold font-mono"
+                  >
+                    {(props.tab().endpoint.method || "GET").trim().toUpperCase()}
+                  </Text>
+                  <Text class="text-xs text-muted-foreground shrink-0">▾</Text>
+                </View>
+              }
+            />
           }
-        />
+        >
+          <View class="flex-row items-center gap-1 shrink-0">
+            <Input
+              testID="http-custom-method-input"
+              value={props.tab().endpoint.method ?? ""}
+              placeholder="CUSTOM"
+              onChange={(e) => {
+                const token = sanitizeHttpMethodToken(e.value);
+                updateTabDraft(props.tab().id, (ep) => ({ ...ep, method: token }));
+              }}
+              onSubmit={() => void sendHttpForTab(props.tab().id)}
+              class="h-8 w-28 px-2 text-xs font-bold font-mono text-pink-600 dark:text-pink-400 bg-card border border-primary/60 rounded shrink-0"
+            />
+            <AppSelect
+              testID="http-method-select"
+              value={
+                isStandardMethod(props.tab().endpoint.method ?? "")
+                  ? (props.tab().endpoint.method ?? "").trim().toUpperCase()
+                  : CUSTOM_METHOD_SENTINEL
+              }
+              options={methodOptions()}
+              onChange={(val) => {
+                if (!val) return;
+                const tabId = props.tab().id;
+                if (val === CUSTOM_METHOD_SENTINEL) {
+                  customMethodTabs.update((prev) => ({ ...prev, [tabId]: true }));
+                  if (isStandardMethod(props.tab().endpoint.method ?? "")) {
+                    updateTabDraft(tabId, (ep) => ({ ...ep, method: "" }));
+                  }
+                  return;
+                }
+                customMethodTabs.update((prev) => ({ ...prev, [tabId]: false }));
+                updateTabDraft(tabId, (ep) => ({ ...ep, method: val }));
+              }}
+              popupClass="w-64"
+              listClass="max-h-96 gap-0.5"
+              trigger={
+                <View class="h-8 w-7 items-center justify-center rounded bg-secondary hover:bg-accent border border-border shrink-0">
+                  <Text class="text-xs text-muted-foreground">▾</Text>
+                </View>
+              }
+            />
+          </View>
+        </If>
 
         <If when={serviceOptions().length > 0}>
           <AppSelect
@@ -225,7 +316,7 @@ export function HttpPanel(props: HttpPanelProps) {
       <ResizablePanelGroup
         axis="vertical"
         class="flex-1 min-h-0"
-        handleClass="bg-border group-hover:bg-primary"
+        handleClass="bg-transparent hover:bg-primary/40"
       >
         {/* Top Panel: Request Builder */}
         <ResizablePanel size={300} minSize={150} class="flex-col min-h-0 overflow-hidden gap-1.5 pb-1.5">
@@ -244,6 +335,7 @@ export function HttpPanel(props: HttpPanelProps) {
               ] as const
             ).map(([id, label]) => (
               <Tab
+                testID={`http-subtab-${id}`}
                 selected={reqSubTab() === id}
                 onPress={() => reqSubTab.set(id)}
                 class="px-2.5 py-1 rounded text-xs selected:bg-primary/15"
@@ -266,6 +358,8 @@ export function HttpPanel(props: HttpPanelProps) {
               rows={() => props.tab().endpoint.query ?? []}
               showDocMeta={props.showDocMeta}
               emptyLabel="无 Query 参数"
+              addLabel="+ 添加 Query"
+              testIDPrefix="http-query"
               onChange={(rows, isSpec) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, query: rows }), isSpec)
               }
@@ -277,6 +371,8 @@ export function HttpPanel(props: HttpPanelProps) {
               rows={() => props.tab().endpoint.headers ?? []}
               showDocMeta={props.showDocMeta}
               emptyLabel="无自定义 Header（默认继承项目与目录公共 Header）"
+              addLabel="+ 添加 Header"
+              testIDPrefix="http-header"
               onChange={(rows, isSpec) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, headers: rows }), isSpec)
               }
@@ -447,18 +543,44 @@ export function HttpPanel(props: HttpPanelProps) {
                       }
                       class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
                     />
-                    <Input
-                      value={props.tab().endpoint.auth?.password ?? ""}
-                      placeholder="Password"
-                      masked={true}
-                      onChange={(e) =>
-                        updateTabDraft(props.tab().id, (ep) => ({
-                          ...ep,
-                          auth: { ...(ep.auth ?? {}), password: e.value },
-                        }))
+                    <If
+                      when={showBasicPassword()}
+                      else={
+                        <Input
+                          value={props.tab().endpoint.auth?.password ?? ""}
+                          placeholder="Password"
+                          masked={true}
+                          onChange={(e) =>
+                            updateTabDraft(props.tab().id, (ep) => ({
+                              ...ep,
+                              auth: { ...(ep.auth ?? {}), password: e.value },
+                            }))
+                          }
+                          class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
+                        />
                       }
-                      class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
-                    />
+                    >
+                      <Input
+                        value={props.tab().endpoint.auth?.password ?? ""}
+                        placeholder="Password"
+                        masked={false}
+                        onChange={(e) =>
+                          updateTabDraft(props.tab().id, (ep) => ({
+                            ...ep,
+                            auth: { ...(ep.auth ?? {}), password: e.value },
+                          }))
+                        }
+                        class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-primary/50 rounded"
+                      />
+                    </If>
+                    <Button
+                      onPress={() => showBasicPassword.update((v) => !v)}
+                      class="h-8 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
+                    >
+                      <Text class="text-[11px] text-secondary-foreground">
+                        {showBasicPassword() ? "隐藏" : "显示"}
+                      </Text>
+                    </Button>
                   </View>
                 </If>
 

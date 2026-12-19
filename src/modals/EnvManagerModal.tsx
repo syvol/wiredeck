@@ -20,6 +20,8 @@ export function EnvManagerModal() {
   const selectedEnvId = linkedSignal<string>(() => activeEnvId());
   const creatingEnv = signal(false);
   const newEnvName = signal("");
+  const revealAllSecrets = signal(false);
+  const revealedRows = signal<Record<number, boolean>>({});
 
   const selectedEnv = computed(() => {
     const p = project();
@@ -164,6 +166,7 @@ export function EnvManagerModal() {
             </Text>
           </Tab>
           <Tab
+            testID="env-tab-secrets"
             selected={modalTab() === "secrets"}
             onPress={() => modalTab.set("secrets")}
             class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
@@ -442,6 +445,25 @@ export function EnvManagerModal() {
             </Text>
             <View class="flex-row gap-2 shrink-0">
               <Button
+                testID="secrets-reveal-all-btn"
+                onPress={() => revealAllSecrets.update((v) => !v)}
+                class={
+                  revealAllSecrets()
+                    ? "h-7 px-2.5 rounded bg-primary/15 border border-primary/40 items-center justify-center"
+                    : "h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+                }
+              >
+                <Text
+                  class={
+                    revealAllSecrets()
+                      ? "text-xs font-medium text-primary"
+                      : "text-xs text-secondary-foreground"
+                  }
+                >
+                  {revealAllSecrets() ? "隐藏全部原值" : "显示全部原值"}
+                </Text>
+              </Button>
+              <Button
                 onPress={() => editSecrets.update((prev) => [...prev, ["NEW_SECRET", ""]])}
                 class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
               >
@@ -468,39 +490,94 @@ export function EnvManagerModal() {
             >
               <View class="gap-1.5">
                 <Each of={editSecrets()} key="index">
-                  {(pair, idx) => (
-                    <View class="flex-row items-center gap-2">
-                      <Input
-                        value={pair()[0]}
-                        placeholder="SECRET_KEY"
-                        onChange={(e) =>
-                          editSecrets.update((prev) =>
-                            prev.map((row, i) => (i === idx() ? [e.value, row[1]] : row)),
-                          )
-                        }
-                        class="w-48 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
-                      />
-                      <Input
-                        value={pair()[1]}
-                        masked={true}
-                        placeholder="secret value"
-                        onChange={(e) =>
-                          editSecrets.update((prev) =>
-                            prev.map((row, i) => (i === idx() ? [row[0], e.value] : row)),
-                          )
-                        }
-                        class="flex-1 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
-                      />
-                      <Button
-                        onPress={() =>
-                          editSecrets.update((prev) => prev.filter((_, i) => i !== idx()))
-                        }
-                        class="size-7 rounded hover:bg-destructive/15 items-center justify-center shrink-0"
-                      >
-                        <Text class="text-xs text-muted-foreground">×</Text>
-                      </Button>
-                    </View>
-                  )}
+                  {(pair, idx) => {
+                    const isRevealed = () =>
+                      revealAllSecrets() || Boolean(revealedRows()[idx()]);
+                    return (
+                      <View class="flex-row items-center gap-2">
+                        <Input
+                          value={pair()[0]}
+                          placeholder="SECRET_KEY"
+                          onChange={(e) =>
+                            editSecrets.update((prev) =>
+                              prev.map((row, i) => (i === idx() ? [e.value, row[1]] : row)),
+                            )
+                          }
+                          class="w-48 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded shrink-0"
+                        />
+                        <If
+                          when={isRevealed()}
+                          else={
+                            <Input
+                              testID={`secret-value-input-${idx()}`}
+                              value={pair()[1]}
+                              masked={true}
+                              placeholder="secret value"
+                              onChange={(e) =>
+                                editSecrets.update((prev) =>
+                                  prev.map((row, i) => (i === idx() ? [row[0], e.value] : row)),
+                                )
+                              }
+                              class="flex-1 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
+                            />
+                          }
+                        >
+                          <Input
+                            testID={`secret-value-input-${idx()}`}
+                            value={pair()[1]}
+                            masked={false}
+                            placeholder="secret value"
+                            onChange={(e) =>
+                              editSecrets.update((prev) =>
+                                prev.map((row, i) => (i === idx() ? [row[0], e.value] : row)),
+                              )
+                            }
+                            class="flex-1 h-8 px-2 text-xs font-mono bg-background text-foreground border border-primary/50 rounded"
+                          />
+                        </If>
+                        <Button
+                          testID={`secret-reveal-btn-${idx()}`}
+                          onPress={() => {
+                            const i = idx();
+                            if (revealAllSecrets()) {
+                              // Switch to per-row mode hiding only this row
+                              const nextMap: Record<number, boolean> = {};
+                              editSecrets().forEach((_, rowIdx) => {
+                                if (rowIdx !== i) nextMap[rowIdx] = true;
+                              });
+                              revealAllSecrets.set(false);
+                              revealedRows.set(nextMap);
+                            } else {
+                              revealedRows.update((prev) => ({ ...prev, [i]: !prev[i] }));
+                            }
+                          }}
+                          class={
+                            isRevealed()
+                              ? "h-8 px-2.5 rounded bg-primary/15 border border-primary/40 items-center justify-center shrink-0"
+                              : "h-8 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
+                          }
+                        >
+                          <Text
+                            class={
+                              isRevealed()
+                                ? "text-[11px] font-medium text-primary"
+                                : "text-[11px] text-secondary-foreground"
+                            }
+                          >
+                            {isRevealed() ? "隐藏" : "显示"}
+                          </Text>
+                        </Button>
+                        <Button
+                          onPress={() =>
+                            editSecrets.update((prev) => prev.filter((_, i) => i !== idx()))
+                          }
+                          class="size-7 rounded hover:bg-destructive/15 items-center justify-center shrink-0"
+                        >
+                          <Text class="text-xs text-muted-foreground">×</Text>
+                        </Button>
+                      </View>
+                    );
+                  }}
                 </Each>
               </View>
             </If>

@@ -265,6 +265,10 @@ async fn send_single_http_hop(
     let mut builder = Request::builder().method(method);
     if alpn_h2 {
         builder = builder.uri(url_str);
+    } else if method_str == "CONNECT" {
+        builder = builder.uri(&authority);
+    } else if method_str == "OPTIONS" && parsed.path() == "*" && parsed.query().is_none() {
+        builder = builder.uri("*");
     } else {
         builder = builder.uri(&path_and_query);
     }
@@ -292,7 +296,9 @@ async fn send_single_http_hop(
         builder = builder.header("User-Agent", "Wiredeck/1.0");
     }
 
-    let body_bytes = if matches!(method_str, "GET" | "HEAD") && body_text.is_empty() {
+    let body_bytes = if matches!(method_str, "TRACE" | "CONNECT")
+        || (matches!(method_str, "GET" | "HEAD") && body_text.is_empty())
+    {
         Bytes::new()
     } else {
         Bytes::from(body_text.as_bytes().to_vec())

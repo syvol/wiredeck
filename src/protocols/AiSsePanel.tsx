@@ -186,7 +186,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
       <ResizablePanelGroup
         axis="vertical"
         class="flex-1 min-h-0"
-        handleClass="bg-border group-hover:bg-primary"
+        handleClass="bg-transparent hover:bg-primary/40"
       >
         {/* Top: Request / Prompt Variables / MCP Mounts */}
         <ResizablePanel size={270} minSize={140} class="flex-col min-h-0 overflow-hidden gap-1.5 pb-1.5">
@@ -233,6 +233,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
               keyPlaceholder="user_question"
               valuePlaceholder="替换进 body 里的 {{user_question}}"
               emptyLabel="暂无 Prompt 模板变量"
+              addLabel="+ 添加变量"
               onChange={(rows, isSpec) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, query: rows }), isSpec)
               }
@@ -281,6 +282,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
             <UnifiedKvTable
               rows={() => props.tab().endpoint.headers ?? []}
               showDocMeta={props.showDocMeta}
+              addLabel="+ 添加 Header"
               onChange={(rows, isSpec) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, headers: rows }), isSpec)
               }

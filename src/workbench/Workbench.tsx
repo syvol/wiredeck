@@ -23,13 +23,18 @@ import { protocolBadgeStyle } from "../shell/Sidebar";
 import {
   activeTab,
   activeTabId,
+  archiveModalTabId,
   closeTab,
   createScratchpadTab,
+  handleProgressiveClose,
   openSpecSyncPreview,
   openTabs,
   type OpenTab,
+  project,
+  projectHubOpen,
   resetTabDraft,
   saveCurrentCase,
+  scratchpadModalOpen,
   selectTabCase,
   setTabMode,
   splitRightTab,
@@ -287,7 +292,7 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
           testID="workbench-mode-split"
           axis="horizontal"
           class="flex-1 min-h-0"
-          handleClass="bg-border group-hover:bg-primary"
+          handleClass="bg-transparent hover:bg-primary/40"
         >
           <ResizablePanel size={430} minSize={260} class="flex-col min-w-0 min-h-0 overflow-hidden pr-1.5">
             <DocStudioView tab={props.tab} />
@@ -358,6 +363,7 @@ export function MainWorkbench() {
                       </If>
                     </Button>
                     <Button
+                      testID={activeTabId() === tab().id ? "close-active-tab-btn" : undefined}
                       onPress={() => closeTab(tab().id)}
                       class="size-4 rounded hover:bg-destructive/20 items-center justify-center"
                     >
@@ -371,7 +377,8 @@ export function MainWorkbench() {
         </Scroll>
 
         <Button
-          onPress={() => createScratchpadTab("http")}
+          testID="tabbar-scratchpad-btn"
+          onPress={() => scratchpadModalOpen.set(true)}
           class="h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
         >
           <Text class="text-[11px] text-secondary-foreground">+ 速调</Text>
@@ -394,20 +401,77 @@ export function MainWorkbench() {
         when={activeTab()}
         else={
           <View class="flex-1 items-center justify-center gap-3 p-6">
-            <Text class="text-lg font-bold text-foreground">Wiredeck 极速多协议调试工作台</Text>
-            <Text class="text-xs text-muted-foreground">
-              从左侧目录选择任意 HTTP / WebSocket / AI SSE / MCP / gRPC 接口，或按 ⌘N 创建零负担速调请求
-            </Text>
-            <View class="flex-row gap-2">
-              {(["http", "ws", "aisse", "mcp", "grpc"] as const).map((k) => (
-                <Button
-                  onPress={() => createScratchpadTab(k)}
-                  class="px-3 py-1.5 rounded bg-card border border-border hover:border-primary"
-                >
-                  <Text class="text-xs font-mono text-foreground">+ {k.toUpperCase()}</Text>
-                </Button>
-              ))}
-            </View>
+            <If
+              when={Boolean(project())}
+              else={
+                <View class="items-center gap-3">
+                  <Text class="text-lg font-bold text-foreground">当前未打开任何项目</Text>
+                  <Text class="text-xs text-muted-foreground">
+                    打开或新建本地 YAML 项目目录，按 ⌘N 创建多协议速调，或按 ⌘W 退出 Wiredeck
+                  </Text>
+                  <View class="flex-row items-center gap-2">
+                    <Button
+                      onPress={() => {
+                        archiveModalTabId.set(null);
+                        projectHubOpen.set(true);
+                      }}
+                      class="px-3.5 py-1.5 rounded bg-primary items-center justify-center"
+                    >
+                      <Text class="text-xs font-semibold text-primary-foreground">
+                        打开 / 新建本地项目
+                      </Text>
+                    </Button>
+                    <Button
+                      onPress={() => scratchpadModalOpen.set(true)}
+                      class="px-3 py-1.5 rounded bg-card border border-border hover:border-primary"
+                    >
+                      <Text class="text-xs font-medium text-foreground">⚡ 新建多协议速调 ⌘N</Text>
+                    </Button>
+                    <Button
+                      testID="empty-quit-app-btn"
+                      onPress={() => handleProgressiveClose()}
+                      class="px-3 py-1.5 rounded bg-secondary hover:bg-destructive/15 border border-border"
+                    >
+                      <Text class="text-xs text-muted-foreground">退出应用 ⌘W</Text>
+                    </Button>
+                  </View>
+                </View>
+              }
+            >
+              <View class="items-center gap-3">
+                <Text class="text-lg font-bold text-foreground">当前没有打开的标签页</Text>
+                <Text class="text-xs text-muted-foreground">
+                  从左侧目录选择接口，按 ⌘N 选择协议新建速调，或按 ⌘W 关闭当前项目「{project()?.name}」
+                </Text>
+                <View class="flex-row items-center gap-2">
+                  <Button
+                    onPress={() => scratchpadModalOpen.set(true)}
+                    class="px-3.5 py-1.5 rounded bg-primary items-center justify-center"
+                  >
+                    <Text class="text-xs font-semibold text-primary-foreground">
+                      ⚡ 新建多协议速调 ⌘N
+                    </Text>
+                  </Button>
+                  <Button
+                    testID="empty-close-project-btn"
+                    onPress={() => handleProgressiveClose()}
+                    class="px-3 py-1.5 rounded bg-secondary hover:bg-destructive/15 border border-border"
+                  >
+                    <Text class="text-xs text-secondary-foreground">关闭当前项目 ⌘W</Text>
+                  </Button>
+                </View>
+                <View class="flex-row gap-2 pt-1">
+                  {(["http", "ws", "aisse", "mcp", "grpc"] as const).map((k) => (
+                    <Button
+                      onPress={() => createScratchpadTab(k)}
+                      class="px-3 py-1.5 rounded bg-card border border-border hover:border-primary"
+                    >
+                      <Text class="text-xs font-mono text-foreground">+ {k.toUpperCase()}</Text>
+                    </Button>
+                  ))}
+                </View>
+              </View>
+            </If>
           </View>
         }
       >
@@ -420,7 +484,7 @@ export function MainWorkbench() {
               <ResizablePanelGroup
                 axis="horizontal"
                 class="flex-1 min-h-0"
-                handleClass="bg-border group-hover:bg-primary"
+                handleClass="bg-transparent hover:bg-primary/40"
               >
                 <ResizablePanel size={500} minSize={320} class="flex-col min-w-0 min-h-0 overflow-hidden">
                   <EndpointWorkbenchPane tab={mainTab} />

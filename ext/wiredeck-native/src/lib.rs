@@ -697,6 +697,26 @@ mod tests {
         let rust_code = interop::generate_code(&ep, &ProjectData::default(), "", "rust");
         assert!(rust_code.contains("reqwest::Client::new()"));
         assert!(rust_code.contains("https://api.openai.com/v1/chat/completions"));
+
+        // Verify MDN non-shorthand (QUERY, TRACE) and custom (PURGE) HTTP methods across all codegen targets
+        for custom_method in ["QUERY", "PURGE", "TRACE"] {
+            let mut custom_ep = EndpointDoc::default();
+            custom_ep.kind = ProtocolKind::Http;
+            custom_ep.method = custom_method.to_owned();
+            custom_ep.path = "https://cdn.example.com/cache/item-1".to_owned();
+
+            let c_curl = interop::generate_code(&custom_ep, &ProjectData::default(), "", "curl");
+            let c_rust = interop::generate_code(&custom_ep, &ProjectData::default(), "", "rust");
+            let c_ts = interop::generate_code(&custom_ep, &ProjectData::default(), "", "typescript");
+            let c_py = interop::generate_code(&custom_ep, &ProjectData::default(), "", "python");
+            let c_go = interop::generate_code(&custom_ep, &ProjectData::default(), "", "go");
+
+            assert!(c_curl.contains(&format!("curl -X {custom_method}")));
+            assert!(c_rust.contains(&format!("Method::from_bytes(b\"{custom_method}\")")));
+            assert!(c_ts.contains(&format!("method: \"{custom_method}\"")));
+            assert!(c_py.contains(&format!("httpx.request(\"{custom_method}\"")));
+            assert!(c_go.contains(&format!("http.NewRequest(\"{custom_method}\"")));
+        }
     }
 
     #[tokio::test]

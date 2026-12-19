@@ -4,10 +4,15 @@
 import { effect, keymap, mount, Overlay, setColorScheme, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Menu, Window } from "nsh/desktop";
+import { CloseConfirmModal } from "./src/modals/CloseConfirmModal";
 import { CommandPalette } from "./src/modals/CommandPalette";
 import { DiffModal } from "./src/modals/DiffModal";
 import { EnvManagerModal } from "./src/modals/EnvManagerModal";
-import { ImportExportModal, NewEndpointModal } from "./src/modals/ImportCodegenModal";
+import {
+  ImportExportModal,
+  NewEndpointModal,
+  NewScratchpadModal,
+} from "./src/modals/ImportCodegenModal";
 import { ProjectHubModal } from "./src/modals/ProjectHubModal";
 import { BottomDrawer } from "./src/shell/BottomDrawer";
 import { AppSidebar } from "./src/shell/Sidebar";
@@ -19,17 +24,20 @@ import {
   bootstrapWorkspace,
   bottomDrawerOpen,
   checkExternalProjectChanges,
+  closeConfirmKind,
   commandOpen,
-  createScratchpadTab,
   envModalOpen,
   executeActiveAction,
+  handleProgressiveClose,
   importModalOpen,
   importModalTab,
   newEndpointModalOpen,
   openResponseDiffWithHistory,
   openSpecSyncPreview,
+  project,
   projectHubOpen,
   saveCurrentCase,
+  scratchpadModalOpen,
   setTabMode,
   toggleSplitRightTab,
   toggleTheme,
@@ -59,14 +67,23 @@ function WiredeckApp() {
         label: "File",
         submenu: [
           {
-            label: "新建速调请求 (Scratchpad)",
+            label: "新建速调请求 (Scratchpad)...",
             shortcut: "mod+n",
-            onSelect: () => createScratchpadTab("http"),
+            onSelect: () => scratchpadModalOpen.set(true),
           },
           {
             label: "新建项目接口 (YAML)",
             shortcut: "mod+shift+n",
             onSelect: () => newEndpointModalOpen.set(true),
+          },
+          {
+            label: activeTab()
+              ? "关闭当前标签页"
+              : project()
+                ? "关闭当前项目..."
+                : "退出 Wiredeck...",
+            shortcut: "mod+w",
+            onSelect: () => handleProgressiveClose(),
           },
           { type: "separator" },
           {
@@ -209,7 +226,8 @@ function WiredeckApp() {
       const cur = activeTab();
       if (cur) openSpecSyncPreview(cur.id);
     },
-    "mod+n": () => createScratchpadTab("http"),
+    "mod+n": () => scratchpadModalOpen.set(true),
+    "mod+w": () => handleProgressiveClose(),
     "mod+shift+n": () => newEndpointModalOpen.set(true),
     "mod+e": () => envModalOpen.update((v) => !v),
     "mod+d": () => openResponseDiffWithHistory(),
@@ -227,7 +245,7 @@ function WiredeckApp() {
       <ResizablePanelGroup
         axis="horizontal"
         class="flex-1 min-h-0 overflow-hidden"
-        handleClass="bg-border group-hover:bg-primary"
+        handleClass="bg-transparent hover:bg-primary/40"
       >
         <ResizablePanel
           size={272}
@@ -253,6 +271,8 @@ function WiredeckApp() {
       <DiffModal />
       <ImportExportModal />
       <NewEndpointModal />
+      <NewScratchpadModal />
+      <CloseConfirmModal />
 
       {/* Floating Toast Stack (anchored bottom-right above status bar, never at origin) */}
       <If when={toasts().length > 0}>
@@ -299,6 +319,8 @@ mount(() => (
     defaultSize={{ width: 1360, height: 860 }}
     minSize={{ width: 960, height: 620 }}
     restoreBounds={true}
+    closeOnPress={false}
+    onClosePress={() => closeConfirmKind.set("app")}
     titleBar={{ style: "hidden", height: 44 }}
   >
     <WiredeckApp />
