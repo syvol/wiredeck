@@ -1,0 +1,413 @@
+//! Main Multi-Tab Workbench Container implementing:
+//! - Multi-tab strip with blue `●` SQLite Draft indicator + side-by-side Split Tab mode
+//! - 3-layer State Isolation Controls (`Working Draft` -> `Save Case ⌘S` -> `Sync Spec ⌘⇧S`)
+//! - 4-Mode View Switcher (`🔀 融合` / `◫ 分屏` / `⚡ 纯调试` / `📖 纯文档`)
+
+import { computed, Scroll, signal, Text, View } from "nsh";
+import {
+  Button,
+  Collapsible,
+  Input,
+  ResizablePanel,
+  ResizablePanelGroup,
+  TextView,
+  Toggle,
+  ToggleGroup,
+} from "nsh/base";
+import { AiSsePanel } from "../protocols/AiSsePanel";
+import { GrpcPanel } from "../protocols/GrpcPanel";
+import { HttpPanel } from "../protocols/HttpPanel";
+import { McpPanel } from "../protocols/McpPanel";
+import { WsPanel } from "../protocols/WsPanel";
+import { protocolBadgeStyle } from "../shell/Sidebar";
+import {
+  activeTab,
+  activeTabId,
+  closeTab,
+  createScratchpadTab,
+  openSpecSyncPreview,
+  openTabs,
+  type OpenTab,
+  resetTabDraft,
+  saveCurrentCase,
+  selectTabCase,
+  setTabMode,
+  splitRightTab,
+  splitRightTabId,
+  toggleSplitRightTab,
+  type WorkbenchMode,
+} from "../state/store";
+import { DocStudioView } from "./DocStudioView";
+
+const WORKBENCH_MODES: { id: WorkbenchMode; label: string; testId: string }[] = [
+  { id: "blended", label: "🔀 融合", testId: "mode-blended" },
+  { id: "split", label: "◫ 分屏", testId: "mode-split" },
+  { id: "debug", label: "⚡ 纯调试", testId: "mode-debug" },
+  { id: "doc", label: "📖 纯文档", testId: "mode-doc" },
+];
+
+function ProtocolBody(props: { tab: () => OpenTab; showDocMeta: () => boolean }) {
+  return (
+    <View class="flex-1 flex-col overflow-hidden">
+      <If when={(props.tab().endpoint.kind ?? "http") === "http"}>
+        <HttpPanel tab={props.tab} showDocMeta={props.showDocMeta} />
+      </If>
+      <If when={props.tab().endpoint.kind === "ws"}>
+        <WsPanel tab={props.tab} showDocMeta={props.showDocMeta} />
+      </If>
+      <If when={props.tab().endpoint.kind === "aisse"}>
+        <AiSsePanel tab={props.tab} showDocMeta={props.showDocMeta} />
+      </If>
+      <If when={props.tab().endpoint.kind === "mcp"}>
+        <McpPanel tab={props.tab} showDocMeta={props.showDocMeta} />
+      </If>
+      <If when={props.tab().endpoint.kind === "grpc"}>
+        <GrpcPanel tab={props.tab} showDocMeta={props.showDocMeta} />
+      </If>
+    </View>
+  );
+}
+
+function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
+  const docBannerOpen = signal(false);
+  const saveAsOpen = signal(false);
+  const newCaseName = signal("");
+
+  const firstSummaryLine = computed(() => {
+    const desc = (props.tab().endpoint.description ?? "").trim();
+    if (!desc) return "暂无简要说明（可在「📖 纯文档」或「◫ 分屏」中编写完整 Markdown 文档）";
+    return desc.split("\n")[0].replace(/^#+\s*/, "");
+  });
+
+  return (
+    <View class="flex-1 flex-col p-2.5 gap-2 overflow-hidden bg-background">
+      {/* Top Workbench Header: Saved Cases + 3-Layer Actions + 4-Mode Switcher */}
+      <View class="flex-row items-center justify-between gap-2 flex-wrap">
+        {/* Left: Saved Cases Selector + 3-Layer Controls */}
+        <View class="flex-row items-center gap-1.5 flex-wrap flex-1">
+          <Text class="text-[11px] font-semibold text-muted-foreground">用例:</Text>
+          <Button
+            onPress={() => selectTabCase(props.tab().id, "")}
+            class={
+              props.tab().activeCaseId === ""
+                ? "px-2 py-0.5 rounded bg-primary/15 border border-primary/50"
+                : "px-2 py-0.5 rounded bg-card border border-border hover:bg-accent"
+            }
+          >
+            <Text class="text-[11px] text-foreground">
+              {props.tab().hasDraft ? "● " : ""}默认
+            </Text>
+          </Button>
+          <Each of={props.tab().endpoint.cases ?? []} key={(c) => c.id ?? ""}>
+            {(c) => (
+              <Button
+                onPress={() => selectTabCase(props.tab().id, c().id ?? "")}
+                class={
+                  props.tab().activeCaseId === c().id
+                    ? "px-2 py-0.5 rounded bg-primary/15 border border-primary/50"
+                    : "px-2 py-0.5 rounded bg-card border border-border hover:bg-accent"
+                }
+              >
+                <Text class="text-[11px] text-foreground">{c().name}</Text>
+              </Button>
+            )}
+          </Each>
+
+          <If when={props.tab().hasDraft && !props.tab().isScratchpad}>
+            <Button
+              onPress={() => resetTabDraft(props.tab().id)}
+              class="px-2 py-0.5 rounded bg-muted border border-border"
+            >
+              <Text class="text-[10px] text-muted-foreground">重置草稿</Text>
+            </Button>
+          </If>
+
+          <Button
+            testID="save-case-btn"
+            onPress={() => void saveCurrentCase(props.tab().id)}
+            class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
+          >
+            <Text class="text-[11px] font-medium text-secondary-foreground">
+              {props.tab().isScratchpad ? "归档至项目" : "保存用例 ⌘S"}
+            </Text>
+          </Button>
+
+          <If when={!props.tab().isScratchpad}>
+            <Button
+              onPress={() => saveAsOpen.update((v) => !v)}
+              class="px-1.5 py-0.5 rounded bg-secondary border border-border"
+            >
+              <Text class="text-[11px] text-secondary-foreground">+ 另存用例</Text>
+            </Button>
+            <Button
+              testID="sync-spec-btn"
+              onPress={() => openSpecSyncPreview(props.tab().id)}
+              class={
+                props.tab().hasSpecEdits
+                  ? "px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/60"
+                  : "px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
+              }
+            >
+              <Text
+                class={
+                  props.tab().hasSpecEdits
+                    ? "text-[11px] font-semibold text-amber-500"
+                    : "text-[11px] font-medium text-secondary-foreground"
+                }
+              >
+                同步至文档 ⌘⇧S
+              </Text>
+            </Button>
+          </If>
+        </View>
+
+        {/* Right: 4-Mode View Switcher (`🔀 融合` | `◫ 分屏` | `⚡ 纯调试` | `📖 纯文档`) */}
+        <ToggleGroup
+          axis="horizontal"
+          class="flex-row items-center bg-muted p-0.5 rounded-md border border-border gap-0.5"
+        >
+          {WORKBENCH_MODES.map((m) => (
+            <Toggle
+              testID={m.testId}
+              pressed={props.tab().mode === m.id}
+              onChange={() => setTabMode(props.tab().id, m.id)}
+              class="px-2.5 py-1 rounded aria-pressed:bg-card aria-pressed:border aria-pressed:border-border"
+            >
+              <Text
+                class={
+                  props.tab().mode === m.id
+                    ? "text-[11px] font-semibold text-primary"
+                    : "text-[11px] text-muted-foreground"
+                }
+              >
+                {m.label}
+              </Text>
+            </Toggle>
+          ))}
+        </ToggleGroup>
+      </View>
+
+      {/* Optional inline "Save As New Case" bar */}
+      <If when={saveAsOpen()}>
+        <View class="flex-row items-center gap-2 px-2.5 py-1.5 rounded bg-card border border-primary/40">
+          <Input
+            value={newCaseName()}
+            placeholder="输入新调试用例名称（如：边界测试-优惠券过期）"
+            onChange={(e) => newCaseName.set(e.value)}
+            class="flex-1 h-7 px-2 text-xs bg-background text-foreground border border-border rounded"
+          />
+          <Button
+            onPress={() => {
+              const name = newCaseName().trim();
+              if (name) {
+                void saveCurrentCase(props.tab().id, name);
+                newCaseName.set("");
+                saveAsOpen.set(false);
+              }
+            }}
+            class="h-7 px-3 rounded bg-primary items-center justify-center"
+          >
+            <Text class="text-xs font-semibold text-primary-foreground">确认另存</Text>
+          </Button>
+        </View>
+      </If>
+
+      {/* Mode 1: Blended Mode — Inline Collapsible Doc Summary + Merged Spec×Debug Panel */}
+      <If when={props.tab().mode === "blended"}>
+        <View testID="workbench-mode-blended" class="flex-1 flex-col gap-2 overflow-hidden">
+          <Collapsible
+            open={docBannerOpen()}
+            class="rounded-md bg-card border border-border px-2.5 py-1.5"
+            content={
+              <View class="pt-2 mt-1.5 border-t border-border/60">
+                <TextView
+                  markdown={props.tab().endpoint.description || "_暂无详细 Markdown 说明_"}
+                  selectable={true}
+                />
+              </View>
+            }
+          >
+            <View class="flex-row items-center justify-between gap-2">
+              <View class="flex-row items-center gap-2 flex-1">
+                <Text class="text-xs font-semibold text-foreground">
+                  📝 {props.tab().endpoint.name}
+                </Text>
+                <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
+                  <Text class="text-[10px] font-mono text-secondary-foreground">
+                    {props.tab().endpoint.status || "developing"}
+                  </Text>
+                </View>
+                <Text class="text-xs text-muted-foreground flex-1 line-clamp-1">
+                  {firstSummaryLine()}
+                </Text>
+              </View>
+              <Button
+                onPress={() => docBannerOpen.update((v) => !v)}
+                class="px-2 py-0.5 rounded bg-muted border border-border"
+              >
+                <Text class="text-[10px] text-muted-foreground">
+                  {docBannerOpen() ? "收起完整说明 ▴" : "展开完整说明 ▾"}
+                </Text>
+              </Button>
+            </View>
+          </Collapsible>
+
+          <ProtocolBody tab={props.tab} showDocMeta={() => true} />
+        </View>
+      </If>
+
+      {/* Mode 2: Split Mode — Left Full Docs, Right Compact Pure Debugger */}
+      <If when={props.tab().mode === "split"}>
+        <ResizablePanelGroup
+          testID="workbench-mode-split"
+          axis="horizontal"
+          class="flex-1"
+          handleClass="bg-border group-hover:bg-primary"
+        >
+          <ResizablePanel size={430} minSize={260} class="flex-1 pr-1.5">
+            <DocStudioView tab={props.tab} />
+          </ResizablePanel>
+          <ResizablePanel size={540} minSize={300} class="flex-1 pl-1.5 flex-col">
+            <ProtocolBody tab={props.tab} showDocMeta={() => false} />
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      </If>
+
+      {/* Mode 3: Pure Zen Debug Mode — Zero Documentation Clutter */}
+      <If when={props.tab().mode === "debug"}>
+        <View testID="workbench-mode-debug" class="flex-1 flex-col overflow-hidden">
+          <ProtocolBody tab={props.tab} showDocMeta={() => false} />
+        </View>
+      </If>
+
+      {/* Mode 4: Pure Doc Studio Mode */}
+      <If when={props.tab().mode === "doc"}>
+        <View testID="workbench-mode-doc" class="flex-1 flex-col overflow-hidden">
+          <DocStudioView tab={props.tab} />
+        </View>
+      </If>
+    </View>
+  );
+}
+
+export function MainWorkbench() {
+  return (
+    <View class="flex-1 flex-col bg-background overflow-hidden">
+      {/* Multi-Tab Bar */}
+      <View class="h-9 flex-row items-center bg-sidebar border-b border-border px-1.5 gap-1">
+        <Scroll horizontal={true} scrollbar={false} class="flex-1">
+          <View class="flex-row items-center gap-1 h-9">
+            <Each of={openTabs()} key={(t) => t.id}>
+              {(tab) => {
+                const badge = () =>
+                  protocolBadgeStyle(tab().endpoint.kind, tab().endpoint.method);
+                return (
+                  <View
+                    class={
+                      activeTabId() === tab().id
+                        ? "h-7 px-2 flex-row items-center gap-1.5 rounded bg-background border border-border"
+                        : "h-7 px-2 flex-row items-center gap-1.5 rounded hover:bg-accent"
+                    }
+                  >
+                    <Button
+                      onPress={() => activeTabId.set(tab().id)}
+                      class="flex-row items-center gap-1.5"
+                    >
+                      <Text
+                        style={{ color: badge().color }}
+                        class="text-[10px] font-bold font-mono"
+                      >
+                        {badge().label}
+                      </Text>
+                      <Text
+                        class={
+                          activeTabId() === tab().id
+                            ? "text-xs font-medium text-foreground"
+                            : "text-xs text-muted-foreground"
+                        }
+                      >
+                        {tab().endpoint.name || "Untitled"}
+                      </Text>
+                      <If when={tab().hasDraft}>
+                        <Text class="text-[10px] text-primary">●</Text>
+                      </If>
+                    </Button>
+                    <Button
+                      onPress={() => closeTab(tab().id)}
+                      class="size-4 rounded hover:bg-destructive/20 items-center justify-center"
+                    >
+                      <Text class="text-[11px] text-muted-foreground">×</Text>
+                    </Button>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </Scroll>
+
+        <Button
+          onPress={() => createScratchpadTab("http")}
+          class="h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+        >
+          <Text class="text-[11px] text-secondary-foreground">+ 速调</Text>
+        </Button>
+
+        <Button
+          onPress={toggleSplitRightTab}
+          class={
+            splitRightTabId()
+              ? "h-6 px-2 rounded bg-primary/15 border border-primary/50 items-center justify-center"
+              : "h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+          }
+        >
+          <Text class="text-[11px] text-foreground">◫ 双页对比</Text>
+        </Button>
+      </View>
+
+      {/* Active Tab (or Side-by-Side Split Tabs) */}
+      <If
+        when={activeTab()}
+        else={
+          <View class="flex-1 items-center justify-center gap-3 p-6">
+            <Text class="text-lg font-bold text-foreground">Wiredeck 极速多协议调试工作台</Text>
+            <Text class="text-xs text-muted-foreground">
+              从左侧目录选择任意 HTTP / WebSocket / AI SSE / MCP / gRPC 接口，或按 ⌘N 创建零负担速调请求
+            </Text>
+            <View class="flex-row gap-2">
+              {(["http", "ws", "aisse", "mcp", "grpc"] as const).map((k) => (
+                <Button
+                  onPress={() => createScratchpadTab(k)}
+                  class="px-3 py-1.5 rounded bg-card border border-border hover:border-primary"
+                >
+                  <Text class="text-xs font-mono text-foreground">+ {k.toUpperCase()}</Text>
+                </Button>
+              ))}
+            </View>
+          </View>
+        }
+      >
+        {(mainTab) => (
+          <If
+            when={splitRightTab()}
+            else={<EndpointWorkbenchPane tab={mainTab} />}
+          >
+            {(rightTab) => (
+              <ResizablePanelGroup
+                axis="horizontal"
+                class="flex-1"
+                handleClass="bg-border group-hover:bg-primary"
+              >
+                <ResizablePanel size={500} minSize={320} class="flex-1">
+                  <EndpointWorkbenchPane tab={mainTab} />
+                </ResizablePanel>
+                <ResizablePanel size={500} minSize={320} class="flex-1 border-l border-border">
+                  <EndpointWorkbenchPane tab={rightTab} />
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            )}
+          </If>
+        )}
+      </If>
+    </View>
+  );
+}

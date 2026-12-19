@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "wiredeck-native",
+      "version": "0.1.0",
+      "path": "ext/wiredeck-native",
+      "module": "wiredeck-native"
+    }
+  ]
+}

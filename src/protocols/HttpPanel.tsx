@@ -1,0 +1,801 @@
+//! HTTP / REST / GraphQL protocol workbench panel featuring:
+//! - Multi-service base URL resolution + instant cURL paste detection
+//! - Mode-aware Query/Header KV tables (`showDocMeta`) + Schema Constraints Sidebar
+//! - 5-Stage Timing Waterfall (`DNS | TCP | TLS | TTFB | Download`)
+//! - Live Contract Drift detection + 1-click `<DiffView>` Spec Sync
+
+import { computed, Scroll, signal, Text, View } from "nsh";
+import {
+  Button,
+  Input,
+  ResizablePanel,
+  ResizablePanelGroup,
+  Select,
+  Tab,
+  Tabs,
+} from "nsh/base";
+import { WorkspaceApi, type KvParam, type UnaryResult } from "wiredeck-native";
+import { SmartCodeEditor } from "../editors/SmartCodeEditor";
+import { UnifiedKvTable } from "../editors/UnifiedKvTable";
+import {
+  activeEnvironment,
+  diffModal,
+  importCurlCommand,
+  openSpecSyncPreview,
+  type OpenTab,
+  project,
+  sendHttpForTab,
+  unaryResults,
+  updateTabDraft,
+} from "../state/store";
+
+export interface HttpPanelProps {
+  tab: () => OpenTab;
+  showDocMeta: () => boolean;
+}
+
+const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+
+export function HttpPanel(props: HttpPanelProps) {
+  const reqSubTab = signal<"query" | "headers" | "body" | "auth" | "pipeline" | "scripts">("body");
+  const respSubTab = signal<"body" | "headers" | "waterfall" | "assertions" | "spec">("body");
+  const showSchemaSidebar = signal<boolean>(true);
+
+  const response = computed<UnaryResult | null>(
+    () => unaryResults()[props.tab().id] ?? null,
+  );
+
+  const serviceOptions = computed(() => {
+    const services = activeEnvironment()?.services ?? { default: "http://127.0.0.1:8080" };
+    return Object.entries(services).map(([k, url]) => ({
+      value: k,
+      title: `${k} (${url})`,
+    }));
+  });
+
+  const schemaFields = computed<KvParam[]>(() => {
+    const ep = props.tab().endpoint;
+    const p = project();
+    if (!ep.bodySchemaJson) return [];
+    try {
+      return WorkspaceApi.extractSchemaFields(p?.rootPath ?? "", ep.bodySchemaJson);
+    } catch {
+      return [];
+    }
+  });
+
+  const applySampleFromSchema = () => {
+    const fields = schemaFields();
+    if (fields.length === 0) return;
+    const sample: Record<string, unknown> = {};
+    for (const f of fields) {
+      if (!f.key) continue;
+      if (f.paramType === "integer" || f.paramType === "number") {
+        sample[f.key] = Number(f.example) || 1;
+      } else if (f.paramType === "boolean") {
+        sample[f.key] = f.example === "true";
+      } else {
+        sample[f.key] = f.example || (f.enumValues?.[0] ?? "sample");
+      }
+    }
+    updateTabDraft(props.tab().id, (ep) => ({
+      ...ep,
+      body: JSON.stringify(sample, null, 2),
+    }));
+  };
+
+  const syncDriftToSpec = () => {
+    const res = response();
+    if (!res?.mergedSpecSchemaJson) return;
+    const statusKey = String(res.statusCode ?? 200);
+    const nextEp = {
+      ...props.tab().endpoint,
+      responseSchemas: {
+        ...(props.tab().endpoint.responseSchemas ?? {}),
+        [statusKey]: res.mergedSpecSchemaJson,
+      },
+    };
+    openSpecSyncPreview(props.tab().id, nextEp);
+  };
+
+  const openContractDiff = () => {
+    const res = response();
+    if (!res) return;
+    const statusKey = String(res.statusCode ?? 200);
+    const docSchema = props.tab().endpoint.responseSchemas?.[statusKey] ?? "{}";
+    diffModal.set({
+      open: true,
+      title: `契约偏离对比 · HTTP ${statusKey} Schema`,
+      oldLabel: `文档声明的 ${statusKey} Schema`,
+      newLabel: "实际响应合并后的 Schema",
+      oldValue: docSchema,
+      newValue: res.mergedSpecSchemaJson || res.inferredSchemaJson || "{}",
+      language: "json",
+      confirmLabel: "确认回写至文档 Spec",
+      onConfirm: syncDriftToSpec,
+    });
+  };
+
+  return (
+    <View class="flex-1 flex-col gap-2 overflow-hidden">
+      {/* Request URL & Send Bar */}
+      <View class="flex-row items-center gap-1.5">
+        <Select
+          value={props.tab().endpoint.method || "GET"}
+          items={HTTP_METHODS.map((m) => ({ value: m, title: m }))}
+          onChange={(e) => {
+            if (e.value) {
+              updateTabDraft(props.tab().id, (ep) => ({ ...ep, method: e.value ?? "GET" }));
+            }
+          }}
+          trigger={
+            <View class="h-8 w-20 px-2 flex-row items-center justify-between rounded bg-card border border-border">
+              <Text class="text-xs font-bold font-mono text-primary">
+                {props.tab().endpoint.method || "GET"}
+              </Text>
+              <Text class="text-[10px] text-muted-foreground">▾</Text>
+            </View>
+          }
+          popupClass="bg-popover border border-border rounded-md shadow-md py-1"
+          itemClass="px-3 py-1 text-xs font-mono text-popover-foreground focus:bg-accent"
+        />
+
+        <If when={serviceOptions().length > 0}>
+          <Select
+            value={props.tab().endpoint.service || "default"}
+            items={serviceOptions()}
+            onChange={(e) => {
+              if (e.value) {
+                updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: e.value ?? "default" }));
+              }
+            }}
+            trigger={
+              <View class="h-8 px-2 flex-row items-center gap-1 rounded bg-secondary border border-border">
+                <Text class="text-[11px] font-mono text-secondary-foreground">
+                  {props.tab().endpoint.service || "default"}
+                </Text>
+                <Text class="text-[10px] text-muted-foreground">▾</Text>
+              </View>
+            }
+            popupClass="bg-popover border border-border rounded-md shadow-md py-1 min-w-64"
+            itemClass="px-2.5 py-1.5 text-xs font-mono text-popover-foreground focus:bg-accent"
+          />
+        </If>
+
+        <Input
+          testID="http-path-input"
+          value={props.tab().endpoint.path ?? ""}
+          placeholder="/v1/orders 或直接粘贴完整 URL / curl 命令..."
+          onChange={(e) => {
+            const val = e.value;
+            if (val.trim().toLowerCase().startsWith("curl ")) {
+              importCurlCommand(val);
+              return;
+            }
+            updateTabDraft(props.tab().id, (ep) => ({ ...ep, path: val }));
+          }}
+          onSubmit={() => void sendHttpForTab(props.tab().id)}
+          class="flex-1 h-8 px-2.5 text-xs font-mono bg-card text-foreground border border-border rounded"
+        />
+
+        <Button
+          testID="send-http-btn"
+          disabled={props.tab().loading}
+          onPress={() => void sendHttpForTab(props.tab().id)}
+          class="h-8 px-4 rounded bg-primary hover:bg-primary/90 items-center justify-center disabled:opacity-50"
+        >
+          <Text class="text-xs font-semibold text-primary-foreground">
+            {props.tab().loading ? "发送中..." : "Send ⌘↩"}
+          </Text>
+        </Button>
+      </View>
+
+      {/* Live Resolved Multi-Service URL Preview */}
+      <View class="flex-row items-center justify-between px-2 py-0.5 rounded bg-muted/40 border border-border/60">
+        <Text testID="resolved-url-preview" class="text-[11px] font-mono text-muted-foreground flex-1 line-clamp-1">
+          → {props.tab().resolvedUrl}
+        </Text>
+        <Text class="text-[10px] font-mono text-muted-foreground">
+          {activeEnvironment()?.network?.insecureTls ? "TLS: skip-verify" : "TLS: strict"} ·{" "}
+          proxy: {activeEnvironment()?.network?.proxy || "direct"}
+        </Text>
+      </View>
+
+      {/* Main Vertical Split: Request Editor (Top) + Response & Contract Inspector (Bottom) */}
+      <ResizablePanelGroup
+        axis="vertical"
+        class="flex-1"
+        handleClass="bg-border group-hover:bg-primary"
+      >
+        {/* Top Panel: Request Builder */}
+        <ResizablePanel size={300} minSize={150} class="flex-1 flex-col gap-1.5 pb-1.5">
+          <Tabs orientation="horizontal" class="flex-row items-center gap-1 border-b border-border pb-1">
+            {(
+              [
+                ["query", `Query (${(props.tab().endpoint.query ?? []).length})`],
+                ["headers", `Headers (${(props.tab().endpoint.headers ?? []).length})`],
+                ["body", "Body"],
+                ["auth", `Auth (${props.tab().endpoint.auth?.authType || "inherit"})`],
+                [
+                  "pipeline",
+                  `提取与断言 (${(props.tab().endpoint.pipeline?.assertions ?? []).length})`,
+                ],
+                ["scripts", "Pre/Post 脚本"],
+              ] as const
+            ).map(([id, label]) => (
+              <Tab
+                selected={reqSubTab() === id}
+                onPress={() => reqSubTab.set(id)}
+                class="px-2.5 py-1 rounded text-xs selected:bg-primary/15"
+              >
+                <Text
+                  class={
+                    reqSubTab() === id
+                      ? "text-xs font-semibold text-primary"
+                      : "text-xs text-muted-foreground"
+                  }
+                >
+                  {label}
+                </Text>
+              </Tab>
+            ))}
+          </Tabs>
+
+          <If when={reqSubTab() === "query"}>
+            <UnifiedKvTable
+              rows={() => props.tab().endpoint.query ?? []}
+              showDocMeta={props.showDocMeta}
+              emptyLabel="无 Query 参数"
+              onChange={(rows, isSpec) =>
+                updateTabDraft(props.tab().id, (ep) => ({ ...ep, query: rows }), isSpec)
+              }
+            />
+          </If>
+
+          <If when={reqSubTab() === "headers"}>
+            <UnifiedKvTable
+              rows={() => props.tab().endpoint.headers ?? []}
+              showDocMeta={props.showDocMeta}
+              emptyLabel="无自定义 Header（默认继承项目与目录公共 Header）"
+              onChange={(rows, isSpec) =>
+                updateTabDraft(props.tab().id, (ep) => ({ ...ep, headers: rows }), isSpec)
+              }
+            />
+          </If>
+
+          <If when={reqSubTab() === "body"}>
+            <View class="flex-1 flex-row gap-2 overflow-hidden">
+              <View class="flex-1 flex-col gap-1 overflow-hidden">
+                <View class="flex-row items-center justify-between">
+                  <View class="flex-row gap-1">
+                    {(["json", "text", "graphql", "form"] as const).map((bt) => (
+                      <Button
+                        onPress={() =>
+                          updateTabDraft(props.tab().id, (ep) => ({ ...ep, bodyType: bt }))
+                        }
+                        class={
+                          (props.tab().endpoint.bodyType || "json") === bt
+                            ? "px-2 py-0.5 rounded bg-primary/15 border border-primary/40"
+                            : "px-2 py-0.5 rounded bg-muted border border-border"
+                        }
+                      >
+                        <Text class="text-[10px] font-mono text-foreground">{bt.toUpperCase()}</Text>
+                      </Button>
+                    ))}
+                  </View>
+                  <If when={props.showDocMeta() && schemaFields().length > 0}>
+                    <View class="flex-row gap-1.5">
+                      <Button
+                        onPress={applySampleFromSchema}
+                        class="px-2 py-0.5 rounded bg-secondary border border-border"
+                      >
+                        <Text class="text-[10px] text-secondary-foreground">填入文档示例</Text>
+                      </Button>
+                      <Button
+                        onPress={() => showSchemaSidebar.update((v) => !v)}
+                        class="px-2 py-0.5 rounded bg-secondary border border-border"
+                      >
+                        <Text class="text-[10px] text-secondary-foreground">
+                          {showSchemaSidebar() ? "收起约束侧栏" : "展开约束侧栏"}
+                        </Text>
+                      </Button>
+                    </View>
+                  </If>
+                </View>
+                <SmartCodeEditor
+                  value={() => props.tab().endpoint.body ?? ""}
+                  language={() =>
+                    (props.tab().endpoint.bodyType || "json") === "json" ? "json" : "text"
+                  }
+                  diagnostics={() => props.tab().diagnostics}
+                  schemaFields={schemaFields}
+                  onChange={(val) =>
+                    updateTabDraft(props.tab().id, (ep) => ({ ...ep, body: val }))
+                  }
+                />
+              </View>
+
+              {/* Blended Mode Inline Body Schema Constraints Sidebar */}
+              <If when={props.showDocMeta() && showSchemaSidebar() && schemaFields().length > 0}>
+                <View class="w-64 bg-sidebar border border-border rounded-md p-2 flex-col gap-1.5">
+                  <Text class="text-[11px] font-semibold text-foreground">
+                    📖 Body 字段约束 ({props.tab().endpoint.bodySchemaRef || "Inline Schema"})
+                  </Text>
+                  <Scroll class="flex-1">
+                    <View class="gap-1.5">
+                      <Each of={schemaFields()} key={(f) => f.key ?? ""}>
+                        {(f) => (
+                          <View class="p-1.5 rounded bg-card border border-border/70 gap-0.5">
+                            <View class="flex-row items-center justify-between">
+                              <Text class="text-[11px] font-mono font-semibold text-foreground">
+                                {f().key}
+                              </Text>
+                              <Text
+                                class={
+                                  f().required
+                                    ? "text-[10px] font-mono text-destructive"
+                                    : "text-[10px] font-mono text-muted-foreground"
+                                }
+                              >
+                                {f().paramType}
+                                {f().required ? "*" : ""}
+                              </Text>
+                            </View>
+                            <If when={Boolean(f().description)}>
+                              <Text class="text-[10px] text-muted-foreground">
+                                {f().description}
+                              </Text>
+                            </If>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </Scroll>
+                </View>
+              </If>
+            </View>
+          </If>
+
+          <If when={reqSubTab() === "auth"}>
+            <View class="flex-1 p-3 bg-card border border-border rounded-md gap-2.5">
+              <View class="flex-row items-center gap-2">
+                <Text class="text-xs font-medium text-foreground w-24">鉴权类型</Text>
+                <Select
+                  value={props.tab().endpoint.auth?.authType || "inherit"}
+                  items={[
+                    { value: "inherit", title: "Inherit (继承目录 / 项目鉴权)" },
+                    { value: "none", title: "No Auth" },
+                    { value: "bearer", title: "Bearer Token" },
+                    { value: "basic", title: "Basic Auth" },
+                    { value: "apiKey", title: "API Key" },
+                  ]}
+                  onChange={(e) => {
+                    if (e.value) {
+                      updateTabDraft(props.tab().id, (ep) => ({
+                        ...ep,
+                        auth: { ...(ep.auth ?? {}), authType: e.value ?? "inherit" },
+                      }));
+                    }
+                  }}
+                  trigger={
+                    <View class="h-8 px-3 flex-row items-center justify-between w-64 bg-background border border-border rounded">
+                      <Text class="text-xs text-foreground">
+                        {props.tab().endpoint.auth?.authType || "inherit"}
+                      </Text>
+                      <Text class="text-[10px] text-muted-foreground">▾</Text>
+                    </View>
+                  }
+                  popupClass="bg-popover border border-border rounded-md shadow-md py-1"
+                  itemClass="px-3 py-1.5 text-xs text-popover-foreground focus:bg-accent"
+                />
+              </View>
+
+              <If when={props.tab().endpoint.auth?.authType === "bearer"}>
+                <View class="flex-row items-center gap-2">
+                  <Text class="text-xs text-muted-foreground w-24">Token</Text>
+                  <Input
+                    value={props.tab().endpoint.auth?.token ?? ""}
+                    placeholder="{{access_token}}"
+                    onChange={(e) =>
+                      updateTabDraft(props.tab().id, (ep) => ({
+                        ...ep,
+                        auth: { ...(ep.auth ?? {}), token: e.value },
+                      }))
+                    }
+                    class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
+                  />
+                </View>
+              </If>
+
+              <If when={props.tab().endpoint.auth?.authType === "basic"}>
+                <View class="flex-row items-center gap-2">
+                  <Input
+                    value={props.tab().endpoint.auth?.username ?? ""}
+                    placeholder="Username"
+                    onChange={(e) =>
+                      updateTabDraft(props.tab().id, (ep) => ({
+                        ...ep,
+                        auth: { ...(ep.auth ?? {}), username: e.value },
+                      }))
+                    }
+                    class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
+                  />
+                  <Input
+                    value={props.tab().endpoint.auth?.password ?? ""}
+                    placeholder="Password"
+                    masked={true}
+                    onChange={(e) =>
+                      updateTabDraft(props.tab().id, (ep) => ({
+                        ...ep,
+                        auth: { ...(ep.auth ?? {}), password: e.value },
+                      }))
+                    }
+                    class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
+                  />
+                </View>
+              </If>
+            </View>
+          </If>
+
+          <If when={reqSubTab() === "pipeline"}>
+            <Scroll class="flex-1 p-2.5 bg-card border border-border rounded-md">
+              <View class="gap-3">
+                <View class="gap-1.5">
+                  <View class="flex-row items-center justify-between">
+                    <Text class="text-xs font-semibold text-foreground">
+                      零代码变量提取 (Rust JSONPath → Runtime 变量)
+                    </Text>
+                    <Button
+                      onPress={() =>
+                        updateTabDraft(props.tab().id, (ep) => ({
+                          ...ep,
+                          pipeline: {
+                            ...(ep.pipeline ?? {}),
+                            extract: [
+                              ...(ep.pipeline?.extract ?? []),
+                              { varName: "new_var", source: "body.jsonpath", expr: "$.data" },
+                            ],
+                          },
+                        }))
+                      }
+                      class="px-2 py-0.5 rounded bg-secondary border border-border"
+                    >
+                      <Text class="text-[10px] text-secondary-foreground">+ 提取规则</Text>
+                    </Button>
+                  </View>
+                  <Each of={props.tab().endpoint.pipeline?.extract ?? []} key="index">
+                    {(rule, idx) => (
+                      <View class="flex-row items-center gap-1.5">
+                        <Input
+                          value={rule().varName ?? ""}
+                          placeholder="变量名"
+                          onChange={(e) =>
+                            updateTabDraft(props.tab().id, (ep) => {
+                              const list = [...(ep.pipeline?.extract ?? [])];
+                              list[idx()] = { ...list[idx()], varName: e.value };
+                              return { ...ep, pipeline: { ...(ep.pipeline ?? {}), extract: list } };
+                            })
+                          }
+                          class="w-36 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                        />
+                        <Input
+                          value={rule().expr ?? ""}
+                          placeholder="$.order_id"
+                          onChange={(e) =>
+                            updateTabDraft(props.tab().id, (ep) => {
+                              const list = [...(ep.pipeline?.extract ?? [])];
+                              list[idx()] = { ...list[idx()], expr: e.value };
+                              return { ...ep, pipeline: { ...(ep.pipeline ?? {}), extract: list } };
+                            })
+                          }
+                          class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                        />
+                      </View>
+                    )}
+                  </Each>
+                </View>
+
+                <View class="gap-1.5">
+                  <View class="flex-row items-center justify-between">
+                    <Text class="text-xs font-semibold text-foreground">
+                      声明式断言 (Rust 原生执行 &lt; 0.1ms)
+                    </Text>
+                    <Button
+                      onPress={() =>
+                        updateTabDraft(props.tab().id, (ep) => ({
+                          ...ep,
+                          pipeline: {
+                            ...(ep.pipeline ?? {}),
+                            assertions: [
+                              ...(ep.pipeline?.assertions ?? []),
+                              { name: "新断言", expr: "status == 200", enabled: true },
+                            ],
+                          },
+                        }))
+                      }
+                      class="px-2 py-0.5 rounded bg-secondary border border-border"
+                    >
+                      <Text class="text-[10px] text-secondary-foreground">+ 断言</Text>
+                    </Button>
+                  </View>
+                  <Each of={props.tab().endpoint.pipeline?.assertions ?? []} key="index">
+                    {(rule, idx) => (
+                      <View class="flex-row items-center gap-1.5">
+                        <Input
+                          value={rule().name ?? ""}
+                          placeholder="断言名称"
+                          onChange={(e) =>
+                            updateTabDraft(props.tab().id, (ep) => {
+                              const list = [...(ep.pipeline?.assertions ?? [])];
+                              list[idx()] = { ...list[idx()], name: e.value };
+                              return { ...ep, pipeline: { ...(ep.pipeline ?? {}), assertions: list } };
+                            })
+                          }
+                          class="w-40 h-7 px-2 text-xs bg-background text-foreground border border-border rounded"
+                        />
+                        <Input
+                          value={rule().expr ?? ""}
+                          placeholder="status == 200 / latency_ms < 500 / $.code == 0"
+                          onChange={(e) =>
+                            updateTabDraft(props.tab().id, (ep) => {
+                              const list = [...(ep.pipeline?.assertions ?? [])];
+                              list[idx()] = { ...list[idx()], expr: e.value };
+                              return { ...ep, pipeline: { ...(ep.pipeline ?? {}), assertions: list } };
+                            })
+                          }
+                          class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                        />
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </View>
+            </Scroll>
+          </If>
+
+          <If when={reqSubTab() === "scripts"}>
+            <View class="flex-1 flex-row gap-2">
+              <SmartCodeEditor
+                toolbarLabel="Pre-request Script (wd.* / pm.*)"
+                language={() => "javascript"}
+                value={() => props.tab().endpoint.pipeline?.preScript ?? ""}
+                placeholder="// 示例: wd.env.set('req_ts', Date.now());"
+                onChange={(val) =>
+                  updateTabDraft(props.tab().id, (ep) => ({
+                    ...ep,
+                    pipeline: { ...(ep.pipeline ?? {}), preScript: val },
+                  }))
+                }
+              />
+              <SmartCodeEditor
+                toolbarLabel="Post-response Script (wd.* / pm.*)"
+                language={() => "javascript"}
+                value={() => props.tab().endpoint.pipeline?.postScript ?? ""}
+                placeholder="// 示例: pm.test('ok', () => pm.expect(pm.response.code).to.eql(200));"
+                onChange={(val) =>
+                  updateTabDraft(props.tab().id, (ep) => ({
+                    ...ep,
+                    pipeline: { ...(ep.pipeline ?? {}), postScript: val },
+                  }))
+                }
+              />
+            </View>
+          </If>
+        </ResizablePanel>
+
+        {/* Bottom Panel: Response + 5-Stage Timing Waterfall + Contract Drift */}
+        <ResizablePanel size={320} minSize={150} class="flex-1 flex-col gap-1.5 pt-1.5">
+          <If
+            when={response()}
+            else={
+              <View class="flex-1 bg-card border border-border rounded-md items-center justify-center gap-1 p-4">
+                <If when={Boolean(props.tab().error)}>
+                  <Text class="text-xs font-mono text-destructive">{props.tab().error}</Text>
+                </If>
+                <Text class="text-xs text-muted-foreground">
+                  点击「Send ⌘↩」执行请求 — 将采集 DNS / TCP / TLS / TTFB / 下载五段微秒耗时并自动执行契约偏离检测
+                </Text>
+              </View>
+            }
+          >
+            {(res) => (
+              <View class="flex-1 flex-col gap-1.5 overflow-hidden">
+                {/* Response Status & Metrics Strip */}
+                <View class="flex-row items-center justify-between px-2.5 py-1.5 rounded bg-card border border-border">
+                  <View class="flex-row items-center gap-2.5">
+                    <View
+                      class={
+                        (res().statusCode ?? 0) >= 200 && (res().statusCode ?? 0) < 300
+                          ? "px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40"
+                          : "px-2 py-0.5 rounded bg-destructive/15 border border-destructive/40"
+                      }
+                    >
+                      <Text
+                        class={
+                          (res().statusCode ?? 0) >= 200 && (res().statusCode ?? 0) < 300
+                            ? "text-xs font-bold font-mono text-emerald-500"
+                            : "text-xs font-bold font-mono text-destructive"
+                        }
+                      >
+                        {res().statusCode} {res().statusText}
+                      </Text>
+                    </View>
+                    <Text class="text-xs font-mono text-foreground">
+                      {((res().timing?.totalUs ?? 0) / 1000).toFixed(1)} ms
+                    </Text>
+                    <Text class="text-xs font-mono text-muted-foreground">
+                      {((res().sizeBytes ?? 0) / 1024).toFixed(2)} KB · {res().httpVersion}
+                    </Text>
+                  </View>
+
+                  <View class="flex-row items-center gap-1.5">
+                    <If when={(res().contractDrift ?? []).length > 0}>
+                      <Button
+                        onPress={openContractDiff}
+                        class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/50"
+                      >
+                        <Text class="text-[11px] font-medium text-amber-500">
+                          ⚠️ 契约偏离 ({(res().contractDrift ?? []).length}) · 查看 Diff
+                        </Text>
+                      </Button>
+                    </If>
+                    <If when={Boolean(res().mergedSpecSchemaJson)}>
+                      <Button
+                        onPress={syncDriftToSpec}
+                        class="px-2 py-0.5 rounded bg-primary/15 border border-primary/40"
+                      >
+                        <Text class="text-[11px] font-medium text-primary">
+                          同步至 {res().statusCode} 响应文档
+                        </Text>
+                      </Button>
+                    </If>
+                  </View>
+                </View>
+
+                {/* Response Sub-Tabs */}
+                <Tabs orientation="horizontal" class="flex-row items-center gap-1">
+                  {(
+                    [
+                      ["body", "响应 Body"],
+                      ["headers", `Headers (${(res().headers ?? []).length})`],
+                      ["waterfall", "五段耗时瀑布 & TLS"],
+                      ["assertions", `断言 (${(res().assertions ?? []).filter((a) => a.passed).length}/${(res().assertions ?? []).length})`],
+                      ["spec", "期望响应文档"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <Tab
+                      selected={respSubTab() === id}
+                      onPress={() => respSubTab.set(id)}
+                      class="px-2 py-0.5 rounded selected:bg-primary/15"
+                    >
+                      <Text
+                        class={
+                          respSubTab() === id
+                            ? "text-[11px] font-semibold text-primary"
+                            : "text-[11px] text-muted-foreground"
+                        }
+                      >
+                        {label}
+                      </Text>
+                    </Tab>
+                  ))}
+                </Tabs>
+
+                <If when={respSubTab() === "body"}>
+                  <SmartCodeEditor
+                    value={() => res().body ?? ""}
+                    language={() => "json"}
+                    readOnly={true}
+                    toolbarLabel={`Response Body · ${res().remoteAddr}`}
+                  />
+                </If>
+
+                <If when={respSubTab() === "headers"}>
+                  <Scroll class="flex-1 bg-card border border-border rounded-md p-2">
+                    <View class="gap-1">
+                      <Each of={res().headers ?? []} key="index">
+                        {(h) => (
+                          <View class="flex-row gap-2 py-0.5 border-b border-border/50">
+                            <Text class="w-48 text-xs font-mono font-semibold text-foreground">
+                              {h().key}
+                            </Text>
+                            <Text class="flex-1 text-xs font-mono text-muted-foreground">
+                              {h().value}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </Scroll>
+                </If>
+
+                <If when={respSubTab() === "waterfall"}>
+                  <View class="flex-1 bg-card border border-border rounded-md p-3 gap-2">
+                    <Text class="text-xs font-semibold text-foreground">
+                      五段微秒级耗时瀑布 · {res().remoteAddr} · {res().tlsSummary}
+                    </Text>
+                    {(
+                      [
+                        ["DNS 解析", res().timing?.dnsUs ?? 0, "#38bdf8"],
+                        ["TCP 握手", res().timing?.tcpUs ?? 0, "#22c55e"],
+                        ["TLS 握手", res().timing?.tlsUs ?? 0, "#a855f7"],
+                        ["TTFB 首包", res().timing?.ttfbUs ?? 0, "#f59e0b"],
+                        ["正文下载", res().timing?.downloadUs ?? 0, "#3b82f6"],
+                      ] as const
+                    ).map(([label, us, color]) => {
+                      const total = Math.max(res().timing?.totalUs ?? 1, 1);
+                      const pct = Math.max(2, Math.min(100, Math.round((us / total) * 100)));
+                      return (
+                        <View class="flex-row items-center gap-2">
+                          <Text class="w-20 text-xs text-muted-foreground">{label}</Text>
+                          <View class="flex-1 h-3 rounded bg-muted overflow-hidden">
+                            <View
+                              style={{
+                                width: `${pct}%`,
+                                height: "100%",
+                                backgroundColor: color,
+                              }}
+                            />
+                          </View>
+                          <Text class="w-20 text-right text-xs font-mono text-foreground">
+                            {(us / 1000).toFixed(2)} ms
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </If>
+
+                <If when={respSubTab() === "assertions"}>
+                  <Scroll class="flex-1 bg-card border border-border rounded-md p-2.5">
+                    <View class="gap-1.5">
+                      <Each of={res().assertions ?? []} key="index">
+                        {(a) => (
+                          <View class="p-2 rounded bg-background border border-border flex-row items-center justify-between">
+                            <Text class="text-xs font-medium text-foreground">
+                              {a().passed ? "✅ " : "❌ "}
+                              {a().name} ({a().expr})
+                            </Text>
+                            <Text class="text-[11px] font-mono text-muted-foreground">
+                              {a().message}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                      <If when={Object.keys(res().extractedVars ?? {}).length > 0}>
+                        <View class="mt-2 p-2 rounded bg-primary/10 border border-primary/30 gap-1">
+                          <Text class="text-xs font-semibold text-primary">
+                            已提取至本地 Runtime 变量（未改动 Git 文件）：
+                          </Text>
+                          <Each of={Object.entries(res().extractedVars ?? {})} key={(e) => e[0]}>
+                            {(entry) => (
+                              <Text class="text-xs font-mono text-foreground">
+                                {entry()[0]} = {entry()[1]}
+                              </Text>
+                            )}
+                          </Each>
+                        </View>
+                      </If>
+                    </View>
+                  </Scroll>
+                </If>
+
+                <If when={respSubTab() === "spec"}>
+                  <SmartCodeEditor
+                    value={() =>
+                      props.tab().endpoint.responseSchemas?.[String(res().statusCode ?? 200)] ??
+                      "// 尚未定义此状态码的响应文档 Schema"
+                    }
+                    language={() => "json"}
+                    readOnly={true}
+                    toolbarLabel={`期望 HTTP ${res().statusCode} 响应 Schema`}
+                  />
+                </If>
+              </View>
+            )}
+          </If>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </View>
+  );
+}

@@ -1,11 +1,74 @@
 {
-  "name": "wiredeck",
-  "id": "com.example.wiredeck",
-  "version": "1.0.0",
+  "name": "Wiredeck",
+  "id": "dev.wiredeck.app",
+  "version": "0.1.0",
   "build": 1,
   "dependencies": {
     "wiredeck-native": {
       "path": "ext/wiredeck-native"
+    }
+  },
+  "theme": {
+    "cssVars": {
+      "theme": {
+        "radius": "6px"
+      },
+      "light": {
+        "background": "#f8fafc",
+        "foreground": "#0f172a",
+        "card": "#ffffff",
+        "card-foreground": "#0f172a",
+        "popover": "#ffffff",
+        "popover-foreground": "#0f172a",
+        "primary": "#2563eb",
+        "primary-foreground": "#ffffff",
+        "secondary": "#f1f5f9",
+        "secondary-foreground": "#0f172a",
+        "muted": "#f1f5f9",
+        "muted-foreground": "#64748b",
+        "accent": "#e2e8f0",
+        "accent-foreground": "#0f172a",
+        "destructive": "#dc2626",
+        "border": "#e2e8f0",
+        "input": "#cbd5e1",
+        "ring": "#3b82f6",
+        "sidebar": "#f1f5f9",
+        "sidebar-foreground": "#1e293b",
+        "sidebar-primary": "#2563eb",
+        "sidebar-primary-foreground": "#ffffff",
+        "sidebar-accent": "#e2e8f0",
+        "sidebar-accent-foreground": "#0f172a",
+        "sidebar-border": "#e2e8f0",
+        "sidebar-ring": "#3b82f6"
+      },
+      "dark": {
+        "background": "#0b1120",
+        "foreground": "#f1f5f9",
+        "card": "#111827",
+        "card-foreground": "#f1f5f9",
+        "popover": "#1e293b",
+        "popover-foreground": "#f1f5f9",
+        "primary": "#3b82f6",
+        "primary-foreground": "#ffffff",
+        "secondary": "#1e293b",
+        "secondary-foreground": "#e2e8f0",
+        "muted": "#1e293b",
+        "muted-foreground": "#94a3b8",
+        "accent": "#1e293b",
+        "accent-foreground": "#f8fafc",
+        "destructive": "#ef4444",
+        "border": "#1f2937",
+        "input": "#334155",
+        "ring": "#60a5fa",
+        "sidebar": "#0f172a",
+        "sidebar-foreground": "#e2e8f0",
+        "sidebar-primary": "#3b82f6",
+        "sidebar-primary-foreground": "#ffffff",
+        "sidebar-accent": "#1e293b",
+        "sidebar-accent-foreground": "#f8fafc",
+        "sidebar-border": "#1f2937",
+        "sidebar-ring": "#60a5fa"
+      }
     }
   }
 }

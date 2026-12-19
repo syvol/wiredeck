@@ -1,0 +1,403 @@
+//! Pure Documentation & Design Studio View (`📖 纯文档` mode & left pane of `◫ 分屏` mode).
+//! Renders Markdown description via `<TextView>`, parameter/event/tool/proto specifications,
+//! interactive edit toggle, multi-language codegen, and 1-click jump to Debug mode.
+
+import { Clipboard, computed, Scroll, signal, Text, View } from "nsh";
+import { Button, Input, Select, Tab, Tabs, TextView } from "nsh/base";
+import { InteropApi, type EndpointStatus } from "wiredeck-native";
+import { SmartCodeEditor } from "../editors/SmartCodeEditor";
+import { protocolBadgeStyle } from "../shell/Sidebar";
+import {
+  activeEnvId,
+  notify,
+  openSpecSyncPreview,
+  type OpenTab,
+  project,
+  setTabMode,
+  updateTabDraft,
+} from "../state/store";
+
+export interface DocStudioViewProps {
+  tab: () => OpenTab;
+}
+
+const CODEGEN_LANGS = [
+  { id: "curl", label: "cURL" },
+  { id: "rust", label: "Rust" },
+  { id: "typescript", label: "TypeScript" },
+  { id: "python", label: "Python" },
+  { id: "go", label: "Go" },
+  { id: "grpcurl", label: "grpcurl" },
+] as const;
+
+export function DocStudioView(props: DocStudioViewProps) {
+  const editing = signal(false);
+  const codeLang = signal<string>("curl");
+
+  const badge = computed(() =>
+    protocolBadgeStyle(props.tab().endpoint.kind, props.tab().endpoint.method),
+  );
+
+  const generatedSnippet = computed(() => {
+    const p = project();
+    const ep = props.tab().endpoint;
+    const lang = ep.kind === "grpc" && codeLang() === "curl" ? "grpcurl" : codeLang();
+    try {
+      return InteropApi.generateCode(p?.rootPath ?? "", activeEnvId(), ep, lang);
+    } catch (err) {
+      return `// Codegen error: ${String(err)}`;
+    }
+  });
+
+  const copySnippet = async () => {
+    await Clipboard.writeText(generatedSnippet());
+    notify(`已复制 ${codeLang().toUpperCase()} 调用代码`, "success");
+  };
+
+  return (
+    <Scroll testID="doc-studio-view" class="flex-1 bg-card border border-border rounded-md">
+      <View class="p-4 gap-4">
+        {/* Header: Title + Status + Actions */}
+        <View class="flex-row items-start justify-between gap-3 border-b border-border pb-3">
+          <View class="flex-1 gap-1.5">
+            <View class="flex-row items-center gap-2 flex-wrap">
+              <View
+                style={{
+                  backgroundColor: `${badge().color}22`,
+                  borderColor: `${badge().color}66`,
+                  borderWidth: 1,
+                }}
+                class="px-2 py-0.5 rounded"
+              >
+                <Text
+                  style={{ color: badge().color }}
+                  class="text-xs font-bold font-mono"
+                >
+                  {badge().label}
+                </Text>
+              </View>
+              <If
+                when={editing()}
+                else={
+                  <Text class="text-lg font-bold text-foreground">
+                    {props.tab().endpoint.name || "未命名接口"}
+                  </Text>
+                }
+              >
+                <Input
+                  value={props.tab().endpoint.name ?? ""}
+                  onChange={(e) =>
+                    updateTabDraft(props.tab().id, (ep) => ({ ...ep, name: e.value }), true)
+                  }
+                  class="h-8 px-2 text-sm font-bold bg-background text-foreground border border-border rounded min-w-56"
+                />
+              </If>
+
+              <Select
+                value={props.tab().endpoint.status || "developing"}
+                items={[
+                  { value: "designing", title: "设计中 (Designing)" },
+                  { value: "developing", title: "开发中 (Developing)" },
+                  { value: "released", title: "已发布 (Released)" },
+                  { value: "deprecated", title: "已废弃 (Deprecated)" },
+                ]}
+                onChange={(e) => {
+                  if (e.value) {
+                    updateTabDraft(
+                      props.tab().id,
+                      (ep) => ({ ...ep, status: e.value as EndpointStatus }),
+                      true,
+                    );
+                  }
+                }}
+                trigger={
+                  <View class="px-2 py-0.5 rounded bg-secondary border border-border">
+                    <Text class="text-[11px] font-medium text-secondary-foreground">
+                      {props.tab().endpoint.status || "developing"} ▾
+                    </Text>
+                  </View>
+                }
+                popupClass="bg-popover border border-border rounded-md shadow-md py-1"
+                itemClass="px-2.5 py-1 text-xs text-popover-foreground focus:bg-accent"
+              />
+            </View>
+
+            <Text class="text-xs font-mono text-muted-foreground">
+              {props.tab().endpoint.service ? `[${props.tab().endpoint.service}] ` : ""}
+              {props.tab().endpoint.path || props.tab().endpoint.mcpUrl || props.tab().endpoint.grpcService}
+              {"  ·  "}
+              {props.tab().resolvedUrl}
+            </Text>
+          </View>
+
+          <View class="flex-row items-center gap-1.5">
+            <Button
+              onPress={() => editing.update((v) => !v)}
+              class="h-7 px-2.5 rounded bg-secondary border border-border items-center justify-center"
+            >
+              <Text class="text-xs text-secondary-foreground">
+                {editing() ? "完成编辑" : "✎ 编辑说明"}
+              </Text>
+            </Button>
+            <Button
+              onPress={() => openSpecSyncPreview(props.tab().id)}
+              class="h-7 px-2.5 rounded bg-secondary border border-border items-center justify-center"
+            >
+              <Text class="text-xs text-secondary-foreground">保存 YAML Spec</Text>
+            </Button>
+            <Button
+              testID="doc-jump-debug-btn"
+              onPress={() => setTabMode(props.tab().id, "blended")}
+              class="h-7 px-3 rounded bg-primary items-center justify-center"
+            >
+              <Text class="text-xs font-semibold text-primary-foreground">▶ 带入示例去调试</Text>
+            </Button>
+          </View>
+        </View>
+
+        {/* Markdown Description (Read or Edit) */}
+        <View class="gap-1.5">
+          <Text class="text-xs font-semibold text-muted-foreground uppercase">接口说明 (Markdown)</Text>
+          <If
+            when={editing()}
+            else={
+              <View class="p-3 rounded-md bg-background/60 border border-border/70">
+                <TextView
+                  markdown={props.tab().endpoint.description || "_暂无接口说明，点击右上角「编辑说明」补充文档。_"}
+                  selectable={true}
+                />
+              </View>
+            }
+          >
+            <Input
+              multiline={true}
+              value={props.tab().endpoint.description ?? ""}
+              placeholder="支持完整 Markdown 语法编写接口业务规则与注意事项..."
+              onChange={(e) =>
+                updateTabDraft(props.tab().id, (ep) => ({ ...ep, description: e.value }), true)
+              }
+              class="h-32 p-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
+            />
+          </If>
+        </View>
+
+        {/* Parameters Specification Table */}
+        <If
+          when={
+            (props.tab().endpoint.headers ?? []).length > 0 ||
+            (props.tab().endpoint.query ?? []).length > 0
+          }
+        >
+          <View class="gap-1.5">
+            <Text class="text-xs font-semibold text-muted-foreground">
+              请求参数与 Header 规范
+            </Text>
+            <View class="border border-border rounded-md overflow-hidden">
+              <View class="flex-row bg-muted/60 px-3 py-1.5 border-b border-border gap-2">
+                <Text class="w-36 text-[11px] font-semibold text-muted-foreground">参数名</Text>
+                <Text class="w-20 text-[11px] font-semibold text-muted-foreground">位置</Text>
+                <Text class="w-24 text-[11px] font-semibold text-muted-foreground">类型 / 必填</Text>
+                <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">说明与枚举</Text>
+              </View>
+              <Each
+                of={[
+                  ...(props.tab().endpoint.headers ?? []).map((h) => ({ ...h, loc: "Header" })),
+                  ...(props.tab().endpoint.query ?? []).map((q) => ({
+                    ...q,
+                    loc: props.tab().endpoint.kind === "aisse" ? "Prompt Var" : "Query",
+                  })),
+                ]}
+                key="index"
+              >
+                {(p) => (
+                  <View class="flex-row px-3 py-1.5 border-b border-border/50 gap-2 items-center">
+                    <Text class="w-36 text-xs font-mono font-semibold text-foreground">
+                      {p().key}
+                    </Text>
+                    <Text class="w-20 text-[11px] font-mono text-muted-foreground">
+                      {p().loc}
+                    </Text>
+                    <Text class="w-24 text-[11px] font-mono text-foreground">
+                      {p().paramType || "string"}
+                      {p().required ? " *" : ""}
+                    </Text>
+                    <Text class="flex-1 text-xs text-muted-foreground">
+                      {p().description || "-"}
+                      {(p().enumValues ?? []).length > 0
+                        ? ` [${(p().enumValues ?? []).join(" | ")}]`
+                        : ""}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </View>
+        </If>
+
+        {/* WebSocket Events Catalog */}
+        <If when={props.tab().endpoint.kind === "ws" && (props.tab().endpoint.wsEvents ?? []).length > 0}>
+          <View class="gap-1.5">
+            <Text class="text-xs font-semibold text-muted-foreground">
+              WebSocket 收发消息事件字典 (Events Catalog)
+            </Text>
+            <Each of={props.tab().endpoint.wsEvents ?? []} key="index">
+              {(ev) => (
+                <View class="p-2.5 rounded-md bg-background border border-border gap-1">
+                  <View class="flex-row items-center gap-2">
+                    <Text class="text-xs font-bold font-mono text-sky-400">
+                      {ev().direction === "receive" ? "↙ 服务端推送" : "↗ 客户端发送"}
+                    </Text>
+                    <Text class="text-xs font-semibold text-foreground">{ev().name}</Text>
+                    <If when={Boolean(ev().matchExpr)}>
+                      <Text class="text-[10px] font-mono text-muted-foreground">
+                        match: {ev().matchExpr}
+                      </Text>
+                    </If>
+                  </View>
+                  <Text class="text-xs text-muted-foreground">{ev().description}</Text>
+                  <If when={Boolean(ev().example)}>
+                    <Text class="text-[11px] font-mono text-foreground bg-muted/40 p-2 rounded">
+                      {ev().example}
+                    </Text>
+                  </If>
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+
+        {/* MCP Offline Tools Snapshot Documentation */}
+        <If when={props.tab().endpoint.kind === "mcp"}>
+          <View class="gap-1.5">
+            <Text class="text-xs font-semibold text-muted-foreground">
+              MCP Tools 离线文档快照 ({(props.tab().endpoint.mcpToolsSnapshot ?? []).length} 个工具)
+            </Text>
+            <Each of={props.tab().endpoint.mcpToolsSnapshot ?? []} key={(t) => t.name ?? ""}>
+              {(tool) => (
+                <View class="p-2.5 rounded-md bg-background border border-border gap-1">
+                  <Text class="text-xs font-bold font-mono text-pink-400">{tool().name}</Text>
+                  <Text class="text-xs text-muted-foreground">{tool().description}</Text>
+                  <Text class="text-[11px] font-mono text-foreground bg-muted/40 p-2 rounded">
+                    {tool().inputSchemaJson}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+
+        {/* gRPC Proto Documentation */}
+        <If when={props.tab().endpoint.kind === "grpc" && props.tab().grpcServices.length > 0}>
+          <View class="gap-1.5">
+            <Text class="text-xs font-semibold text-muted-foreground">
+              gRPC Protobuf 服务契约 (protox 自动解析源码注释)
+            </Text>
+            <Each of={props.tab().grpcServices} key={(s) => s.fullName ?? ""}>
+              {(svc) => (
+                <View class="p-2.5 rounded-md bg-background border border-border gap-1.5">
+                  <Text class="text-xs font-bold font-mono text-cyan-400">{svc().fullName}</Text>
+                  <If when={Boolean(svc().docComment)}>
+                    <Text class="text-xs text-muted-foreground">{svc().docComment}</Text>
+                  </If>
+                  <Each of={svc().methods ?? []} key={(m) => m.name ?? ""}>
+                    {(m) => (
+                      <View class="pl-2 border-l-2 border-cyan-500/40 gap-0.5">
+                        <Text class="text-xs font-mono font-semibold text-foreground">
+                          rpc {m().name}({m().inputType}) → {m().outputType} [{m().callType}]
+                        </Text>
+                        <If when={Boolean(m().docComment)}>
+                          <Text class="text-[11px] text-muted-foreground">{m().docComment}</Text>
+                        </If>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+
+        {/* Request & Response JSON Schemas */}
+        <If when={Boolean(props.tab().endpoint.bodySchemaJson)}>
+          <View class="h-48 gap-1">
+            <Text class="text-xs font-semibold text-muted-foreground">
+              请求体 Schema ({props.tab().endpoint.bodySchemaRef || "Inline"})
+            </Text>
+            <SmartCodeEditor
+              value={() => props.tab().endpoint.bodySchemaJson ?? "{}"}
+              language={() => "json"}
+              readOnly={true}
+              showToolbar={false}
+            />
+          </View>
+        </If>
+
+        <If when={Object.keys(props.tab().endpoint.responseSchemas ?? {}).length > 0}>
+          <View class="gap-2">
+            <Text class="text-xs font-semibold text-muted-foreground">期望响应 Schema 契约</Text>
+            <Each
+              of={Object.entries(props.tab().endpoint.responseSchemas ?? {})}
+              key={(e) => e[0]}
+            >
+              {(entry) => (
+                <View class="h-44 gap-1">
+                  <Text class="text-xs font-mono font-semibold text-emerald-500">
+                    HTTP {entry()[0]}
+                  </Text>
+                  <SmartCodeEditor
+                    value={() => entry()[1]}
+                    language={() => "json"}
+                    readOnly={true}
+                    showToolbar={false}
+                  />
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+
+        {/* Multi-Language Client Code Generator */}
+        <View class="gap-1.5">
+          <View class="flex-row items-center justify-between">
+            <Text class="text-xs font-semibold text-muted-foreground">
+              客户端调用代码生成 (Codegen)
+            </Text>
+            <Button
+              onPress={() => void copySnippet()}
+              class="px-2.5 py-0.5 rounded bg-secondary border border-border"
+            >
+              <Text class="text-[11px] text-secondary-foreground">复制代码</Text>
+            </Button>
+          </View>
+          <Tabs orientation="horizontal" class="flex-row gap-1">
+            {CODEGEN_LANGS.map((l) => (
+              <Tab
+                selected={codeLang() === l.id}
+                onPress={() => codeLang.set(l.id)}
+                class="px-2 py-0.5 rounded selected:bg-primary/15"
+              >
+                <Text
+                  class={
+                    codeLang() === l.id
+                      ? "text-[11px] font-semibold text-primary"
+                      : "text-[11px] text-muted-foreground"
+                  }
+                >
+                  {l.label}
+                </Text>
+              </Tab>
+            ))}
+          </Tabs>
+          <View class="h-44">
+            <SmartCodeEditor
+              value={generatedSnippet}
+              language={() => (codeLang() === "typescript" ? "typescript" : codeLang() === "rust" ? "rust" : "text")}
+              readOnly={true}
+              showToolbar={false}
+            />
+          </View>
+        </View>
+      </View>
+    </Scroll>
+  );
+}

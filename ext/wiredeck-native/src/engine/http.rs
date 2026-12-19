@@ -1,0 +1,427 @@
+//! HTTP / REST / GraphQL execution engine over `hyper` + timed `transport::connect_timed`.
+//! Collects 5-stage microsecond `TimingWaterfall`, evaluates extractors & assertions,
+//! runs Contract Drift detection against documented response schemas, and records SQLite history.
+
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use bytes::Bytes;
+use http::{HeaderName, HeaderValue, Method, Request, Version};
+use http_body_util::{BodyExt, Full};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use serde_json::Value;
+use url::Url;
+
+use crate::{
+    engine::transport::connect_timed,
+    env::{
+        find_env, interpolate, resolve_effective_headers_and_auth, resolve_endpoint_url,
+        resolve_variables,
+    },
+    model::{
+        EnvNetworkConfig, ExecuteRequestOptions, HistoryEntry, KvParam, ProjectData, ProtocolKind,
+        TimingWaterfall, UnaryResult,
+    },
+    pipeline, schema, storage, workspace,
+};
+
+/// Executes a single HTTP/REST/GraphQL request with up to 5 redirects.
+pub async fn execute_http(opts: ExecuteRequestOptions) -> Result<UnaryResult, String> {
+    let project = load_or_default_project(&opts);
+    let (vars, _) = resolve_variables(&project, &opts.env_id, &opts.extra_vars);
+    let network = find_env(&project, &opts.env_id)
+        .map(|e| e.network.clone())
+        .unwrap_or_else(|| EnvNetworkConfig {
+            proxy: "direct".to_owned(),
+            insecure_tls: false,
+            timeout_ms: 30_000,
+        });
+
+    let mut url_str = resolve_endpoint_url(&opts.endpoint, &project, &opts.env_id, &vars);
+    let (mut req_headers, extra_query) =
+        resolve_effective_headers_and_auth(&opts.endpoint, &project, &vars);
+    if !extra_query.is_empty() {
+        let sep = if url_str.contains('?') { '&' } else { '?' };
+        let joined: Vec<String> = extra_query
+            .into_iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        url_str = format!("{url_str}{sep}{}", joined.join("&"));
+    }
+
+    let method_str = if opts.endpoint.method.trim().is_empty() {
+        "GET".to_owned()
+    } else {
+        opts.endpoint.method.trim().to_ascii_uppercase()
+    };
+    let body_text = interpolate(&opts.endpoint.body, &vars);
+    if !body_text.trim().is_empty()
+        && !req_headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+    {
+        let ct = match opts.endpoint.body_type.as_str() {
+            "text" => "text/plain; charset=utf-8",
+            "form" => "application/x-www-form-urlencoded",
+            _ => "application/json",
+        };
+        req_headers.push(("Content-Type".to_owned(), ct.to_owned()));
+    }
+
+    let overall_start = Instant::now();
+    let mut current_url = url_str.clone();
+    let mut current_method = method_str.clone();
+    let mut current_body = body_text.clone();
+    let mut final_resp = None;
+
+    for hop in 0..=5 {
+        let hop_res = send_single_http_hop(
+            &current_method,
+            &current_url,
+            &req_headers,
+            &current_body,
+            &network,
+        )
+        .await?;
+
+        let is_redirect = matches!(hop_res.status_code, 301 | 302 | 303 | 307 | 308);
+        if is_redirect && hop < 5 {
+            if let Some(loc) = hop_res
+                .headers
+                .iter()
+                .find(|h| h.key.eq_ignore_ascii_case("location"))
+                .map(|h| h.value.clone())
+            {
+                let base = Url::parse(&current_url).map_err(|e| e.to_string())?;
+                let next_url = base
+                    .join(&loc)
+                    .map(|u| u.to_string())
+                    .unwrap_or(loc);
+                if hop_res.status_code == 303
+                    || ((hop_res.status_code == 301 || hop_res.status_code == 302)
+                        && current_method == "POST")
+                {
+                    current_method = "GET".to_owned();
+                    current_body.clear();
+                }
+                current_url = next_url;
+                continue;
+            }
+        }
+
+        final_resp = Some(hop_res);
+        break;
+    }
+
+    let mut result = final_resp.ok_or_else(|| "Redirect loop exceeded".to_owned())?;
+    result.resolved_url = current_url.clone();
+    result.timing.total_us = overall_start.elapsed().as_micros().max(1) as u64;
+
+    // Pretty-print JSON body & run Contract Drift detection + Schema Inference
+    if let Ok(json_val) = serde_json::from_str::<Value>(&result.body) {
+        if let Ok(pretty) = serde_json::to_string_pretty(&json_val) {
+            result.body = pretty;
+        }
+        let inferred = schema::infer_schema_from_json(&json_val);
+        result.inferred_schema_json =
+            serde_json::to_string_pretty(&inferred).unwrap_or_default();
+
+        let status_key = result.status_code.to_string();
+        if let Some(doc_schema) = opts.endpoint.response_schemas.get(&status_key) {
+            result.contract_drift =
+                schema::detect_contract_drift(&json_val, doc_schema, &project.schemas);
+            let merged = schema::merge_inferred_into_schema(doc_schema, &json_val);
+            result.merged_spec_schema_json =
+                serde_json::to_string_pretty(&merged).unwrap_or_default();
+        } else {
+            result.merged_spec_schema_json = result.inferred_schema_json.clone();
+        }
+    }
+
+    // Run declarative JSONPath/header extractors & persist runtime variables
+    let extracted = pipeline::run_extractors(
+        &opts.endpoint.pipeline.extract,
+        result.status_code,
+        &result.headers,
+        &result.body,
+    );
+    if !extracted.is_empty() && !opts.project_id.is_empty() {
+        let env_name = if opts.env_id.is_empty() {
+            project.active_environment.clone()
+        } else {
+            opts.env_id.clone()
+        };
+        let _ = storage::with_storage(|db| {
+            for (k, v) in &extracted {
+                db.set_runtime_var(&opts.project_id, &env_name, k, v, &opts.endpoint.rel_path)?;
+            }
+            Ok(())
+        });
+    }
+    result.extracted_vars = extracted;
+
+    // Evaluate assertions
+    let latency_ms = result.timing.total_us / 1000;
+    result.assertions = pipeline::run_assertions(
+        &opts.endpoint.pipeline.assertions,
+        result.status_code,
+        latency_ms,
+        result.timing.ttfb_us / 1000,
+        &result.headers,
+        &result.body,
+    );
+
+    // Record execution history in SQLite
+    let history_id = uuid::Uuid::new_v4().to_string();
+    result.history_id = history_id.clone();
+    let req_snap = serde_json::json!({
+        "method": method_str,
+        "url": current_url,
+        "headers": req_headers,
+        "body": body_text,
+    })
+    .to_string();
+    let resp_snap = serde_json::json!({
+        "statusCode": result.status_code,
+        "statusText": result.status_text,
+        "timing": result.timing,
+        "headers": result.headers,
+        "body": result.body.chars().take(65536).collect::<String>(),
+    })
+    .to_string();
+    let _ = storage::with_storage(|db| {
+        db.record_history(&HistoryEntry {
+            id: history_id,
+            project_id: opts.project_id.clone(),
+            asset_rel_path: opts.endpoint.rel_path.clone(),
+            protocol: ProtocolKind::Http,
+            method_or_rpc: method_str,
+            target_url: current_url,
+            env_name: opts.env_id.clone(),
+            status_code: result.status_code,
+            status_text: result.status_text.clone(),
+            duration_ms: latency_ms as i64,
+            ttft_ms: (result.timing.ttfb_us / 1000) as i64,
+            request_json: req_snap,
+            response_json: resp_snap,
+            created_at: storage::now_ms(),
+        })
+    });
+
+    Ok(result)
+}
+
+async fn send_single_http_hop(
+    method_str: &str,
+    url_str: &str,
+    req_headers: &[(String, String)],
+    body_text: &str,
+    network: &EnvNetworkConfig,
+) -> Result<UnaryResult, String> {
+    let parsed = Url::parse(url_str).map_err(|e| format!("Invalid URL `{url_str}`: {e}"))?;
+    let scheme = parsed.scheme();
+    let use_tls = match scheme {
+        "https" => true,
+        "http" => false,
+        other => return Err(format!("Unsupported HTTP scheme `{other}`")),
+    };
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("URL missing host: `{url_str}`"))?;
+    let port = parsed.port_or_known_default().unwrap_or(if use_tls { 443 } else { 80 });
+
+    let alpn = if use_tls {
+        vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+    } else {
+        Vec::new()
+    };
+
+    let connected = connect_timed(host, port, use_tls, alpn, network).await?;
+    let mut timing = connected.timing;
+    let remote_addr = connected.remote_addr;
+    let tls_summary = connected.tls_summary;
+    let alpn_h2 = connected.alpn_h2;
+
+    let mut path_and_query = parsed.path().to_owned();
+    if path_and_query.is_empty() {
+        path_and_query = "/".to_owned();
+    }
+    if let Some(q) = parsed.query() {
+        path_and_query.push('?');
+        path_and_query.push_str(q);
+    }
+
+    let method =
+        Method::from_bytes(method_str.as_bytes()).map_err(|e| format!("Invalid HTTP method: {e}"))?;
+    let authority = if let Some(explicit_port) = parsed.port() {
+        format!("{host}:{explicit_port}")
+    } else {
+        host.to_owned()
+    };
+
+    let mut builder = Request::builder().method(method);
+    if alpn_h2 {
+        builder = builder.uri(url_str);
+    } else {
+        builder = builder.uri(&path_and_query);
+    }
+
+    let mut has_host = false;
+    let mut has_ua = false;
+    for (k, v) in req_headers {
+        if k.eq_ignore_ascii_case("host") {
+            has_host = true;
+        }
+        if k.eq_ignore_ascii_case("user-agent") {
+            has_ua = true;
+        }
+        if let (Ok(hn), Ok(hv)) = (
+            HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::from_str(v),
+        ) {
+            builder = builder.header(hn, hv);
+        }
+    }
+    if !has_host && !alpn_h2 {
+        builder = builder.header("Host", &authority);
+    }
+    if !has_ua {
+        builder = builder.header("User-Agent", "Wiredeck/1.0");
+    }
+
+    let body_bytes = if matches!(method_str, "GET" | "HEAD") && body_text.is_empty() {
+        Bytes::new()
+    } else {
+        Bytes::from(body_text.as_bytes().to_vec())
+    };
+    let req = builder
+        .body(Full::new(body_bytes))
+        .map_err(|e| format!("Failed to build HTTP request: {e}"))?;
+
+    let timeout_ms = if network.timeout_ms == 0 {
+        30_000
+    } else {
+        network.timeout_ms as u64
+    };
+    let timeout = Duration::from_millis(timeout_ms);
+
+    let io = TokioIo::new(connected.stream);
+    let ttfb_start = Instant::now();
+    let resp = if alpn_h2 {
+        let (mut sender, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+            .await
+            .map_err(|e| format!("HTTP/2 handshake failed: {e}"))?;
+        tokio::spawn(async move {
+            let _ = conn.await;
+        });
+        tokio::time::timeout(timeout, sender.send_request(req))
+            .await
+            .map_err(|_| format!("HTTP/2 request timed out after {timeout_ms}ms"))?
+            .map_err(|e| format!("HTTP/2 request failed: {e}"))?
+    } else {
+        let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
+            .await
+            .map_err(|e| format!("HTTP/1.1 handshake failed: {e}"))?;
+        tokio::spawn(async move {
+            let _ = conn.await;
+        });
+        tokio::time::timeout(timeout, sender.send_request(req))
+            .await
+            .map_err(|_| format!("HTTP request timed out after {timeout_ms}ms"))?
+            .map_err(|e| format!("HTTP request failed: {e}"))?
+    };
+
+    timing.ttfb_us = ttfb_start.elapsed().as_micros().max(1) as u64;
+
+    let status_code = resp.status().as_u16() as i32;
+    let status_text = resp
+        .status()
+        .canonical_reason()
+        .unwrap_or("")
+        .to_owned();
+    let http_version = match resp.version() {
+        Version::HTTP_10 => "HTTP/1.0",
+        Version::HTTP_11 => "HTTP/1.1",
+        Version::HTTP_2 => "HTTP/2",
+        Version::HTTP_3 => "HTTP/3",
+        _ => "HTTP",
+    }
+    .to_owned();
+
+    let headers: Vec<KvParam> = resp
+        .headers()
+        .iter()
+        .map(|(k, v)| KvParam::simple(k.to_string(), v.to_str().unwrap_or("").to_owned()))
+        .collect();
+
+    let dl_start = Instant::now();
+    let collected = tokio::time::timeout(timeout, resp.into_body().collect())
+        .await
+        .map_err(|_| "Response body download timed out".to_owned())?
+        .map_err(|e| format!("Failed to read response body: {e}"))?;
+    timing.download_us = dl_start.elapsed().as_micros().max(1) as u64;
+
+    let trailers: Vec<KvParam> = collected
+        .trailers()
+        .map(|tr| {
+            tr.iter()
+                .map(|(k, v)| KvParam::simple(k.to_string(), v.to_str().unwrap_or("").to_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let bytes = collected.to_bytes();
+    let size_bytes = bytes.len() as u64;
+    let body = String::from_utf8_lossy(&bytes).into_owned();
+
+    Ok(UnaryResult {
+        protocol: ProtocolKind::Http,
+        resolved_url: url_str.to_owned(),
+        status_code,
+        status_text,
+        http_version,
+        remote_addr,
+        tls_summary,
+        timing: TimingWaterfall {
+            dns_us: timing.dns_us,
+            tcp_us: timing.tcp_us,
+            tls_us: timing.tls_us,
+            ttfb_us: timing.ttfb_us,
+            download_us: timing.download_us,
+            total_us: timing.dns_us
+                + timing.tcp_us
+                + timing.tls_us
+                + timing.ttfb_us
+                + timing.download_us,
+        },
+        headers,
+        trailers,
+        body,
+        size_bytes,
+        ..UnaryResult::default()
+    })
+}
+
+/// Loads the project from disk if `project_root` is provided, otherwise builds a minimal Scratchpad project.
+pub fn load_or_default_project(opts: &ExecuteRequestOptions) -> ProjectData {
+    if !opts.project_root.is_empty() {
+        let env_opt = if opts.env_id.is_empty() {
+            None
+        } else {
+            Some(opts.env_id.as_str())
+        };
+        if let Ok(p) = workspace::load_project(Path::new(&opts.project_root), env_opt) {
+            return p;
+        }
+    }
+    ProjectData {
+        id: opts.project_id.clone(),
+        name: "Scratchpad".to_owned(),
+        active_environment: opts.env_id.clone(),
+        runtime_vars: BTreeMap::new(),
+        ..ProjectData::default()
+    }
+}

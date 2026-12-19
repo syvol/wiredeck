@@ -1,0 +1,1950 @@
+//! Git-friendly YAML workspace reader/writer, demo project seeder, and
+//! non-destructive Case vs Spec persistence.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value as JsonValue;
+
+use crate::{
+    env::resolve_variables,
+    model::{
+        AssertionRule, AuthConfig, EndpointDoc, EndpointStatus, EnvNetworkConfig, EnvironmentDoc,
+        ExtractRule, FolderDoc, KvParam, McpMountSpec, McpToolSnapshot, PipelineSpec, ProjectData,
+        ProtocolKind, SavedCase, SchemaDoc, SpecDiffPreview, WsEventSpec,
+    },
+    schema,
+    storage::{self, Storage},
+};
+
+// ---------------------------------------------------------------------------
+// On-disk YAML DTOs conforming to docs/ARCHITECTURE.md Section 6
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ProjectYaml {
+    schema_version: u32,
+    name: String,
+    description: String,
+    default_environment: String,
+    auth: AuthConfig,
+    headers: Vec<SimpleHeaderYaml>,
+    globals: BTreeMap<String, String>,
+    protos: ProtosConfigYaml,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ProtosConfigYaml {
+    include_dirs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SimpleHeaderYaml {
+    name: String,
+    value: String,
+    #[serde(default = "default_true")]
+    enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct EnvironmentYaml {
+    schema_version: u32,
+    name: String,
+    color: String,
+    network: EnvNetworkConfig,
+    services: BTreeMap<String, String>,
+    variables: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SchemaFileYaml {
+    schema_version: u32,
+    name: String,
+    description: String,
+    schema: JsonValue,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct FolderFileYaml {
+    schema_version: u32,
+    name: String,
+    description: String,
+    order: i32,
+    service: String,
+    auth: AuthConfig,
+    headers: Vec<SimpleHeaderYaml>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SpecParamYaml {
+    name: String,
+    #[serde(rename = "type", default = "default_string_type")]
+    param_type: String,
+    required: bool,
+    description: String,
+    example: String,
+    #[serde(rename = "enum", default, skip_serializing_if = "Vec::is_empty")]
+    enum_values: Vec<String>,
+    #[serde(default = "default_true")]
+    enabled: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    value: String,
+}
+
+fn default_string_type() -> String {
+    "string".to_owned()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SpecBodyYaml {
+    content_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    body_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema: Option<JsonValue>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    example: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SpecResponseYaml {
+    description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema: Option<JsonValue>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct WsHeartbeatYaml {
+    enabled: bool,
+    interval_ms: u32,
+    mode: String,
+    payload: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct WsEventItemYaml {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    match_expr: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    format: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema: Option<JsonValue>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    example: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct WsEventsYaml {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    send: Vec<WsEventItemYaml>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    receive: Vec<WsEventItemYaml>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct McpTransportYaml {
+    #[serde(rename = "type")]
+    transport_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    args: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    cwd: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    url: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    env: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct McpToolYaml {
+    name: String,
+    description: String,
+    #[serde(rename = "inputSchema", default)]
+    input_schema: JsonValue,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct McpSnapshotYaml {
+    protocol_version: String,
+    synced_at: String,
+    #[serde(default)]
+    tools: Vec<McpToolYaml>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct GrpcSchemaSourceYaml {
+    mode: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    proto_file: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct GrpcRpcYaml {
+    service_name: String,
+    method_name: String,
+    call_type: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct EndpointSpecYaml {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    headers: Vec<SpecParamYaml>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    query: Vec<SpecParamYaml>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prompt_variables: Vec<SpecParamYaml>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body: Option<SpecBodyYaml>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    body_template: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    benchmark_output: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    responses: BTreeMap<String, SpecResponseYaml>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    events: Option<WsEventsYaml>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    required_env: Vec<SpecParamYaml>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    snapshot: Option<McpSnapshotYaml>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ExtractRuleYaml {
+    var: String,
+    from: String,
+    expr: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct PipelineYaml {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extract: Vec<ExtractRuleYaml>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    assertions: Vec<AssertionRule>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pre_script: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    post_script: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct CaseYaml {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    query: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    body: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    variables: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    assertions: Vec<AssertionRule>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct EndpointFileYaml {
+    schema_version: u32,
+    kind: ProtocolKind,
+    name: String,
+    status: EndpointStatus,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    service: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    method: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    description: String,
+    #[serde(default)]
+    auth: AuthConfig,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    adapter: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mcp_mounts: Vec<McpMountSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    subprotocols: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heartbeat: Option<WsHeartbeatYaml>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transport: Option<McpTransportYaml>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema_source: Option<GrpcSchemaSourceYaml>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rpc: Option<GrpcRpcYaml>,
+    #[serde(default)]
+    spec: EndpointSpecYaml,
+    #[serde(default)]
+    pipeline: PipelineYaml,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cases: Vec<CaseYaml>,
+}
+
+// ---------------------------------------------------------------------------
+// Project ID helper & Demo Project Seeding
+// ---------------------------------------------------------------------------
+
+/// Computes a deterministic short project ID from a canonical root path.
+pub fn project_id_for_path(root: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let hash = Sha256::digest(canonical.to_string_lossy().as_bytes());
+    let mut hex = String::with_capacity(16);
+    for b in &hash[..8] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    format!("proj_{hex}")
+}
+
+/// Ensures a showcase multi-protocol demo project exists under `base_dir/demo-project`.
+pub fn ensure_demo_project(base_dir: &Path) -> Result<PathBuf, String> {
+    let demo_dir = base_dir.join("demo-project");
+    if demo_dir.join("project.yaml").exists() {
+        return Ok(demo_dir);
+    }
+    seed_demo_project(&demo_dir)?;
+    Ok(demo_dir)
+}
+
+/// Writes the complete showcase multi-protocol YAML project to `root`.
+pub fn seed_demo_project(root: &Path) -> Result<(), String> {
+    let dirs = [
+        root.join("environments"),
+        root.join("schemas"),
+        root.join("protos/order/v1"),
+        root.join("mcp"),
+        root.join("collections/order"),
+        root.join("collections/ai"),
+    ];
+    for d in &dirs {
+        fs::create_dir_all(d).map_err(|e| format!("mkdir {}: {e}", d.display()))?;
+    }
+
+    write_text(
+        &root.join(".gitignore"),
+        "environments/.env.local\n.DS_Store\n",
+    )?;
+
+    write_text(
+        &root.join("project.yaml"),
+        r#"schema_version: 1
+name: Payment Platform API
+description: 支付与订单核心域全协议示例集合（HTTP / WebSocket / AI SSE / MCP / gRPC）
+default_environment: staging
+auth:
+  auth_type: bearer
+  token: "{{access_token}}"
+headers:
+  - name: X-Client-Name
+    value: wiredeck
+    enabled: true
+globals:
+  api_version: v1
+  default_currency: CNY
+protos:
+  include_dirs:
+    - "./protos"
+"#,
+    )?;
+
+    write_text(
+        &root.join("environments/local.yaml"),
+        r##"schema_version: 1
+name: Local 本地开发
+color: "#22c55e"
+network:
+  proxy: direct
+  insecure_tls: true
+  timeout_ms: 15000
+services:
+  default: "http://127.0.0.1:8080"
+  ai_gateway: "http://127.0.0.1:11434"
+  quote_ws: "ws://127.0.0.1:8081"
+  order_grpc: "127.0.0.1:50051"
+variables:
+  tenant_id: org_local_dev
+  llm_model: qwen2.5:14b
+  access_token: dev_local_token_123
+"##,
+    )?;
+
+    write_text(
+        &root.join("environments/staging.yaml"),
+        r##"schema_version: 1
+name: Staging 测试环境
+color: "#f59e0b"
+network:
+  proxy: direct
+  insecure_tls: true
+  timeout_ms: 30000
+services:
+  default: "https://httpbin.org"
+  ai_gateway: "https://api.openai.com"
+  quote_ws: "wss://echo.websocket.events"
+  order_grpc: "127.0.0.1:50051"
+variables:
+  tenant_id: org_staging_01
+  llm_model: deepseek-reasoner
+  access_token: staging_demo_token
+"##,
+    )?;
+
+    write_text(
+        &root.join("environments/prod.yaml"),
+        r##"schema_version: 1
+name: Prod 生产环境
+color: "#ef4444"
+network:
+  proxy: system
+  insecure_tls: false
+  timeout_ms: 30000
+services:
+  default: "https://api.example.com"
+  ai_gateway: "https://llm.example.com"
+  quote_ws: "wss://ws.example.com"
+  order_grpc: "grpc.example.com:443"
+variables:
+  tenant_id: org_prod_main
+  llm_model: gpt-4.1
+"##,
+    )?;
+
+    write_text(
+        &root.join("environments/.env.local"),
+        "# Private local secrets (ignored by Git)\nOPENAI_API_KEY=sk-demo-replace-me\nPOSTGRES_DSN=postgres://readonly:secret@127.0.0.1:5432/orders\n",
+    )?;
+
+    write_text(
+        &root.join("schemas/CreateOrderReq.schema.yaml"),
+        r#"schema_version: 1
+name: CreateOrderReq
+description: 创建订单通用请求载荷
+schema:
+  type: object
+  required: [sku_id, quantity]
+  properties:
+    sku_id:
+      type: string
+      description: 平台商品唯一编码
+      example: "SKU_1001"
+    quantity:
+      type: integer
+      minimum: 1
+      maximum: 99
+      description: 购买数量
+      example: 2
+    remark:
+      type: string
+      description: 用户订单备注（选填）
+      example: "工作日派送"
+"#,
+    )?;
+
+    write_text(
+        &root.join("schemas/ApiError.schema.yaml"),
+        r#"schema_version: 1
+name: ApiError
+description: 平台统一错误响应结构
+schema:
+  type: object
+  required: [code, message]
+  properties:
+    code:
+      type: string
+      description: 业务错误码
+      example: "ERR_OUT_OF_STOCK"
+    message:
+      type: string
+      description: 可读错误说明
+      example: "商品库存不足"
+"#,
+    )?;
+
+    write_text(
+        &root.join("protos/order/v1/order.proto"),
+        r#"syntax = "proto3";
+
+package order.v1;
+
+// 订单核心 gRPC 服务（由 Wiredeck protox 免 protoc 实时解析）
+service OrderService {
+  // 查询单笔订单详情（Unary）
+  rpc GetOrder(GetOrderRequest) returns (OrderReply);
+  // 订阅订单状态流式推送（Server Streaming）
+  rpc WatchOrder(WatchOrderRequest) returns (stream OrderEvent);
+}
+
+message GetOrderRequest {
+  // 订单唯一编号
+  string order_id = 1;
+}
+
+message OrderReply {
+  // 订单编号
+  string order_id = 1;
+  // 当前订单状态
+  string status = 2;
+  // 金额（单位：分）
+  int64 amount_cents = 3;
+}
+
+message WatchOrderRequest {
+  // 目标订单编号
+  string order_id = 1;
+  // 是否回放历史状态变更
+  bool include_history = 2;
+}
+
+message OrderEvent {
+  // 订单编号
+  string order_id = 1;
+  // 状态名称 (paid | shipped | completed)
+  string status = 2;
+  // 事件描述
+  string detail = 3;
+}
+"#,
+    )?;
+
+    write_text(
+        &root.join("collections/order/_folder.yaml"),
+        r#"schema_version: 1
+name: 订单中心
+description: 涵盖订单创建、状态推送与 gRPC 流式监听接口
+order: 10
+service: default
+auth:
+  auth_type: inherit
+headers:
+  - name: X-Tenant-Id
+    value: "{{tenant_id}}"
+    enabled: true
+"#,
+    )?;
+
+    write_text(
+        &root.join("collections/order/create_order.http.yaml"),
+        r#"schema_version: 1
+kind: http
+name: 创建主订单
+status: released
+tags: [订单中心, 核心链路]
+service: default
+method: POST
+path: "/anything/{{api_version}}/orders"
+description: |
+  支持普通商品与预售商品下单。
+  > 幂等保障：重试相同请求时请务必保持 `Idempotency-Key` 不变。
+auth:
+  auth_type: inherit
+spec:
+  headers:
+    - name: Idempotency-Key
+      type: string
+      required: true
+      description: 幂等请求唯一标识（推荐 UUID）
+      example: "{{$uuid}}"
+      value: "{{$uuid}}"
+      enabled: true
+  query:
+    - name: channel
+      type: enum
+      required: true
+      enum: [web, ios, android, h5]
+      description: 下单终端渠道
+      example: web
+      value: web
+      enabled: true
+    - name: coupon_id
+      type: string
+      required: false
+      description: 可选优惠券 ID，留空则不使用
+      example: "CPN_2026"
+      value: ""
+      enabled: false
+  body:
+    content_type: application/json
+    body_type: json
+    schema:
+      $ref: "../../schemas/CreateOrderReq.schema.yaml"
+    example: |
+      {
+        "sku_id": "SKU_1001",
+        "quantity": 2,
+        "remark": "工作日派送"
+      }
+  responses:
+    "200":
+      description: 下单成功
+      schema:
+        type: object
+        required: [url, json]
+        properties:
+          url: { type: string, description: 请求地址回显 }
+          json:
+            type: object
+            properties:
+              sku_id: { type: string, description: 下单商品编码 }
+              quantity: { type: integer, description: 下单数量 }
+    "409":
+      description: 库存不足或幂等冲突
+      schema:
+        $ref: "../../schemas/ApiError.schema.yaml"
+pipeline:
+  extract:
+    - var: last_sku_id
+      from: body.jsonpath
+      expr: "$.json.sku_id"
+  assertions:
+    - name: HTTP 状态正常
+      expr: "status == 200"
+      enabled: true
+    - name: 响应耗时低于 3s
+      expr: "latency_ms < 3000"
+      enabled: true
+cases:
+  - id: normal_web
+    name: "✅ 正常 Web 端下单"
+    headers:
+      Idempotency-Key: "{{$uuid}}"
+    query:
+      channel: web
+    body: |
+      {
+        "sku_id": "SKU_1001",
+        "quantity": 2,
+        "remark": "工作日派送"
+      }
+  - id: out_of_stock
+    name: "❌ 库存不足边界测试"
+    headers:
+      Idempotency-Key: "{{$uuid}}"
+    query:
+      channel: ios
+    body: |
+      {
+        "sku_id": "SKU_SOLD_OUT",
+        "quantity": 99
+      }
+    assertions:
+      - name: 预期状态码校验
+        expr: "status == 409"
+        enabled: true
+"#,
+    )?;
+
+    write_text(
+        &root.join("collections/order/order_events.ws.yaml"),
+        r#"schema_version: 1
+kind: ws
+name: 订单状态实时推送
+status: released
+tags: [订单中心, WebSocket]
+service: quote_ws
+path: "/"
+description: |
+  建立 WebSocket 长连接后发送订阅事件；文档定义的 `events.send` 将自动渲染为一键发包预设按钮。
+subprotocols: []
+heartbeat:
+  enabled: true
+  interval_ms: 15000
+  mode: payload
+  payload: '{"op":"ping"}'
+spec:
+  headers:
+    - name: X-Tenant-Id
+      type: string
+      required: false
+      description: 握手租户标识
+      example: "{{tenant_id}}"
+      value: "{{tenant_id}}"
+      enabled: true
+  events:
+    send:
+      - id: subscribe_order
+        name: "订阅订单状态"
+        format: json
+        description: 订阅指定订单的实时履约状态推送
+        example: |
+          {
+            "op": "subscribe",
+            "order_id": "ORD_2026_001"
+          }
+      - id: heartbeat_ping
+        name: "业务心跳 Ping"
+        format: json
+        description: 应用层保活心跳包
+        example: '{"op":"ping"}'
+    receive:
+      - id: order_status_changed
+        name: "订单状态变更推送"
+        match_expr: '$.event == "order.status_changed"'
+        format: json
+        description: 当支付完成或发货时服务端主动推送
+        example: '{"event":"order.status_changed","order_id":"ORD_2026_001","status":"shipped"}'
+"#,
+    )?;
+
+    write_text(
+        &root.join("collections/order/watch_order.grpc.yaml"),
+        r#"schema_version: 1
+kind: grpc
+name: 监听订单状态流
+status: released
+tags: [订单中心, gRPC]
+service: order_grpc
+path: "/order.v1.OrderService/WatchOrder"
+description: |
+  通过 `protox` + `prost-reflect` 免安装 `protoc` 直接编解码 Protobuf 帧，支持 Unary 与 Server/Client/Bidi Streaming。
+schema_source:
+  mode: proto_file
+  proto_file: "order/v1/order.proto"
+rpc:
+  service_name: "order.v1.OrderService"
+  method_name: "WatchOrder"
+  call_type: server_streaming
+spec:
+  headers:
+    - name: authorization
+      type: string
+      required: false
+      description: gRPC Initial Metadata 鉴权令牌
+      example: "Bearer {{access_token}}"
+      value: "Bearer {{access_token}}"
+      enabled: true
+  body:
+    content_type: application/json
+    body_type: json
+    example: |
+      {
+        "order_id": "ORD_2026_001",
+        "include_history": true
+      }
+cases:
+  - id: watch_single_order
+    name: "监听单笔订单流"
+    body: |
+      {
+        "order_id": "ORD_2026_001",
+        "include_history": true
+      }
+"#,
+    )?;
+
+    write_text(
+        &root.join("collections/ai/_folder.yaml"),
+        r#"schema_version: 1
+name: AI Agent 接口
+description: 大模型 SSE 流式推理与本地 MCP Server 联调闭环
+order: 20
+service: ai_gateway
+auth:
+  auth_type: bearer
+  token: "{{OPENAI_API_KEY}}"
+"#,
+    )?;
+
+    write_text(
+        &root.join("collections/ai/agent_chat.aisse.yaml"),
+        r#"schema_version: 1
+kind: aisse
+name: 订单智能客服对话
+status: developing
+tags: [AI, SSE, MCP联动]
+service: ai_gateway
+method: POST
+path: "/v1/chat/completions"
+adapter: openai-chat
+description: |
+  流式展示大模型 Thinking 思考链、Markdown 增量正文、TTFT/TPS 实时遥测，并可挂载本地 MCP Server 自动完成 `tool_calls` 联调闭环。
+auth:
+  auth_type: bearer
+  token: "{{OPENAI_API_KEY}}"
+mcp_mounts:
+  - mcp_rel_path: "mcp/order_tools.mcp.yaml"
+    execution_mode: confirm
+    allowed_tools: [query_order_by_id, refund_order]
+spec:
+  prompt_variables:
+    - name: user_question
+      type: string
+      required: true
+      description: 用户提问内容（自动替换进 messages 模板）
+      example: "帮我查一下订单 ORD_2026_001 的最新物流状态"
+      value: "帮我查一下订单 ORD_2026_001 的最新物流状态"
+      enabled: true
+  body_template: |
+    {
+      "model": "{{llm_model}}",
+      "stream": true,
+      "temperature": 0.2,
+      "messages": [
+        { "role": "system", "content": "你是严谨的订单客服助手，优先调用已挂载的工具查询真实订单数据。" },
+        { "role": "user", "content": "{{user_question}}" }
+      ]
+    }
+  benchmark_output: |
+    已为您查询到订单 `ORD_2026_001`：
+    - **当前状态**：已发货（顺丰速运）
+    - **订单金额**：¥198.00
+pipeline:
+  assertions:
+    - name: 首字延迟低于 2 秒
+      expr: "ttft_ms < 2000"
+      enabled: true
+cases:
+  - id: query_real_order
+    name: "🔍 查询指定订单并触发 MCP"
+    variables:
+      user_question: "帮我查一下订单 ORD_2026_001 的最新物流状态"
+"#,
+    )?;
+
+    write_text(
+        &root.join("mcp/order_tools.mcp.yaml"),
+        r#"schema_version: 1
+kind: mcp
+name: Order Tools MCP
+status: released
+tags: [MCP, Tools]
+description: |
+  订单业务本地 MCP Server 配置。即使未启动本地服务，切到「📖 纯文档」模式也能离线查阅已固化的 Tools 入参 Schema 与说明。
+transport:
+  type: streamable_http
+  command: npx
+  args: ["-y", "@modelcontextprotocol/server-everything"]
+  cwd: "."
+  url: "http://127.0.0.1:3001/mcp"
+  env:
+    NODE_ENV: development
+spec:
+  required_env:
+    - name: POSTGRES_DSN
+      type: string
+      required: true
+      description: 订单测试库只读连接串（请在 environments/.env.local 配置）
+      example: "postgres://readonly:secret@127.0.0.1:5432/orders"
+      value: "{{POSTGRES_DSN}}"
+      enabled: true
+  snapshot:
+    protocol_version: "2025-03-26"
+    synced_at: "2026-12-19T08:00:00Z"
+    tools:
+      - name: query_order_by_id
+        description: 根据订单编号查询订单基础信息与履约状态
+        inputSchema:
+          type: object
+          required: [order_id]
+          properties:
+            order_id:
+              type: string
+              description: 订单唯一编号
+              example: "ORD_2026_001"
+      - name: refund_order
+        description: 为指定订单发起测试环境模拟退款
+        inputSchema:
+          type: object
+          required: [order_id, reason]
+          properties:
+            order_id:
+              type: string
+              description: 订单唯一编号
+            reason:
+              type: string
+              description: 退款原因
+cases:
+  - id: query_sample
+    name: "查询示例订单"
+    body: |
+      {
+        "order_id": "ORD_2026_001"
+      }
+"#,
+    )?;
+
+    Ok(())
+}
+
+fn write_text(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+    }
+    fs::write(path, content).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+// ---------------------------------------------------------------------------
+// Load Project from YAML Directory
+// ---------------------------------------------------------------------------
+
+/// Loads a full `ProjectData` from disk, combining SQLite runtime variables and `.env.local`.
+pub fn load_project(root: &Path, requested_env: Option<&str>) -> Result<ProjectData, String> {
+    if !root.exists() {
+        return Err(format!("Project directory does not exist: {}", root.display()));
+    }
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let project_id = project_id_for_path(&root_canon);
+
+    let proj_file = root_canon.join("project.yaml");
+    let proj_yaml: ProjectYaml = if proj_file.exists() {
+        let raw = fs::read_to_string(&proj_file).map_err(|e| e.to_string())?;
+        serde_yaml_ng::from_str(&raw).map_err(|e| format!("parse project.yaml: {e}"))?
+    } else {
+        ProjectYaml {
+            schema_version: 1,
+            name: root_canon
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Untitled Project".to_owned()),
+            default_environment: "local".to_owned(),
+            ..ProjectYaml::default()
+        }
+    };
+
+    // Load environments/*.yaml
+    let mut environments = Vec::new();
+    let env_dir = root_canon.join("environments");
+    if env_dir.is_dir() {
+        let mut entries: Vec<_> = fs::read_dir(&env_dir)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("yaml") {
+                let id = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let raw = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+                if let Ok(dto) = serde_yaml_ng::from_str::<EnvironmentYaml>(&raw) {
+                    environments.push(EnvironmentDoc {
+                        id: id.clone(),
+                        name: if dto.name.is_empty() { id } else { dto.name },
+                        color: if dto.color.is_empty() {
+                            "#3b82f6".to_owned()
+                        } else {
+                            dto.color
+                        },
+                        network: dto.network,
+                        services: dto.services,
+                        variables: dto.variables,
+                    });
+                }
+            }
+        }
+    }
+    if environments.is_empty() {
+        let mut services = BTreeMap::new();
+        services.insert("default".to_owned(), "http://127.0.0.1:8080".to_owned());
+        environments.push(EnvironmentDoc {
+            id: "local".to_owned(),
+            name: "Local".to_owned(),
+            color: "#22c55e".to_owned(),
+            network: EnvNetworkConfig {
+                proxy: "direct".to_owned(),
+                insecure_tls: true,
+                timeout_ms: 30000,
+            },
+            services,
+            variables: BTreeMap::new(),
+        });
+    }
+
+    // Load environments/.env.local
+    let local_secrets = read_dotenv(&env_dir.join(".env.local"));
+
+    // Determine active environment
+    let remembered_env = storage::with_storage(|db| {
+        db.get_active_env(&root_canon.to_string_lossy())
+    })
+    .ok()
+    .flatten();
+    let active_environment = requested_env
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .or(remembered_env)
+        .or_else(|| {
+            if !proj_yaml.default_environment.is_empty() {
+                Some(proj_yaml.default_environment.clone())
+            } else {
+                None
+            }
+        })
+        .filter(|id| environments.iter().any(|e| e.id == *id))
+        .unwrap_or_else(|| environments[0].id.clone());
+
+    // Record project in recent list & load SQLite runtime vars
+    let runtime_vars = storage::with_storage(|db| {
+        let _ = db.record_recent_project(
+            &project_id,
+            &proj_yaml.name,
+            &root_canon.to_string_lossy(),
+            &active_environment,
+        );
+        db.get_runtime_vars(&project_id, &active_environment)
+    })
+    .unwrap_or_default();
+
+    // Load schemas/*.schema.yaml
+    let mut schemas = Vec::new();
+    let schemas_dir = root_canon.join("schemas");
+    if schemas_dir.is_dir() {
+        let mut files = Vec::new();
+        collect_files_recursive(&schemas_dir, &mut files);
+        files.sort();
+        for p in files {
+            let name_str = p.to_string_lossy();
+            if name_str.ends_with(".schema.yaml") || name_str.ends_with(".yaml") {
+                if let Ok(raw) = fs::read_to_string(&p) {
+                    if let Ok(dto) = serde_yaml_ng::from_str::<SchemaFileYaml>(&raw) {
+                        let rel = relative_unix(&root_canon, &p);
+                        schemas.push(SchemaDoc {
+                            rel_path: rel,
+                            name: if dto.name.is_empty() {
+                                p.file_stem()
+                                    .map(|s| s.to_string_lossy().into_owned())
+                                    .unwrap_or_default()
+                            } else {
+                                dto.name
+                            },
+                            description: dto.description,
+                            schema_json: serde_json::to_string_pretty(&dto.schema)
+                                .unwrap_or_else(|_| "{}".to_owned()),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Load collections/ and mcp/
+    let mut folders = Vec::new();
+    let mut endpoints = Vec::new();
+
+    for top in ["collections", "mcp"] {
+        let dir = root_canon.join(top);
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_files_recursive(&dir, &mut files);
+        files.sort();
+        for p in files {
+            let fname = p
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if fname == "_folder.yaml" {
+                if let Ok(raw) = fs::read_to_string(&p) {
+                    if let Ok(dto) = serde_yaml_ng::from_str::<FolderFileYaml>(&raw) {
+                        let rel_dir = p
+                            .parent()
+                            .map(|par| relative_unix(&root_canon, par))
+                            .unwrap_or_default();
+                        folders.push(FolderDoc {
+                            rel_path: rel_dir,
+                            name: dto.name,
+                            description: dto.description,
+                            order: dto.order,
+                            service: dto.service,
+                            auth: dto.auth,
+                            headers: dto
+                                .headers
+                                .into_iter()
+                                .map(|h| KvParam {
+                                    key: h.name,
+                                    value: h.value,
+                                    enabled: h.enabled,
+                                    param_type: "string".to_owned(),
+                                    ..KvParam::default()
+                                })
+                                .collect(),
+                        });
+                    }
+                }
+            } else if fname.ends_with(".http.yaml")
+                || fname.ends_with(".ws.yaml")
+                || fname.ends_with(".aisse.yaml")
+                || fname.ends_with(".mcp.yaml")
+                || fname.ends_with(".grpc.yaml")
+            {
+                if let Ok(raw) = fs::read_to_string(&p) {
+                    if let Ok(dto) = serde_yaml_ng::from_str::<EndpointFileYaml>(&raw) {
+                        let rel = relative_unix(&root_canon, &p);
+                        let folder_path = p
+                            .parent()
+                            .map(|par| relative_unix(&root_canon, par))
+                            .unwrap_or_default();
+                        endpoints.push(yaml_to_endpoint(dto, rel, folder_path, &schemas));
+                    }
+                }
+            }
+        }
+    }
+
+    folders.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.rel_path.cmp(&b.rel_path)));
+
+    let mut project = ProjectData {
+        id: project_id,
+        name: proj_yaml.name,
+        root_path: root_canon.to_string_lossy().into_owned(),
+        description: proj_yaml.description,
+        default_environment: proj_yaml.default_environment,
+        active_environment: active_environment.clone(),
+        auth: proj_yaml.auth,
+        headers: proj_yaml
+            .headers
+            .into_iter()
+            .map(|h| KvParam {
+                key: h.name,
+                value: h.value,
+                enabled: h.enabled,
+                param_type: "string".to_owned(),
+                ..KvParam::default()
+            })
+            .collect(),
+        globals: proj_yaml.globals,
+        proto_dirs: if proj_yaml.protos.include_dirs.is_empty() {
+            vec!["./protos".to_owned()]
+        } else {
+            proj_yaml.protos.include_dirs
+        },
+        environments,
+        local_secrets,
+        runtime_vars,
+        resolved_variables: Vec::new(),
+        schemas,
+        folders,
+        endpoints,
+    };
+
+    let (_, resolved_list) = resolve_variables(&project, &active_environment, &BTreeMap::new());
+    project.resolved_variables = resolved_list;
+    Ok(project)
+}
+
+fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let p = entry.path();
+            if p.is_dir() {
+                collect_files_recursive(&p, out);
+            } else if p.is_file() {
+                out.push(p);
+            }
+        }
+    }
+}
+
+fn relative_unix(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn read_dotenv(path: &Path) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let Ok(raw) = fs::read_to_string(path) else {
+        return map;
+    };
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let key = k.trim();
+            let val = v
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_owned();
+            if !key.is_empty() {
+                map.insert(key.to_owned(), val);
+            }
+        }
+    }
+    map
+}
+
+fn write_dotenv(path: &Path, secrets: &BTreeMap<String, String>) -> Result<(), String> {
+    let mut out = String::from("# Private local secrets (ignored by Git)\n");
+    for (k, v) in secrets {
+        if !k.trim().is_empty() {
+            out.push_str(&format!("{k}={v}\n"));
+        }
+    }
+    write_text(path, &out)
+}
+
+fn spec_param_to_kv(p: SpecParamYaml) -> KvParam {
+    let val = if !p.value.is_empty() {
+        p.value
+    } else {
+        p.example.clone()
+    };
+    KvParam {
+        key: p.name,
+        value: val,
+        enabled: p.enabled,
+        param_type: if p.param_type.is_empty() {
+            "string".to_owned()
+        } else {
+            p.param_type
+        },
+        required: p.required,
+        description: p.description,
+        example: p.example,
+        enum_values: p.enum_values,
+    }
+}
+
+fn kv_to_spec_param(k: &KvParam) -> SpecParamYaml {
+    SpecParamYaml {
+        name: k.key.clone(),
+        param_type: if k.param_type.is_empty() {
+            "string".to_owned()
+        } else {
+            k.param_type.clone()
+        },
+        required: k.required,
+        description: k.description.clone(),
+        example: if k.example.is_empty() {
+            k.value.clone()
+        } else {
+            k.example.clone()
+        },
+        enum_values: k.enum_values.clone(),
+        enabled: k.enabled,
+        value: k.value.clone(),
+    }
+}
+
+fn yaml_to_endpoint(
+    dto: EndpointFileYaml,
+    rel_path: String,
+    folder_path: String,
+    schemas: &[SchemaDoc],
+) -> EndpointDoc {
+    let headers: Vec<KvParam> = dto.spec.headers.into_iter().map(spec_param_to_kv).collect();
+    let query_source = if dto.kind == ProtocolKind::Aisse && !dto.spec.prompt_variables.is_empty() {
+        dto.spec.prompt_variables
+    } else {
+        dto.spec.query
+    };
+    let query: Vec<KvParam> = query_source.into_iter().map(spec_param_to_kv).collect();
+
+    let (body_type, body, body_schema_ref, body_schema_json) =
+        if dto.kind == ProtocolKind::Aisse && !dto.spec.body_template.is_empty() {
+            (
+                "json".to_owned(),
+                dto.spec.body_template.clone(),
+                String::new(),
+                String::new(),
+            )
+        } else if let Some(b) = dto.spec.body {
+            let btype = if !b.body_type.is_empty() {
+                b.body_type
+            } else if b.content_type.contains("json") || b.content_type.is_empty() {
+                "json".to_owned()
+            } else {
+                "text".to_owned()
+            };
+            let (sref, sjson) = match b.schema {
+                Some(v) => {
+                    let r = v
+                        .get("$ref")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let resolved = schema::deref_schema(&v, schemas, 0);
+                    (
+                        r,
+                        serde_json::to_string_pretty(&resolved).unwrap_or_default(),
+                    )
+                }
+                None => (String::new(), String::new()),
+            };
+            (btype, b.example, sref, sjson)
+        } else {
+            ("json".to_owned(), String::new(), String::new(), String::new())
+        };
+
+    let mut response_schemas = BTreeMap::new();
+    for (code, resp) in dto.spec.responses {
+        if let Some(s) = resp.schema {
+            let resolved = schema::deref_schema(&s, schemas, 0);
+            if let Ok(pretty) = serde_json::to_string_pretty(&resolved) {
+                response_schemas.insert(code, pretty);
+            }
+        }
+    }
+
+    let mut ws_events = Vec::new();
+    if let Some(ev) = dto.spec.events {
+        for item in ev.send {
+            ws_events.push(WsEventSpec {
+                id: item.id,
+                name: item.name,
+                direction: "send".to_owned(),
+                match_expr: item.match_expr,
+                format: if item.format.is_empty() {
+                    "json".to_owned()
+                } else {
+                    item.format
+                },
+                description: item.description,
+                schema_json: item
+                    .schema
+                    .and_then(|s| serde_json::to_string_pretty(&s).ok())
+                    .unwrap_or_default(),
+                example: item.example,
+            });
+        }
+        for item in ev.receive {
+            ws_events.push(WsEventSpec {
+                id: item.id,
+                name: item.name,
+                direction: "receive".to_owned(),
+                match_expr: item.match_expr,
+                format: if item.format.is_empty() {
+                    "json".to_owned()
+                } else {
+                    item.format
+                },
+                description: item.description,
+                schema_json: item
+                    .schema
+                    .and_then(|s| serde_json::to_string_pretty(&s).ok())
+                    .unwrap_or_default(),
+                example: item.example,
+            });
+        }
+    }
+
+    let (ws_heartbeat_ms, ws_heartbeat_payload) = match dto.heartbeat {
+        Some(hb) if hb.enabled => (hb.interval_ms, hb.payload),
+        _ => (0, String::new()),
+    };
+
+    let (mcp_transport_type, mcp_command, mcp_args, mcp_cwd, mcp_url, mcp_env) =
+        match dto.transport {
+            Some(t) => (
+                t.transport_type,
+                t.command,
+                t.args,
+                t.cwd,
+                t.url,
+                t.env,
+            ),
+            None => (
+                "streamable_http".to_owned(),
+                String::new(),
+                Vec::new(),
+                String::new(),
+                String::new(),
+                BTreeMap::new(),
+            ),
+        };
+
+    let mcp_required_env: Vec<KvParam> = dto
+        .spec
+        .required_env
+        .into_iter()
+        .map(spec_param_to_kv)
+        .collect();
+    let mcp_tools_snapshot: Vec<McpToolSnapshot> = dto
+        .spec
+        .snapshot
+        .map(|snap| {
+            snap.tools
+                .into_iter()
+                .map(|t| McpToolSnapshot {
+                    name: t.name,
+                    description: t.description,
+                    input_schema_json: serde_json::to_string_pretty(&t.input_schema)
+                        .unwrap_or_else(|_| "{}".to_owned()),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let (grpc_schema_mode, grpc_proto_file) = match dto.schema_source {
+        Some(s) => (s.mode, s.proto_file),
+        None => ("proto_file".to_owned(), String::new()),
+    };
+    let (grpc_service, grpc_method, grpc_call_type) = match dto.rpc {
+        Some(r) => (r.service_name, r.method_name, r.call_type),
+        None => (String::new(), String::new(), "unary".to_owned()),
+    };
+
+    let pipeline = PipelineSpec {
+        extract: dto
+            .pipeline
+            .extract
+            .into_iter()
+            .map(|e| ExtractRule {
+                var_name: e.var,
+                source: e.from,
+                expr: e.expr,
+            })
+            .collect(),
+        assertions: dto.pipeline.assertions,
+        pre_script: dto.pipeline.pre_script,
+        post_script: dto.pipeline.post_script,
+    };
+
+    let cases: Vec<SavedCase> = dto
+        .cases
+        .into_iter()
+        .map(|c| SavedCase {
+            id: c.id,
+            name: c.name,
+            headers: c
+                .headers
+                .into_iter()
+                .map(|(k, v)| KvParam::simple(k, v))
+                .collect(),
+            query: c
+                .query
+                .into_iter()
+                .map(|(k, v)| KvParam::simple(k, v))
+                .collect(),
+            body: c.body,
+            variables: c.variables,
+            assertions: c.assertions,
+        })
+        .collect();
+
+    EndpointDoc {
+        rel_path,
+        folder_path,
+        kind: dto.kind,
+        name: dto.name,
+        status: dto.status,
+        tags: dto.tags,
+        service: dto.service,
+        method: if dto.method.is_empty() {
+            match dto.kind {
+                ProtocolKind::Http => "GET".to_owned(),
+                ProtocolKind::Aisse => "POST".to_owned(),
+                ProtocolKind::Ws => "WS".to_owned(),
+                ProtocolKind::Mcp => "MCP".to_owned(),
+                ProtocolKind::Grpc => "GRPC".to_owned(),
+            }
+        } else {
+            dto.method
+        },
+        path: dto.path,
+        description: dto.description,
+        auth: dto.auth,
+        headers,
+        query,
+        body_type,
+        body,
+        body_schema_ref,
+        body_schema_json,
+        response_schemas,
+        pipeline,
+        cases,
+        ws_subprotocols: dto.subprotocols,
+        ws_heartbeat_ms,
+        ws_heartbeat_payload,
+        ws_events,
+        ai_adapter: if dto.adapter.is_empty() {
+            "openai-chat".to_owned()
+        } else {
+            dto.adapter
+        },
+        ai_mcp_mounts: dto.mcp_mounts,
+        ai_benchmark_output: dto.spec.benchmark_output,
+        mcp_transport_type,
+        mcp_command,
+        mcp_args,
+        mcp_cwd,
+        mcp_url,
+        mcp_env,
+        mcp_required_env,
+        mcp_tools_snapshot,
+        grpc_schema_mode,
+        grpc_proto_file,
+        grpc_service,
+        grpc_method,
+        grpc_call_type,
+    }
+}
+
+/// Converts an `EndpointDoc` back into the clean YAML DTO for writing to disk.
+fn endpoint_to_yaml(doc: &EndpointDoc) -> EndpointFileYaml {
+    let mut spec = EndpointSpecYaml {
+        headers: doc.headers.iter().map(kv_to_spec_param).collect(),
+        benchmark_output: doc.ai_benchmark_output.clone(),
+        ..EndpointSpecYaml::default()
+    };
+
+    if doc.kind == ProtocolKind::Aisse {
+        spec.prompt_variables = doc.query.iter().map(kv_to_spec_param).collect();
+        spec.body_template = doc.body.clone();
+    } else {
+        spec.query = doc.query.iter().map(kv_to_spec_param).collect();
+        if !doc.body.is_empty()
+            || !doc.body_schema_ref.is_empty()
+            || !doc.body_schema_json.is_empty()
+        {
+            let schema_val = if !doc.body_schema_ref.is_empty() {
+                Some(serde_json::json!({ "$ref": doc.body_schema_ref }))
+            } else if !doc.body_schema_json.trim().is_empty() {
+                serde_json::from_str::<JsonValue>(&doc.body_schema_json).ok()
+            } else {
+                None
+            };
+            spec.body = Some(SpecBodyYaml {
+                content_type: if doc.body_type == "text" {
+                    "text/plain".to_owned()
+                } else {
+                    "application/json".to_owned()
+                },
+                body_type: doc.body_type.clone(),
+                schema: schema_val,
+                example: doc.body.clone(),
+            });
+        }
+    }
+
+    for (code, sjson) in &doc.response_schemas {
+        let parsed = serde_json::from_str::<JsonValue>(sjson).ok();
+        spec.responses.insert(
+            code.clone(),
+            SpecResponseYaml {
+                description: format!("HTTP {code}"),
+                schema: parsed,
+            },
+        );
+    }
+
+    if doc.kind == ProtocolKind::Ws && !doc.ws_events.is_empty() {
+        let mut send = Vec::new();
+        let mut receive = Vec::new();
+        for ev in &doc.ws_events {
+            let item = WsEventItemYaml {
+                id: ev.id.clone(),
+                name: ev.name.clone(),
+                match_expr: ev.match_expr.clone(),
+                format: ev.format.clone(),
+                description: ev.description.clone(),
+                schema: serde_json::from_str(&ev.schema_json).ok(),
+                example: ev.example.clone(),
+            };
+            if ev.direction == "receive" {
+                receive.push(item);
+            } else {
+                send.push(item);
+            }
+        }
+        spec.events = Some(WsEventsYaml { send, receive });
+    }
+
+    if doc.kind == ProtocolKind::Mcp {
+        spec.required_env = doc.mcp_required_env.iter().map(kv_to_spec_param).collect();
+        if !doc.mcp_tools_snapshot.is_empty() {
+            spec.snapshot = Some(McpSnapshotYaml {
+                protocol_version: "2025-03-26".to_owned(),
+                synced_at: format!("{}", storage::now_ms()),
+                tools: doc
+                    .mcp_tools_snapshot
+                    .iter()
+                    .map(|t| McpToolYaml {
+                        name: t.name.clone(),
+                        description: t.description.clone(),
+                        input_schema: serde_json::from_str(&t.input_schema_json)
+                            .unwrap_or_else(|_| serde_json::json!({})),
+                    })
+                    .collect(),
+            });
+        }
+    }
+
+    let heartbeat = if doc.kind == ProtocolKind::Ws && doc.ws_heartbeat_ms > 0 {
+        Some(WsHeartbeatYaml {
+            enabled: true,
+            interval_ms: doc.ws_heartbeat_ms,
+            mode: if doc.ws_heartbeat_payload.is_empty() {
+                "ping_frame".to_owned()
+            } else {
+                "payload".to_owned()
+            },
+            payload: doc.ws_heartbeat_payload.clone(),
+        })
+    } else {
+        None
+    };
+
+    let transport = if doc.kind == ProtocolKind::Mcp {
+        Some(McpTransportYaml {
+            transport_type: doc.mcp_transport_type.clone(),
+            command: doc.mcp_command.clone(),
+            args: doc.mcp_args.clone(),
+            cwd: doc.mcp_cwd.clone(),
+            url: doc.mcp_url.clone(),
+            env: doc.mcp_env.clone(),
+        })
+    } else {
+        None
+    };
+
+    let (schema_source, rpc) = if doc.kind == ProtocolKind::Grpc {
+        (
+            Some(GrpcSchemaSourceYaml {
+                mode: doc.grpc_schema_mode.clone(),
+                proto_file: doc.grpc_proto_file.clone(),
+            }),
+            Some(GrpcRpcYaml {
+                service_name: doc.grpc_service.clone(),
+                method_name: doc.grpc_method.clone(),
+                call_type: doc.grpc_call_type.clone(),
+            }),
+        )
+    } else {
+        (None, None)
+    };
+
+    let pipeline = PipelineYaml {
+        extract: doc
+            .pipeline
+            .extract
+            .iter()
+            .map(|e| ExtractRuleYaml {
+                var: e.var_name.clone(),
+                from: e.source.clone(),
+                expr: e.expr.clone(),
+            })
+            .collect(),
+        assertions: doc.pipeline.assertions.clone(),
+        pre_script: doc.pipeline.pre_script.clone(),
+        post_script: doc.pipeline.post_script.clone(),
+    };
+
+    let cases: Vec<CaseYaml> = doc
+        .cases
+        .iter()
+        .map(|c| CaseYaml {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            headers: c
+                .headers
+                .iter()
+                .map(|h| (h.key.clone(), h.value.clone()))
+                .collect(),
+            query: c
+                .query
+                .iter()
+                .map(|q| (q.key.clone(), q.value.clone()))
+                .collect(),
+            body: c.body.clone(),
+            variables: c.variables.clone(),
+            assertions: c.assertions.clone(),
+        })
+        .collect();
+
+    EndpointFileYaml {
+        schema_version: 1,
+        kind: doc.kind,
+        name: doc.name.clone(),
+        status: doc.status,
+        tags: doc.tags.clone(),
+        service: doc.service.clone(),
+        method: doc.method.clone(),
+        path: doc.path.clone(),
+        description: doc.description.clone(),
+        auth: doc.auth.clone(),
+        adapter: if doc.kind == ProtocolKind::Aisse {
+            doc.ai_adapter.clone()
+        } else {
+            String::new()
+        },
+        mcp_mounts: doc.ai_mcp_mounts.clone(),
+        subprotocols: doc.ws_subprotocols.clone(),
+        heartbeat,
+        transport,
+        schema_source,
+        rpc,
+        spec,
+        pipeline,
+        cases,
+    }
+}
+
+/// Renders an `EndpointDoc` as YAML text.
+pub fn serialize_endpoint_yaml(doc: &EndpointDoc) -> Result<String, String> {
+    let dto = endpoint_to_yaml(doc);
+    serde_yaml_ng::to_string(&dto).map_err(|e| format!("serialize yaml: {e}"))
+}
+
+/// Previews the exact YAML diff before writing a Spec Sync update to disk.
+pub fn preview_spec_sync(root: &Path, endpoint: &EndpointDoc) -> Result<SpecDiffPreview, String> {
+    let target = root.join(&endpoint.rel_path);
+    let old_yaml = if target.exists() {
+        fs::read_to_string(&target).map_err(|e| e.to_string())?
+    } else {
+        String::new()
+    };
+    let new_yaml = serialize_endpoint_yaml(endpoint)?;
+    Ok(SpecDiffPreview { old_yaml, new_yaml })
+}
+
+/// Saves full endpoint Spec + metadata to YAML on disk.
+pub fn save_endpoint_spec(root: &Path, endpoint: &EndpointDoc) -> Result<String, String> {
+    let rel = if endpoint.rel_path.is_empty() {
+        default_rel_path_for(endpoint)
+    } else {
+        endpoint.rel_path.clone()
+    };
+    let yaml = serialize_endpoint_yaml(endpoint)?;
+    write_text(&root.join(&rel), &yaml)?;
+    Ok(rel)
+}
+
+/// Saves ONLY the `cases:` list of an existing endpoint YAML on disk,
+/// preserving the on-disk `spec:` untouched!
+pub fn save_endpoint_case(
+    root: &Path,
+    rel_path: &str,
+    case: &SavedCase,
+) -> Result<(), String> {
+    let path = root.join(rel_path);
+    if !path.exists() {
+        return Err(format!("Endpoint file does not exist: {}", path.display()));
+    }
+    let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut dto: EndpointFileYaml =
+        serde_yaml_ng::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?;
+
+    let case_yaml = CaseYaml {
+        id: case.id.clone(),
+        name: case.name.clone(),
+        headers: case
+            .headers
+            .iter()
+            .filter(|h| !h.key.trim().is_empty())
+            .map(|h| (h.key.clone(), h.value.clone()))
+            .collect(),
+        query: case
+            .query
+            .iter()
+            .filter(|q| !q.key.trim().is_empty())
+            .map(|q| (q.key.clone(), q.value.clone()))
+            .collect(),
+        body: case.body.clone(),
+        variables: case.variables.clone(),
+        assertions: case.assertions.clone(),
+    };
+
+    if let Some(existing) = dto.cases.iter_mut().find(|c| c.id == case.id) {
+        *existing = case_yaml;
+    } else {
+        dto.cases.push(case_yaml);
+    }
+
+    let updated = serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())?;
+    write_text(&path, &updated)
+}
+
+/// Deletes an endpoint file from disk.
+pub fn delete_endpoint(root: &Path, rel_path: &str) -> Result<(), String> {
+    let target = root.join(rel_path);
+    if target.exists() {
+        fs::remove_file(&target).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Saves an environment file (`environments/<id>.yaml`).
+pub fn save_environment(root: &Path, env: &EnvironmentDoc) -> Result<(), String> {
+    let slug = sanitize_slug(&env.id);
+    let dto = EnvironmentYaml {
+        schema_version: 1,
+        name: env.name.clone(),
+        color: env.color.clone(),
+        network: env.network.clone(),
+        services: env.services.clone(),
+        variables: env.variables.clone(),
+    };
+    let yaml = serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())?;
+    write_text(&root.join("environments").join(format!("{slug}.yaml")), &yaml)
+}
+
+/// Saves `environments/.env.local` and guarantees `.gitignore` excludes it.
+pub fn save_local_secrets(root: &Path, secrets: &BTreeMap<String, String>) -> Result<(), String> {
+    let gitignore = root.join(".gitignore");
+    let existing = fs::read_to_string(&gitignore).unwrap_or_default();
+    if !existing.contains("environments/.env.local") {
+        let mut next = existing;
+        if !next.is_empty() && !next.ends_with('\n') {
+            next.push('\n');
+        }
+        next.push_str("environments/.env.local\n");
+        let _ = write_text(&gitignore, &next);
+    }
+    write_dotenv(&root.join("environments/.env.local"), secrets)
+}
+
+/// Saves a shared schema file (`schemas/<name>.schema.yaml`).
+pub fn save_schema(root: &Path, schema_doc: &SchemaDoc) -> Result<String, String> {
+    let rel = if schema_doc.rel_path.is_empty() {
+        format!("schemas/{}.schema.yaml", sanitize_slug(&schema_doc.name))
+    } else {
+        schema_doc.rel_path.clone()
+    };
+    let parsed: JsonValue =
+        serde_json::from_str(&schema_doc.schema_json).map_err(|e| format!("Invalid schema JSON: {e}"))?;
+    let dto = SchemaFileYaml {
+        schema_version: 1,
+        name: schema_doc.name.clone(),
+        description: schema_doc.description.clone(),
+        schema: parsed,
+    };
+    let yaml = serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())?;
+    write_text(&root.join(&rel), &yaml)?;
+    Ok(rel)
+}
+
+/// Creates a new empty project directory with starter YAML files.
+pub fn create_new_project(root: &Path, name: &str) -> Result<ProjectData, String> {
+    fs::create_dir_all(root.join("environments")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(root.join("collections/general")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(root.join("schemas")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(root.join("mcp")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(root.join("protos")).map_err(|e| e.to_string())?;
+    write_text(&root.join(".gitignore"), "environments/.env.local\n")?;
+    let proj = ProjectYaml {
+        schema_version: 1,
+        name: name.to_owned(),
+        description: "Wiredeck YAML API Project".to_owned(),
+        default_environment: "local".to_owned(),
+        auth: AuthConfig {
+            auth_type: "none".to_owned(),
+            ..AuthConfig::default()
+        },
+        headers: Vec::new(),
+        globals: BTreeMap::new(),
+        protos: ProtosConfigYaml {
+            include_dirs: vec!["./protos".to_owned()],
+        },
+    };
+    let yaml = serde_yaml_ng::to_string(&proj).map_err(|e| e.to_string())?;
+    write_text(&root.join("project.yaml"), &yaml)?;
+    let mut services = BTreeMap::new();
+    services.insert("default".to_owned(), "http://127.0.0.1:8080".to_owned());
+    save_environment(
+        root,
+        &EnvironmentDoc {
+            id: "local".to_owned(),
+            name: "Local".to_owned(),
+            color: "#22c55e".to_owned(),
+            network: EnvNetworkConfig {
+                proxy: "direct".to_owned(),
+                insecure_tls: true,
+                timeout_ms: 30000,
+            },
+            services,
+            variables: BTreeMap::new(),
+        },
+    )?;
+    load_project(root, Some("local"))
+}
+
+/// Generates a default relative file path for a newly created endpoint.
+pub fn default_rel_path_for(endpoint: &EndpointDoc) -> String {
+    let ext = match endpoint.kind {
+        ProtocolKind::Http => "http.yaml",
+        ProtocolKind::Ws => "ws.yaml",
+        ProtocolKind::Aisse => "aisse.yaml",
+        ProtocolKind::Mcp => "mcp.yaml",
+        ProtocolKind::Grpc => "grpc.yaml",
+    };
+    let slug = sanitize_slug(&endpoint.name);
+    let folder = if !endpoint.folder_path.is_empty() {
+        endpoint.folder_path.trim_matches('/').to_owned()
+    } else if endpoint.kind == ProtocolKind::Mcp {
+        "mcp".to_owned()
+    } else {
+        "collections/general".to_owned()
+    };
+    format!("{folder}/{slug}.{ext}")
+}
+
+/// Converts a display name into a filesystem-safe slug.
+pub fn sanitize_slug(input: &str) -> String {
+    let mut out = String::new();
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if (ch == '-' || ch == '_' || ch == ' ' || ch == '/') && !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        format!("item_{}", &uuid::Uuid::new_v4().simple().to_string()[..6])
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Convenience helper for tests using an isolated `Storage`.
+#[allow(dead_code)]
+pub fn load_project_with_storage(
+    root: &Path,
+    env_id: Option<&str>,
+    db: &Storage,
+) -> Result<ProjectData, String> {
+    let mut proj = load_project(root, env_id)?;
+    let rv = db.get_runtime_vars(&proj.id, &proj.active_environment)?;
+    proj.runtime_vars = rv;
+    let (_, resolved) = resolve_variables(&proj, &proj.active_environment, &BTreeMap::new());
+    proj.resolved_variables = resolved;
+    Ok(proj)
+}
