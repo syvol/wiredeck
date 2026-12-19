@@ -106,9 +106,14 @@ export const terminalResetVersion = signal<number>(0);
 
 export const commandOpen = signal<boolean>(false);
 export const envModalOpen = signal<boolean>(false);
+export const projectHubOpen = signal<boolean>(false);
+export const archiveModalTabId = signal<string | null>(null);
 export const importModalOpen = signal<boolean>(false);
-export const importModalTab = signal<"curl" | "openapi" | "mcp" | "codegen" | "markdown">("curl");
+export const importModalTab = signal<
+  "curl" | "openapi" | "postman" | "mcp" | "export" | "markdown" | "codegen"
+>("curl");
 export const newEndpointModalOpen = signal<boolean>(false);
+export const newEndpointDefaultFolder = signal<string>("collections/order");
 export const diffModal = signal<DiffModalState>({
   open: false,
   title: "",
@@ -124,6 +129,7 @@ export const appAppearance = signal<"dark" | "light">("dark");
 // Non-reactive handle registry for active native Rust `StreamSession` instances
 const activeNativeSessions = new Map<string, StreamSession>();
 let toastSeq = 1;
+let lastProjectFingerprint = "";
 
 // ---------------------------------------------------------------------------
 // Derived Selectors
@@ -237,6 +243,13 @@ export async function bootstrapWorkspace() {
 }
 
 export function applyLoadedProject(p: ProjectData, openFirstEndpoint: boolean) {
+  if (p.rootPath) {
+    try {
+      lastProjectFingerprint = WorkspaceApi.getProjectFingerprint(p.rootPath);
+    } catch {
+      // ignore
+    }
+  }
   batch(() => {
     project.set(p);
     activeEnvId.set(p.activeEnvironment || p.defaultEnvironment || p.environments?.[0]?.id || "local");
@@ -670,8 +683,8 @@ export async function saveCurrentCase(tabId: string, customName?: string) {
   const tab = openTabs().find((t) => t.id === tabId);
   if (!tab) return;
   if (!p?.rootPath || tab.isScratchpad) {
-    // Archive Scratchpad into project!
-    await archiveScratchpadToProject(tabId);
+    // Open archive dialog so user can pick target folder & slug in project
+    openArchiveScratchpadModal(tabId);
     return;
   }
 
@@ -769,15 +782,32 @@ export async function commitEndpointSpec(tabId: string, ep: EndpointDoc) {
   }
 }
 
-export async function archiveScratchpadToProject(tabId: string) {
+export function openArchiveScratchpadModal(tabId: string) {
+  archiveModalTabId.set(tabId);
+  projectHubOpen.set(true);
+}
+
+export async function archiveScratchpadToProject(
+  tabId: string,
+  folderPath = "collections/general",
+  slug = "",
+) {
   const p = project();
   const tab = openTabs().find((t) => t.id === tabId);
   if (!p?.rootPath || !tab) return;
   const ep = deepClone(tab.endpoint);
-  ep.folderPath = ep.kind === "mcp" ? "mcp" : "collections/general";
+  const targetFolder = ep.kind === "mcp" ? "mcp" : folderPath || "collections/general";
   try {
-    const updated = await WorkspaceApi.saveEndpointSpec(p.rootPath, ep, activeEnvId());
-    const created = (updated.endpoints ?? []).find((e) => e.name === ep.name);
+    const updated = await WorkspaceApi.archiveScratchpad(
+      p.rootPath,
+      targetFolder,
+      slug,
+      ep,
+      activeEnvId(),
+    );
+    const created =
+      (updated.endpoints ?? []).find((e) => e.name === ep.name && e.folderPath === targetFolder) ??
+      (updated.endpoints ?? []).find((e) => e.name === ep.name);
     openTabs.update((tabs) =>
       tabs.map((t) =>
         t.id === tabId
@@ -792,10 +822,49 @@ export async function archiveScratchpadToProject(tabId: string) {
           : t,
       ),
     );
+    archiveModalTabId.set(null);
+    projectHubOpen.set(false);
     applyLoadedProject(updated, false);
-    notify(`已归档至项目: ${ep.name}`, "success");
+    notify(`已归档至项目: ${created?.relPath ?? ep.name}`, "success");
   } catch (err) {
     notify(`归档失败: ${String(err)}`, "error");
+  }
+}
+
+export async function deleteEndpointFromProject(relPath: string) {
+  const p = project();
+  if (!p?.rootPath || !relPath) return;
+  try {
+    const updated = await WorkspaceApi.deleteEndpoint(p.rootPath, relPath, activeEnvId());
+    const tabToClose = openTabs().find((t) => t.relPath === relPath);
+    if (tabToClose) {
+      closeTab(tabToClose.id);
+    }
+    applyLoadedProject(updated, false);
+    notify(`已删除接口文件: ${relPath}`, "info");
+  } catch (err) {
+    notify(`删除接口失败: ${String(err)}`, "error");
+  }
+}
+
+export async function checkExternalProjectChanges(forceReload = false) {
+  const p = project();
+  if (!p?.rootPath) return;
+  try {
+    const fp = WorkspaceApi.getProjectFingerprint(p.rootPath);
+    if (forceReload || (lastProjectFingerprint && fp !== lastProjectFingerprint)) {
+      const updated = await WorkspaceApi.loadProject(p.rootPath, activeEnvId());
+      applyLoadedProject(updated, false);
+      notify(
+        fp !== lastProjectFingerprint
+          ? "检测到磁盘 YAML / .proto 变更，已自动热重载项目（本地草稿已保留）"
+          : "已重新扫描磁盘 YAML 项目资产",
+        "info",
+      );
+    }
+    lastProjectFingerprint = fp;
+  } catch (err) {
+    notify(`扫描磁盘变更失败: ${String(err)}`, "error");
   }
 }
 
@@ -1298,18 +1367,30 @@ export function closeAllStreams() {
 // ---------------------------------------------------------------------------
 
 export async function runCollectionSuite(folderFilter = "") {
+  await runCollectionAdvancedSuite({ folderFilter, concurrency: 1, datasetText: "", runSavedCases: false });
+}
+
+export async function runCollectionAdvancedSuite(opts: {
+  folderFilter?: string;
+  concurrency?: number;
+  datasetText?: string;
+  runSavedCases?: boolean;
+}) {
   const p = project();
   if (!p?.rootPath) return;
   runnerBusy.set(true);
   try {
-    const report = await EngineApi.runCollection(
-      p.rootPath,
-      activeEnvId(),
-      folderFilter,
-    );
+    const report = await EngineApi.runCollectionAdvanced({
+      rootPath: p.rootPath,
+      envId: activeEnvId(),
+      folderFilter: opts.folderFilter ?? "",
+      concurrency: opts.concurrency ?? 1,
+      datasetText: opts.datasetText ?? "",
+      runSavedCases: opts.runSavedCases ?? false,
+    });
     runnerReport.set(report);
     notify(
-      `集合运行完成: ${report.passed ?? 0}/${report.total ?? 0} 通过 (${report.totalDurationMs ?? 0}ms)`,
+      `集合运行完成: ${report.passed ?? 0}/${report.total ?? 0} 通过 (P50 ${report.p50Ms ?? 0}ms · P95 ${report.p95Ms ?? 0}ms)`,
       (report.failed ?? 0) === 0 ? "success" : "warn",
     );
   } catch (err) {
@@ -1317,6 +1398,76 @@ export async function runCollectionSuite(folderFilter = "") {
   } finally {
     runnerBusy.set(false);
   }
+}
+
+export async function importPostmanOrApifoxJson(rawJson: string) {
+  const p = project();
+  if (!p?.rootPath) return;
+  try {
+    const created = await InteropApi.importPostmanOrApifox(p.rootPath, rawJson);
+    const updated = await WorkspaceApi.loadProject(p.rootPath, activeEnvId());
+    applyLoadedProject(updated, false);
+    notify(`已导入 Postman / Apifox 资产（共 ${created.length} 个文件，已有用例已保留）`, "success");
+  } catch (err) {
+    notify(`导入 Postman / Apifox 失败: ${String(err)}`, "error");
+  }
+}
+
+export function openResponseDiffWithHistory(targetHistory?: HistoryEntry) {
+  const curTab = activeTab();
+  const curUnary = curTab ? unaryResults()[curTab.id] : undefined;
+  const curBody = curUnary?.body ?? curTab?.endpoint.body ?? "";
+
+  if (targetHistory) {
+    let histBody = targetHistory.responseJson ?? "";
+    try {
+      const parsed = JSON.parse(histBody);
+      if (parsed && typeof parsed === "object" && typeof parsed.body === "string") {
+        histBody = parsed.body;
+      } else {
+        histBody = JSON.stringify(parsed, null, 2);
+      }
+    } catch {
+      // keep raw
+    }
+    diffModal.set({
+      open: true,
+      title: `响应回归 / 跨环境 Diff · ${targetHistory.methodOrRpc} ${targetHistory.targetUrl}`,
+      oldLabel: `历史记录 (${targetHistory.envName || "env"} · ${targetHistory.statusCode})`,
+      newLabel: curTab ? `当前工作台 (${activeEnvId()} · ${curUnary?.statusCode ?? "-"})` : "当前内容",
+      oldValue: histBody,
+      newValue: curBody,
+      language: "json",
+    });
+    return;
+  }
+
+  if (!curTab) {
+    notify("当前没有打开的工作台标签页可供对比", "warn");
+    return;
+  }
+
+  const matchingHistory = historyEntries().find(
+    (h) => h.assetRelPath && h.assetRelPath === curTab.relPath,
+  );
+  if (matchingHistory) {
+    openResponseDiffWithHistory(matchingHistory);
+    return;
+  }
+
+  const expectedDoc =
+    curTab.endpoint.responseSchemas?.["200"] ??
+    curTab.endpoint.aiBenchmarkOutput ??
+    "{}";
+  diffModal.set({
+    open: true,
+    title: `期望规范 vs 当前响应 Diff · ${curTab.endpoint.name}`,
+    oldLabel: "文档期望 Schema / 标杆示例",
+    newLabel: "当前最新响应",
+    oldValue: expectedDoc,
+    newValue: curBody || "(尚无执行响应)",
+    language: "json",
+  });
 }
 
 export function importCurlCommand(rawCurl: string): boolean {

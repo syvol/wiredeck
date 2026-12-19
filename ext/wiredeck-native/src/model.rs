@@ -62,6 +62,18 @@ pub enum EndpointStatus {
     Deprecated,
 }
 
+impl EndpointStatus {
+    /// Lowercase string label.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Designing => "designing",
+            Self::Developing => "developing",
+            Self::Released => "released",
+            Self::Deprecated => "deprecated",
+        }
+    }
+}
+
 /// Key-value parameter carrying both runtime debug values and specification metadata.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
 #[serde(default)]
@@ -941,6 +953,30 @@ pub struct SpecDiffPreview {
     pub new_yaml: String,
 }
 
+/// Options for advanced Collection Runner execution (M7: folder, cases, concurrency, CSV/JSON dataset).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct CollectionRunOptions {
+    /// Project root directory path.
+    #[prop(default)]
+    pub root_path: String,
+    /// Target environment ID.
+    #[prop(default)]
+    pub env_id: String,
+    /// Optional folder prefix filter (empty = run entire project).
+    #[prop(default)]
+    pub folder_filter: String,
+    /// Concurrency level (`<= 1` runs sequentially with variable chaining; `2..=32` runs in parallel).
+    #[prop(default)]
+    pub concurrency: u32,
+    /// Optional inline data-driven dataset (JSON array of objects or CSV rows).
+    #[prop(default)]
+    pub dataset_text: String,
+    /// When true, expands and runs each SavedCase on every endpoint that defines cases.
+    #[prop(default)]
+    pub run_saved_cases: bool,
+}
+
 /// Per-endpoint result in a batch collection run (M7).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
 #[serde(default)]
@@ -954,6 +990,9 @@ pub struct RunnerItemResult {
     /// Case name run.
     #[prop(default)]
     pub case_name: String,
+    /// 1-based data-driven iteration index.
+    #[prop(default)]
+    pub iteration: u32,
     /// Whether execution succeeded and all assertions passed.
     #[prop(default)]
     pub passed: bool,
@@ -984,9 +1023,24 @@ pub struct CollectionRunReport {
     /// Failed items.
     #[prop(default)]
     pub failed: u32,
-    /// Total duration in milliseconds.
+    /// Total wall-clock duration in milliseconds.
     #[prop(default)]
     pub total_duration_ms: u64,
+    /// Average item latency in milliseconds.
+    #[prop(default)]
+    pub avg_ms: u64,
+    /// 50th percentile latency in milliseconds.
+    #[prop(default)]
+    pub p50_ms: u64,
+    /// 95th percentile latency in milliseconds.
+    #[prop(default)]
+    pub p95_ms: u64,
+    /// 99th percentile latency in milliseconds.
+    #[prop(default)]
+    pub p99_ms: u64,
+    /// Number of dataset iterations executed.
+    #[prop(default)]
+    pub iterations: u32,
     /// Detailed per-item results.
     #[prop(default)]
     pub items: Vec<RunnerItemResult>,

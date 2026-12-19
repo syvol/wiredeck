@@ -8,15 +8,14 @@ test("loads multi-protocol YAML project and switches all 4 workbench modes", asy
   });
 
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  await app.waitUntil(() => app.texts().join("\n").includes("📝 创建主订单"), { timeout: 3000 });
   const allTexts = app.texts().join("\n");
   expect(allTexts).toContain("创建主订单");
   expect(allTexts).toContain("订单状态实时推送");
   expect(allTexts).toContain("订单智能客服对话");
   expect(allTexts).toContain("监听订单状态流");
   expect(allTexts).toContain("Order Tools MCP");
-
-  // Default mode is Blended (融合): shows inline doc summary & Spec metadata
-  expect(app.texts().join("\n")).toContain("📝 创建主订单");
 
   // Switch to Pure Doc Studio mode (📖 纯文档)
   await app.press("mode-doc");
@@ -49,6 +48,8 @@ test("switches multi-service environment and updates resolved URL", async () => 
   });
 
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  await app.waitUntil(() => app.texts().join("\n").includes("📝 创建主订单"), { timeout: 3000 });
 
   // Explicitly select Staging first (deterministic regardless of prior persisted ui_state)
   await app.press("env-manager-btn");
@@ -107,4 +108,36 @@ test("imports streaming AI SSE cURL command into Scratchpad tab", async () => {
 
   await app.waitUntil(() => app.texts().join("\n").includes("AI SSE"), { timeout: 4000 });
   expect(app.texts().join("\n")).toContain("Stream ⌘↩");
+});
+
+test("exports OpenAPI 3.1 / interactive HTML docs and opens Project Hub", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+  });
+
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+
+  // Open Import / Export modal and test Export formats (OpenAPI 3.1 YAML + Single-file HTML)
+  await app.press("import-btn");
+  await app.waitUntil(() => app.shows("import-tab-export"), { timeout: 3000 });
+  await app.press("import-tab-export");
+
+  await app.waitUntil(() => app.shows("export-format-openapi"), { timeout: 3000 });
+  await app.press("export-format-openapi");
+  await app.waitUntil(() => app.texts().join("\n").includes("openapi: 3.1.0"), { timeout: 4000 });
+
+  await app.press("export-format-html");
+  await app.waitUntil(() => app.texts().join("\n").includes("<!DOCTYPE html>"), { timeout: 4000 });
+  await app.press("关闭");
+
+  // Open Project Hub modal and verify Local-First project center renders
+  await app.press("project-hub-btn");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("本地 YAML 项目中心"),
+    { timeout: 3000 },
+  );
+  expect(app.texts().join("\n")).toContain("最近打开的项目");
+  await app.press("关闭");
 });

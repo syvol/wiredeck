@@ -8,11 +8,14 @@ import {
   activeEnvId,
   activeEnvironment,
   appAppearance,
+  archiveModalTabId,
+  checkExternalProjectChanges,
   commandOpen,
   envModalOpen,
   importModalOpen,
   importModalTab,
   project,
+  projectHubOpen,
   recentProjects,
   switchEnvironment,
   switchProject,
@@ -55,6 +58,25 @@ export function AppTitleBar() {
             listClass="max-h-64"
             itemClass="px-3 py-1.5 text-xs text-popover-foreground focus:bg-accent selected:font-semibold"
           />
+
+          <Button
+            testID="project-hub-btn"
+            onPress={() => {
+              archiveModalTabId.set(null);
+              projectHubOpen.set(true);
+            }}
+            class="h-7 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+          >
+            <Text class="text-xs text-secondary-foreground">项目管理</Text>
+          </Button>
+
+          <Button
+            testID="reload-project-btn"
+            onPress={() => void checkExternalProjectChanges(true)}
+            class="h-7 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+          >
+            <Text class="text-xs text-secondary-foreground">↻</Text>
+          </Button>
         </View>
 
         {/* Center: ⌘K Command Palette Trigger */}

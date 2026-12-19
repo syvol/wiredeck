@@ -1816,6 +1816,11 @@ pub fn save_environment(root: &Path, env: &EnvironmentDoc) -> Result<(), String>
     write_text(&root.join("environments").join(format!("{slug}.yaml")), &yaml)
 }
 
+/// Loads private local secrets from `environments/.env.local`.
+pub fn load_local_secrets(root: &Path) -> BTreeMap<String, String> {
+    read_dotenv(&root.join("environments/.env.local"))
+}
+
 /// Saves `environments/.env.local` and guarantees `.gitignore` excludes it.
 pub fn save_local_secrets(root: &Path, secrets: &BTreeMap<String, String>) -> Result<(), String> {
     let gitignore = root.join(".gitignore");
@@ -1829,6 +1834,195 @@ pub fn save_local_secrets(root: &Path, secrets: &BTreeMap<String, String>) -> Re
         let _ = write_text(&gitignore, &next);
     }
     write_dotenv(&root.join("environments/.env.local"), secrets)
+}
+
+/// Saves a folder metadata document (`<folder_rel_path>/_folder.yaml`).
+pub fn save_folder_doc(root: &Path, folder: &FolderDoc) -> Result<String, String> {
+    let rel = folder.rel_path.trim_matches('/');
+    if rel.is_empty() {
+        return Err("Folder rel_path cannot be empty".to_owned());
+    }
+    let dto = FolderFileYaml {
+        schema_version: 1,
+        name: if folder.name.is_empty() {
+            rel.rsplit('/').next().unwrap_or(rel).to_owned()
+        } else {
+            folder.name.clone()
+        },
+        description: folder.description.clone(),
+        order: folder.order,
+        service: folder.service.clone(),
+        auth: folder.auth.clone(),
+        headers: folder
+            .headers
+            .iter()
+            .filter(|h| !h.key.trim().is_empty())
+            .map(|h| SimpleHeaderYaml {
+                name: h.key.clone(),
+                value: h.value.clone(),
+                enabled: h.enabled,
+            })
+            .collect(),
+    };
+    let yaml = serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())?;
+    let target = format!("{rel}/_folder.yaml");
+    write_text(&root.join(&target), &yaml)?;
+    Ok(target)
+}
+
+/// Non-destructively merges variables into `project.yaml`'s `globals` map.
+pub fn merge_project_globals(
+    root: &Path,
+    new_globals: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if new_globals.is_empty() {
+        return Ok(());
+    }
+    let proj_path = root.join("project.yaml");
+    if !proj_path.exists() {
+        return Ok(());
+    }
+    let raw = fs::read_to_string(&proj_path).map_err(|e| e.to_string())?;
+    let mut dto: ProjectYaml =
+        serde_yaml_ng::from_str(&raw).map_err(|e| format!("parse project.yaml: {e}"))?;
+    for (k, v) in new_globals {
+        dto.globals.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+    let updated = serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())?;
+    write_text(&proj_path, &updated)
+}
+
+/// Computes a fast metadata fingerprint (`count:bytes:max_mtime_ns`) for external Git/disk hot-reload.
+pub fn compute_project_fingerprint(root: &Path) -> Result<String, String> {
+    let mut file_count: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut max_mtime_ns: u128 = 0;
+
+    fn visit(
+        path: &Path,
+        file_count: &mut u64,
+        total_bytes: &mut u64,
+        max_mtime_ns: &mut u128,
+    ) {
+        let Ok(meta) = fs::metadata(path) else {
+            return;
+        };
+        if meta.is_file() {
+            *file_count += 1;
+            *total_bytes += meta.len();
+            if let Ok(modified) = meta.modified() {
+                if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                    let ns = dur.as_nanos();
+                    if ns > *max_mtime_ns {
+                        *max_mtime_ns = ns;
+                    }
+                }
+            }
+            return;
+        }
+        if meta.is_dir() {
+            let Ok(entries) = fs::read_dir(path) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if matches!(
+                    name_str.as_ref(),
+                    ".git" | "target" | ".nsh" | "exports" | "node_modules"
+                ) {
+                    continue;
+                }
+                visit(&entry.path(), file_count, total_bytes, max_mtime_ns);
+            }
+        }
+    }
+
+    for sub in [
+        "project.yaml",
+        "environments",
+        "schemas",
+        "protos",
+        "mcp",
+        "collections",
+    ] {
+        visit(
+            &root.join(sub),
+            &mut file_count,
+            &mut total_bytes,
+            &mut max_mtime_ns,
+        );
+    }
+
+    Ok(format!("{file_count}:{total_bytes}:{max_mtime_ns}"))
+}
+
+/// Writes exported content (Markdown / OpenAPI 3.1 / HTML) to disk and returns the written path.
+pub fn write_export_file(root: &Path, target_path: &str, content: &str) -> Result<String, String> {
+    let trimmed = target_path.trim();
+    if trimmed.is_empty() {
+        return Err("Export target path cannot be empty".to_owned());
+    }
+    let candidate = Path::new(trimmed);
+    let dest = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(trimmed)
+    };
+    write_text(&dest, content)?;
+    let canon = dest.canonicalize().unwrap_or(dest);
+    Ok(canon.to_string_lossy().to_string())
+}
+
+/// Promotes a temporary Scratchpad request into a Git-tracked project YAML file.
+pub fn archive_scratchpad_endpoint(
+    root: &Path,
+    folder_path: &str,
+    slug: &str,
+    mut endpoint: EndpointDoc,
+) -> Result<String, String> {
+    let ext = match endpoint.kind {
+        ProtocolKind::Http => "http.yaml",
+        ProtocolKind::Ws => "ws.yaml",
+        ProtocolKind::Aisse => "aisse.yaml",
+        ProtocolKind::Mcp => "mcp.yaml",
+        ProtocolKind::Grpc => "grpc.yaml",
+    };
+    let clean_folder = if endpoint.kind == ProtocolKind::Mcp {
+        "mcp".to_owned()
+    } else {
+        let f = folder_path.trim().trim_matches('/');
+        if f.is_empty() {
+            "collections/general".to_owned()
+        } else if f.starts_with("collections/") || f == "collections" {
+            f.to_owned()
+        } else {
+            format!("collections/{f}")
+        }
+    };
+    let clean_slug = sanitize_slug(if slug.trim().is_empty() {
+        &endpoint.name
+    } else {
+        slug
+    });
+    let rel_path = format!("{clean_folder}/{clean_slug}.{ext}");
+    endpoint.folder_path = clean_folder.clone();
+    endpoint.rel_path = rel_path.clone();
+
+    if clean_folder.starts_with("collections/") && !root.join(&clean_folder).join("_folder.yaml").exists() {
+        let folder_name = clean_folder.rsplit('/').next().unwrap_or("general").to_owned();
+        let _ = save_folder_doc(
+            root,
+            &FolderDoc {
+                rel_path: clean_folder,
+                name: folder_name,
+                ..FolderDoc::default()
+            },
+        );
+    }
+
+    save_endpoint_spec(root, &endpoint)?;
+    Ok(rel_path)
 }
 
 /// Saves a shared schema file (`schemas/<name>.schema.yaml`).

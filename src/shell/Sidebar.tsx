@@ -1,18 +1,24 @@
 //! Left Activity Bar + Multi-Protocol Asset Explorer (`<Tree>`),
 //! Shared Schemas (`schemas/*.schema.yaml`), Collection Runner (M7), and SQLite History (M8).
 
-import { computed, Scroll, signal, Text, View } from "nsh";
-import { Button, Input, Tree, type TreeEntry, type TreeItem } from "nsh/base";
-import type { EndpointDoc, ProtocolKind, SchemaDoc } from "wiredeck-native";
+import { Clipboard, computed, Scroll, signal, Text, View } from "nsh";
+import { Button, Checkbox, Input, Tree, type TreeEntry, type TreeItem } from "nsh/base";
+import { Menu } from "nsh/desktop";
+import { InteropApi, type EndpointDoc, type ProtocolKind, type SchemaDoc } from "wiredeck-native";
 import {
+  activeEnvId,
   activeTab,
   clearProjectHistory,
   createScratchpadTab,
+  deleteEndpointFromProject,
   historyEntries,
+  newEndpointDefaultFolder,
   newEndpointModalOpen,
+  notify,
   openEndpointTab,
+  openResponseDiffWithHistory,
   project,
-  runCollectionSuite,
+  runCollectionAdvancedSuite,
   runnerBusy,
   runnerReport,
   saveSchemaModel,
@@ -41,6 +47,28 @@ export function AppSidebar() {
   const schemaEditJson = signal<string>("");
   const userExpandedIds = signal<string[] | null>(null);
 
+  // M7 Collection Runner controls
+  const runnerFolder = signal<string>("");
+  const runnerConcurrency = signal<number>(1);
+  const runnerIncludeCases = signal<boolean>(false);
+  const runnerDatasetText = signal<string>("");
+  const showDatasetInput = signal<boolean>(false);
+
+  // M8 History search filter
+  const historyFilter = signal<string>("");
+  const filteredHistory = computed(() => {
+    const q = historyFilter().trim().toLowerCase();
+    const list = historyEntries();
+    if (!q) return list;
+    return list.filter(
+      (h) =>
+        (h.targetUrl ?? "").toLowerCase().includes(q) ||
+        (h.methodOrRpc ?? "").toLowerCase().includes(q) ||
+        (h.protocol ?? "").toLowerCase().includes(q) ||
+        String(h.statusCode ?? "").includes(q),
+    );
+  });
+
   // Build hierarchical `<Tree>` items: Folder -> Endpoint -> Saved Cases
   const treeModel = computed(() => {
     const p = project();
@@ -50,7 +78,13 @@ export function AppSidebar() {
 
     const metaMap = new Map<
       string,
-      { type: "folder" | "endpoint" | "case"; endpoint?: EndpointDoc; caseId?: string; badge?: { label: string; color: string } }
+      {
+        type: "folder" | "endpoint" | "case";
+        folderPath?: string;
+        endpoint?: EndpointDoc;
+        caseId?: string;
+        badge?: { label: string; color: string };
+      }
     >();
 
     const folderBuckets = new Map<string, EndpointDoc[]>();
@@ -68,7 +102,7 @@ export function AppSidebar() {
 
     const buildFolderNode = (fp: string, title: string, eps: EndpointDoc[]): TreeItem => {
       const fid = `folder:${fp}`;
-      metaMap.set(fid, { type: "folder" });
+      metaMap.set(fid, { type: "folder", folderPath: fp });
       return {
         id: fid,
         label: title,
@@ -223,8 +257,83 @@ export function AppSidebar() {
                 const meta = treeModel().metaMap.get(entry.id);
                 return (
                   <View
+                    testID={`tree-item-${entry.id}`}
                     style={{ paddingLeft: entry.depth * 12 }}
                     class="flex-row items-center gap-1.5"
+                    onContextMenu={(ev) => {
+                      if (!meta) return;
+                      if (meta.type === "folder" && meta.folderPath) {
+                        const fp = meta.folderPath;
+                        Menu.popup(
+                          [
+                            {
+                              label: "在此目录新建接口...",
+                              onSelect: () => {
+                                newEndpointDefaultFolder.set(fp);
+                                newEndpointModalOpen.set(true);
+                              },
+                            },
+                            {
+                              label: "▶ 运行此目录集合测试",
+                              onSelect: () => {
+                                sidebarSection.set("runner");
+                                runnerFolder.set(fp);
+                                void runCollectionAdvancedSuite({
+                                  folderFilter: fp,
+                                  concurrency: runnerConcurrency(),
+                                  datasetText: runnerDatasetText(),
+                                  runSavedCases: runnerIncludeCases(),
+                                });
+                              },
+                            },
+                          ],
+                          ev.pagePosition,
+                        );
+                      } else if (meta.type === "endpoint" && meta.endpoint) {
+                        const ep = meta.endpoint;
+                        Menu.popup(
+                          [
+                            {
+                              label: "打开接口工作台",
+                              onSelect: () => openEndpointTab(ep),
+                            },
+                            {
+                              label: "复制 cURL / grpcurl 命令",
+                              onSelect: async () => {
+                                const code = InteropApi.generateCode(
+                                  project()?.rootPath ?? "",
+                                  activeEnvId(),
+                                  ep,
+                                  ep.kind === "grpc" ? "grpcurl" : "curl",
+                                );
+                                await Clipboard.writeText(code);
+                                notify(`已复制 ${ep.name} 的调用命令`, "success");
+                              },
+                            },
+                            { type: "separator" },
+                            {
+                              label: "删除此 YAML 接口文件",
+                              onSelect: () => {
+                                if (ep.relPath) void deleteEndpointFromProject(ep.relPath);
+                              },
+                            },
+                          ],
+                          ev.pagePosition,
+                        );
+                      } else if (meta.type === "case" && meta.endpoint) {
+                        const ep = meta.endpoint;
+                        const cid = meta.caseId ?? "";
+                        Menu.popup(
+                          [
+                            {
+                              label: "打开此调试用例",
+                              onSelect: () => openEndpointTab(ep, cid),
+                            },
+                          ],
+                          ev.pagePosition,
+                        );
+                      }
+                    }}
                   >
                     <If when={entry.folder}>
                       <Text class="text-[10px] text-muted-foreground">▸</Text>
@@ -349,18 +458,72 @@ export function AppSidebar() {
 
         {/* Collection Runner Section (M7) */}
         <If when={sidebarSection() === "runner"}>
-          <View class="flex-1 flex-col p-2.5 gap-2">
+          <View class="flex-1 flex-col p-2.5 gap-2 overflow-hidden">
             <Text class="text-xs font-semibold text-foreground">批量集合测试 (Collection Runner)</Text>
-            <Text class="text-[11px] text-muted-foreground">
-              按当前环境依次执行项目内 HTTP & gRPC 接口并汇总声明式断言通过率。
-            </Text>
+            <Input
+              value={runnerFolder()}
+              placeholder="目录过滤（留空=运行全部，如 collections/order）"
+              onChange={(e) => runnerFolder.set(e.value)}
+              class="h-7 px-2 text-[11px] font-mono bg-background text-foreground border border-border rounded"
+            />
+            <View class="flex-row items-center gap-1">
+              {([1, 4, 8] as const).map((c) => (
+                <Button
+                  onPress={() => runnerConcurrency.set(c)}
+                  class={
+                    runnerConcurrency() === c
+                      ? "flex-1 py-1 rounded bg-primary/15 border border-primary/50 items-center"
+                      : "flex-1 py-1 rounded bg-secondary border border-border items-center"
+                  }
+                >
+                  <Text class="text-[10px] font-medium text-foreground">
+                    {c === 1 ? "1x 链路" : `${c}x 并发`}
+                  </Text>
+                </Button>
+              ))}
+            </View>
+            <View class="flex-row items-center justify-between">
+              <Checkbox
+                checked={runnerIncludeCases()}
+                onChange={(e) => runnerIncludeCases.set(e.checked)}
+                class="flex-row items-center gap-1.5"
+                indicatorClass="size-3.5 rounded border border-input bg-background checked:bg-primary items-center justify-center"
+                indicator={<Text class="text-[9px] text-primary-foreground">✓</Text>}
+              >
+                <Text class="text-[11px] text-foreground">展开 Saved Cases</Text>
+              </Checkbox>
+              <Button
+                onPress={() => showDatasetInput.update((v) => !v)}
+                class="px-1.5 py-0.5 rounded bg-secondary border border-border"
+              >
+                <Text class="text-[10px] text-secondary-foreground">
+                  {showDatasetInput() ? "收起数据集" : "CSV/JSON 数据"}
+                </Text>
+              </Button>
+            </View>
+            <If when={showDatasetInput()}>
+              <Input
+                multiline={true}
+                value={runnerDatasetText()}
+                placeholder={"sku_id,quantity\nSKU_1,2\nSKU_2,5"}
+                onChange={(e) => runnerDatasetText.set(e.value)}
+                class="h-20 p-1.5 text-[11px] font-mono bg-background text-foreground border border-border rounded"
+              />
+            </If>
             <Button
               disabled={runnerBusy()}
-              onPress={() => void runCollectionSuite("")}
+              onPress={() =>
+                void runCollectionAdvancedSuite({
+                  folderFilter: runnerFolder(),
+                  concurrency: runnerConcurrency(),
+                  datasetText: runnerDatasetText(),
+                  runSavedCases: runnerIncludeCases(),
+                })
+              }
               class="h-8 rounded bg-primary items-center justify-center disabled:opacity-50"
             >
               <Text class="text-xs font-semibold text-primary-foreground">
-                {runnerBusy() ? "执行中..." : "▶ 运行全部接口用例"}
+                {runnerBusy() ? "执行中..." : "▶ 运行集合测试"}
               </Text>
             </Button>
 
@@ -368,24 +531,32 @@ export function AppSidebar() {
               {(rep) => (
                 <Scroll class="flex-1">
                   <View class="gap-1.5">
-                    <View class="p-2 rounded bg-card border border-border flex-row items-center justify-between">
-                      <Text class="text-xs font-semibold text-foreground">
-                        通过 {rep().passed ?? 0} / {rep().total ?? 0}
-                      </Text>
-                      <Text class="text-[11px] font-mono text-muted-foreground">
-                        {rep().totalDurationMs ?? 0}ms
+                    <View class="p-2 rounded bg-card border border-border gap-1">
+                      <View class="flex-row items-center justify-between">
+                        <Text class="text-xs font-semibold text-foreground">
+                          通过 {rep().passed ?? 0} / {rep().total ?? 0} ({rep().iterations ?? 1} 轮)
+                        </Text>
+                        <Text class="text-[11px] font-mono text-muted-foreground">
+                          {rep().totalDurationMs ?? 0}ms
+                        </Text>
+                      </View>
+                      <Text class="text-[10px] font-mono text-muted-foreground">
+                        Avg {rep().avgMs ?? 0}ms · P50 {rep().p50Ms ?? 0}ms · P95 {rep().p95Ms ?? 0}ms · P99 {rep().p99Ms ?? 0}ms
                       </Text>
                     </View>
                     <Each of={rep().items ?? []} key="index">
                       {(item) => (
                         <View class="p-2 rounded bg-card border border-border gap-0.5">
                           <View class="flex-row items-center justify-between">
-                            <Text class="text-xs font-medium text-foreground line-clamp-1">
+                            <Text class="text-xs font-medium text-foreground flex-1 line-clamp-1">
                               {item().passed ? "✅ " : "❌ "}
                               {item().name}
+                              {item().caseName && item().caseName !== "Default"
+                                ? ` [${item().caseName}]`
+                                : ""}
                             </Text>
                             <Text class="text-[10px] font-mono text-muted-foreground">
-                              {item().statusCode} · {item().durationMs}ms
+                              #{item().iteration ?? 1} · {item().statusCode} · {item().durationMs}ms
                             </Text>
                           </View>
                           <If when={Boolean(item().error)}>
@@ -405,7 +576,7 @@ export function AppSidebar() {
 
         {/* History Section (M8) */}
         <If when={sidebarSection() === "history"}>
-          <View class="flex-1 flex-col p-2 gap-2">
+          <View class="flex-1 flex-col p-2 gap-2 overflow-hidden">
             <View class="flex-row items-center justify-between">
               <Text class="text-xs font-semibold text-foreground">本地执行历史 (SQLite)</Text>
               <Button
@@ -415,48 +586,66 @@ export function AppSidebar() {
                 <Text class="text-[10px] text-muted-foreground">清空</Text>
               </Button>
             </View>
+            <Input
+              value={historyFilter()}
+              placeholder="按 URL / 方法 / 状态码检索历史..."
+              onChange={(e) => historyFilter.set(e.value)}
+              class="h-7 px-2 text-xs bg-background text-foreground border border-border rounded"
+            />
             <Scroll class="flex-1">
               <If
-                when={historyEntries().length > 0}
+                when={filteredHistory().length > 0}
                 else={
                   <View class="py-8 items-center">
-                    <Text class="text-xs text-muted-foreground">尚无执行记录</Text>
+                    <Text class="text-xs text-muted-foreground">尚无匹配执行记录</Text>
                   </View>
                 }
               >
                 <View class="gap-1.5">
-                  <Each of={historyEntries()} key={(h) => h.id ?? ""}>
+                  <Each of={filteredHistory()} key={(h) => h.id ?? ""}>
                     {(h) => (
-                      <Button
-                        onPress={() => {
-                          const match = (project()?.endpoints ?? []).find(
-                            (e) => e.relPath === h().assetRelPath,
-                          );
-                          if (match) {
-                            openEndpointTab(match);
-                          } else {
-                            createScratchpadTab(h().protocol ?? "http", {
-                              kind: h().protocol ?? "http",
-                              name: `${h().methodOrRpc} History`,
-                              method: h().methodOrRpc ?? "GET",
-                              path: h().targetUrl ?? "",
-                            });
-                          }
-                        }}
-                        class="p-2 rounded bg-card border border-border hover:border-primary/50 items-start gap-0.5"
-                      >
-                        <View class="w-full flex-row items-center justify-between">
+                      <View class="p-2 rounded bg-card border border-border hover:border-primary/50 gap-1">
+                        <View class="w-full flex-row items-center justify-between gap-1">
                           <Text class="text-[10px] font-bold font-mono text-primary">
                             {h().methodOrRpc} · {h().statusCode}
                           </Text>
                           <Text class="text-[10px] font-mono text-muted-foreground">
+                            {h().envName ? `${h().envName} · ` : ""}
                             {h().durationMs}ms
                           </Text>
                         </View>
                         <Text class="text-[11px] font-mono text-foreground line-clamp-1">
                           {h().targetUrl}
                         </Text>
-                      </Button>
+                        <View class="flex-row items-center justify-end gap-1.5 pt-0.5">
+                          <Button
+                            onPress={() => openResponseDiffWithHistory(h())}
+                            class="px-1.5 py-0.5 rounded bg-secondary border border-border"
+                          >
+                            <Text class="text-[10px] text-secondary-foreground">🔀 Diff 对比</Text>
+                          </Button>
+                          <Button
+                            onPress={() => {
+                              const match = (project()?.endpoints ?? []).find(
+                                (e) => e.relPath === h().assetRelPath,
+                              );
+                              if (match) {
+                                openEndpointTab(match);
+                              } else {
+                                createScratchpadTab(h().protocol ?? "http", {
+                                  kind: h().protocol ?? "http",
+                                  name: `${h().methodOrRpc} History`,
+                                  method: h().methodOrRpc ?? "GET",
+                                  path: h().targetUrl ?? "",
+                                });
+                              }
+                            }}
+                            class="px-1.5 py-0.5 rounded bg-primary/15 border border-primary/40"
+                          >
+                            <Text class="text-[10px] font-medium text-primary">还原回放</Text>
+                          </Button>
+                        </View>
+                      </View>
                     )}
                   </Each>
                 </View>

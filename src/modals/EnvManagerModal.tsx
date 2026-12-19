@@ -1,7 +1,7 @@
 //! Environment, Multi-Service Base URLs, Network Policy (Proxy/TLS),
 //! Private `.env.local` Secrets, and SQLite Runtime Variables Manager Modal.
 
-import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Dialog, Input, Tab, Tabs } from "nsh/base";
 import type { EnvironmentDoc } from "wiredeck-native";
 import {
@@ -17,44 +17,37 @@ import {
 
 export function EnvManagerModal() {
   const modalTab = signal<"services" | "secrets" | "runtime">("services");
-  const selectedEnvId = signal<string>("staging");
+  const selectedEnvId = linkedSignal<string>(() => activeEnvId());
 
-  // Editable buffers for currently selected environment
-  const editName = signal("");
-  const editProxy = signal("direct");
-  const editInsecureTls = signal(true);
-  const editServices = signal<[string, string][]>([]);
-  const editVars = signal<[string, string][]>([]);
+  const selectedEnv = computed(() => {
+    const p = project();
+    return (
+      (p?.environments ?? []).find((e) => e.id === selectedEnvId()) ??
+      p?.environments?.[0]
+    );
+  });
+
+  // Editable buffers automatically linked to selectedEnv / project (zero signal writes inside effect!)
+  const editName = linkedSignal<string>(() => selectedEnv()?.name ?? selectedEnv()?.id ?? "");
+  const editProxy = linkedSignal<string>(() => selectedEnv()?.network?.proxy ?? "direct");
+  const editInsecureTls = linkedSignal<boolean>(
+    () => selectedEnv()?.network?.insecureTls ?? true,
+  );
+  const editServices = linkedSignal<[string, string][]>(() =>
+    Object.entries(selectedEnv()?.services ?? {}),
+  );
+  const editVars = linkedSignal<[string, string][]>(() =>
+    Object.entries(selectedEnv()?.variables ?? {}),
+  );
 
   // Editable buffer for `.env.local` private secrets
-  const editSecrets = signal<[string, string][]>([]);
+  const editSecrets = linkedSignal<[string, string][]>(() =>
+    Object.entries(project()?.localSecrets ?? {}),
+  );
   const newRtKey = signal("");
   const newRtVal = signal("");
 
-  const loadEnvIntoBuffers = (envId: string) => {
-    const p = project();
-    const env =
-      (p?.environments ?? []).find((e) => e.id === envId) ?? p?.environments?.[0];
-    if (!env) return;
-    selectedEnvId.set(env.id ?? "local");
-    editName.set(env.name ?? env.id ?? "");
-    editProxy.set(env.network?.proxy ?? "direct");
-    editInsecureTls.set(env.network?.insecureTls ?? true);
-    editServices.set(Object.entries(env.services ?? {}));
-    editVars.set(Object.entries(env.variables ?? {}));
-    editSecrets.set(Object.entries(p?.localSecrets ?? {}));
-  };
-
-  effect(() => {
-    if (envModalOpen()) {
-      loadEnvIntoBuffers(activeEnvId());
-    }
-  });
-
-  const currentEnvColor = computed(() => {
-    const env = (project()?.environments ?? []).find((e) => e.id === selectedEnvId());
-    return env?.color || "#3b82f6";
-  });
+  const currentEnvColor = computed(() => selectedEnv()?.color || "#3b82f6");
 
   const saveSelectedEnv = async () => {
     const services: Record<string, string> = {};
@@ -151,7 +144,7 @@ export function EnvManagerModal() {
               {(env) => (
                 <Button
                   testID={`env-item-${env().id}`}
-                  onPress={() => loadEnvIntoBuffers(env().id ?? "")}
+                  onPress={() => selectedEnvId.set(env().id ?? "")}
                   class={
                     selectedEnvId() === env().id
                       ? "p-2 rounded bg-primary/15 border border-primary/50 flex-row items-center gap-2"

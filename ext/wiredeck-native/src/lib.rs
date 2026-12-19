@@ -8,20 +8,21 @@ pub mod env;
 pub mod interop;
 pub mod model;
 pub mod pipeline;
+pub mod runner;
 pub mod schema;
 pub mod storage;
 pub mod workspace;
 
-use std::{collections::BTreeMap, path::Path, time::Instant};
+use std::{collections::BTreeMap, path::Path};
 
 use nsh_core::prelude::*;
 
 use crate::{
     engine::session::StreamSession,
     model::{
-        CollectionRunReport, EndpointDoc, EnvironmentDoc, ExecuteRequestOptions, GrpcServiceInfo,
-        HistoryEntry, KvParam, ProjectData, ProtocolKind, RecentProject, RunnerItemResult,
-        SavedCase, SchemaDiagnostic, SchemaDoc, SpecDiffPreview, UnaryResult,
+        CollectionRunOptions, CollectionRunReport, EndpointDoc, EnvironmentDoc,
+        ExecuteRequestOptions, GrpcServiceInfo, HistoryEntry, KvParam, ProjectData, ProtocolKind,
+        RecentProject, SavedCase, SchemaDiagnostic, SchemaDoc, SpecDiffPreview, UnaryResult,
     },
 };
 
@@ -312,6 +313,26 @@ impl WorkspaceApi {
     pub fn clear_history(project_id: String) -> Result<(), JsError> {
         storage::with_storage(|db| db.clear_history(&project_id)).map_err(JsError::Error)
     }
+
+    /// Computes a lightweight disk fingerprint (`count:bytes:max_mtime_ns`) for Git/external reload detection.
+    pub fn get_project_fingerprint(root_path: String) -> Result<String, JsError> {
+        workspace::compute_project_fingerprint(Path::new(&root_path)).map_err(JsError::Error)
+    }
+
+    /// Promotes a temporary Scratchpad request into a Git-tracked YAML file in the project.
+    pub fn archive_scratchpad(
+        root_path: String,
+        folder_path: String,
+        slug: String,
+        endpoint: EndpointDoc,
+        env_id: String,
+    ) -> Result<Later<ProjectData>, JsError> {
+        Ok(spawn_io(async move {
+            let p = Path::new(&root_path);
+            workspace::archive_scratchpad_endpoint(p, &folder_path, &slug, endpoint)?;
+            workspace::load_project(p, Some(&env_id))
+        }))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -375,81 +396,24 @@ impl EngineApi {
         folder_filter: String,
     ) -> Result<Later<CollectionRunReport>, JsError> {
         Ok(spawn_io(async move {
-            let start = Instant::now();
-            let project = workspace::load_project(Path::new(&root_path), Some(&env_id))?;
-            let targets: Vec<EndpointDoc> = project
-                .endpoints
-                .iter()
-                .filter(|ep| {
-                    matches!(ep.kind, ProtocolKind::Http | ProtocolKind::Grpc)
-                        && (folder_filter.is_empty()
-                            || ep.folder_path.starts_with(folder_filter.trim_matches('/')))
-                })
-                .cloned()
-                .collect();
-
-            let mut items = Vec::new();
-            let mut passed = 0u32;
-            let mut failed = 0u32;
-
-            for ep in targets {
-                let opts = ExecuteRequestOptions {
-                    project_root: root_path.clone(),
-                    project_id: project.id.clone(),
-                    env_id: env_id.clone(),
-                    endpoint: ep.clone(),
-                    ..ExecuteRequestOptions::default()
-                };
-                let res = if ep.kind == ProtocolKind::Grpc {
-                    engine::grpc::execute_grpc_unary(opts).await
-                } else {
-                    engine::http::execute_http(opts).await
-                };
-                match res {
-                    Ok(u) => {
-                        let all_ok = u.assertions.iter().all(|a| a.passed)
-                            && (ep.kind == ProtocolKind::Grpc && u.status_code == 0
-                                || (ep.kind == ProtocolKind::Http
-                                    && (200..400).contains(&u.status_code)));
-                        if all_ok {
-                            passed += 1;
-                        } else {
-                            failed += 1;
-                        }
-                        items.push(RunnerItemResult {
-                            rel_path: ep.rel_path,
-                            name: ep.name,
-                            case_name: "Default".to_owned(),
-                            passed: all_ok,
-                            status_code: u.status_code,
-                            duration_ms: u.timing.total_us / 1000,
-                            error: String::new(),
-                            assertions: u.assertions,
-                        });
-                    }
-                    Err(err) => {
-                        failed += 1;
-                        items.push(RunnerItemResult {
-                            rel_path: ep.rel_path,
-                            name: ep.name,
-                            case_name: "Default".to_owned(),
-                            passed: false,
-                            status_code: 0,
-                            duration_ms: 0,
-                            error: err,
-                            assertions: Vec::new(),
-                        });
-                    }
-                }
-            }
-
-            Ok(CollectionRunReport {
-                total: items.len() as u32,
-                passed,
-                failed,
-                total_duration_ms: start.elapsed().as_millis() as u64,
-                items,
+            runner::execute_collection_run(CollectionRunOptions {
+                root_path,
+                env_id,
+                folder_filter,
+                concurrency: 1,
+                dataset_text: String::new(),
+                run_saved_cases: false,
             })
+            .await
+        }))
+    }
+
+    /// Advanced Collection Runner: folder filter, Saved Cases, concurrency, CSV/JSON dataset & P50/P95/P99.
+    pub fn run_collection_advanced(
+        options: CollectionRunOptions,
+    ) -> Result<Later<CollectionRunReport>, JsError> {
+        Ok(spawn_io(async move {
+            runner::execute_collection_run(options).await
         }))
     }
 }
@@ -509,6 +473,41 @@ impl InteropApi {
         let project =
             workspace::load_project(Path::new(&root_path), None).map_err(JsError::Error)?;
         Ok(interop::export_markdown_doc(&project))
+    }
+
+    /// Imports Postman Collection v2.1, Postman Environment, or Apifox Export JSON non-destructively.
+    pub fn import_postman_or_apifox(
+        root_path: String,
+        raw_json: String,
+    ) -> Result<Later<Vec<String>>, JsError> {
+        Ok(spawn_io(async move {
+            interop::import_postman_or_apifox(Path::new(&root_path), &raw_json)
+        }))
+    }
+
+    /// Exports the full project specification as an OpenAPI 3.1.0 YAML document.
+    pub fn export_openapi(root_path: String) -> Result<String, JsError> {
+        let project =
+            workspace::load_project(Path::new(&root_path), None).map_err(JsError::Error)?;
+        Ok(interop::export_openapi_doc(&project))
+    }
+
+    /// Exports a self-contained single-file interactive HTML documentation page.
+    pub fn export_html(root_path: String) -> Result<String, JsError> {
+        let project =
+            workspace::load_project(Path::new(&root_path), None).map_err(JsError::Error)?;
+        Ok(interop::export_html_doc(&project))
+    }
+
+    /// Writes exported documentation content to disk (relative to project root or absolute path).
+    pub fn write_export_file(
+        root_path: String,
+        target_path: String,
+        content: String,
+    ) -> Result<Later<String>, JsError> {
+        Ok(spawn_io(async move {
+            workspace::write_export_file(Path::new(&root_path), &target_path, &content)
+        }))
     }
 }
 
@@ -1175,6 +1174,291 @@ mod tests {
         assert_eq!(incoming_msgs.len(), 2);
         assert!(incoming_msgs[0].contains("paid"));
         assert!(incoming_msgs[1].contains("shipped"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn postman_and_apifox_import_plus_openapi_and_html_export() {
+        let root = temp_dir("interop_phase4");
+        workspace::seed_demo_project(&root).unwrap();
+
+        let fp_before = workspace::compute_project_fingerprint(&root).unwrap();
+
+        // 1. Import Postman Environment JSON (including secret variable -> .env.local)
+        let pm_env = r#"{
+            "name": "QA Sandbox",
+            "_postman_variable_scope": "environment",
+            "values": [
+                {"key": "baseUrl", "value": "https://qa.example.com", "enabled": true},
+                {"key": "QA_SECRET", "value": "top-secret-42", "type": "secret", "enabled": true}
+            ]
+        }"#;
+        let env_paths = interop::import_postman_or_apifox(&root, pm_env).unwrap();
+        assert!(env_paths.iter().any(|p| p.contains("qa_sandbox.yaml")));
+        assert!(env_paths.iter().any(|p| p.contains(".env.local")));
+
+        // 2. Import Postman Collection v2.1 JSON (nested folder + saved response -> SavedCase)
+        let pm_col = r#"{
+            "info": {
+                "name": "Billing API",
+                "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+            },
+            "variable": [
+                {"key": "billing_ver", "value": "v2"}
+            ],
+            "item": [
+                {
+                    "name": "Invoices",
+                    "item": [
+                        {
+                            "name": "Create Invoice",
+                            "request": {
+                                "method": "POST",
+                                "header": [{"key": "X-Org", "value": "acme"}],
+                                "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{QA_SECRET}}"}]},
+                                "url": {
+                                    "raw": "{{baseUrl}}/v2/invoices?currency=USD",
+                                    "query": [{"key": "currency", "value": "USD"}]
+                                },
+                                "body": {"mode": "raw", "raw": "{\"amount\": 199}"}
+                            },
+                            "response": [
+                                {
+                                    "name": "Success 201",
+                                    "code": 201,
+                                    "body": "{\"invoice_id\":\"INV_1\",\"paid\":true}"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }"#;
+        let col_paths = interop::import_postman_or_apifox(&root, pm_col).unwrap();
+        assert_eq!(col_paths.len(), 1);
+
+        // 3. Import Apifox JSON (schema + env + collection)
+        let apifox_json = r#"{
+            "apifoxProject": "1.0.0",
+            "dataSchemas": [
+                {
+                    "name": "InvoiceModel",
+                    "description": "账单模型",
+                    "jsonSchema": {"type": "object", "properties": {"id": {"type": "string"}}}
+                }
+            ],
+            "apiCollection": [
+                {
+                    "name": "结算中心",
+                    "items": [
+                        {
+                            "name": "Query Settlement",
+                            "api": {
+                                "method": "get",
+                                "path": "/v1/settlements",
+                                "parameters": {
+                                    "query": [{"name": "page", "type": "integer", "example": "1", "required": true}]
+                                }
+                            }
+                        }
+                    ]
+                }
+            ]
+        }"#;
+        let af_paths = interop::import_postman_or_apifox(&root, apifox_json).unwrap();
+        assert!(af_paths.iter().any(|p| p.contains("invoicemodel.schema.yaml")));
+        assert!(af_paths.iter().any(|p| p.contains("query_settlement.http.yaml")));
+
+        let fp_after = workspace::compute_project_fingerprint(&root).unwrap();
+        assert_ne!(fp_before, fp_after);
+
+        // 4. Reload project and verify OpenAPI 3.1 YAML + Single-file HTML exports
+        let proj = workspace::load_project(&root, Some("qa_sandbox")).unwrap();
+        assert_eq!(
+            proj.local_secrets.get("QA_SECRET").map(String::as_str),
+            Some("top-secret-42")
+        );
+        let inv_ep = proj
+            .endpoints
+            .iter()
+            .find(|e| e.name == "Create Invoice")
+            .expect("Postman endpoint imported");
+        assert_eq!(inv_ep.cases.len(), 1);
+        assert_eq!(inv_ep.auth.auth_type, "bearer");
+
+        let oas = interop::export_openapi_doc(&proj);
+        assert!(oas.contains("openapi: 3.1.0"));
+        assert!(oas.contains("/v2/invoices:"));
+        assert!(oas.contains("InvoiceModel:"));
+        assert!(oas.contains("x-wiredeck-streams:"));
+
+        let html = interop::export_html_doc(&proj);
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("Create Invoice"));
+        assert!(html.contains("filterNav"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn data_driven_and_concurrent_runner_with_percentiles() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(
+                            io,
+                            service_fn(|req: http::Request<hyper::body::Incoming>| async move {
+                                let path = req.uri().path().to_owned();
+                                let body_bytes = req
+                                    .into_body()
+                                    .collect()
+                                    .await
+                                    .map(|b| b.to_bytes())
+                                    .unwrap_or_default();
+                                if path == "/login" {
+                                    let resp = Response::builder()
+                                        .status(StatusCode::OK)
+                                        .header("content-type", "application/json")
+                                        .body(Full::new(Bytes::from(
+                                            r#"{"token":"chained_tok_99"}"#,
+                                        )))
+                                        .unwrap();
+                                    Ok::<_, hyper::Error>(resp)
+                                } else {
+                                    let body_str = String::from_utf8_lossy(&body_bytes).to_string();
+                                    let resp = Response::builder()
+                                        .status(StatusCode::OK)
+                                        .header("content-type", "application/json")
+                                        .body(Full::new(Bytes::from(body_str)))
+                                        .unwrap();
+                                    Ok::<_, hyper::Error>(resp)
+                                }
+                            }),
+                        )
+                        .await;
+                });
+            }
+        });
+
+        let root = temp_dir("runner_phase4");
+        workspace::create_new_project(&root, "Runner Suite").unwrap();
+        let mut svcs = BTreeMap::new();
+        svcs.insert("default".to_owned(), format!("http://{addr}"));
+        workspace::save_environment(
+            &root,
+            &EnvironmentDoc {
+                id: "local".to_owned(),
+                name: "Local".to_owned(),
+                color: "#22c55e".to_owned(),
+                services: svcs,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Step 1: Login extracts `session_tok`
+        workspace::save_endpoint_spec(
+            &root,
+            &EndpointDoc {
+                rel_path: "collections/flow/01_login.http.yaml".to_owned(),
+                folder_path: "collections/flow".to_owned(),
+                kind: ProtocolKind::Http,
+                name: "01 Login".to_owned(),
+                service: "default".to_owned(),
+                method: "POST".to_owned(),
+                path: "/login".to_owned(),
+                body: r#"{"user":"{{user}}"}"#.to_owned(),
+                pipeline: crate::model::PipelineSpec {
+                    extract: vec![crate::model::ExtractRule {
+                        var_name: "session_tok".to_owned(),
+                        source: "body.jsonpath".to_owned(),
+                        expr: "$.token".to_owned(),
+                    }],
+                    assertions: vec![crate::model::AssertionRule {
+                        name: "Status 200".to_owned(),
+                        expr: "status == 200".to_owned(),
+                        enabled: true,
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Step 2: Echo verifies both chained `{{session_tok}}` AND CSV `{{sku}}`
+        workspace::save_endpoint_spec(
+            &root,
+            &EndpointDoc {
+                rel_path: "collections/flow/02_order.http.yaml".to_owned(),
+                folder_path: "collections/flow".to_owned(),
+                kind: ProtocolKind::Http,
+                name: "02 Create Order".to_owned(),
+                service: "default".to_owned(),
+                method: "POST".to_owned(),
+                path: "/orders".to_owned(),
+                body: r#"{"tok":"{{session_tok}}","sku":"{{sku}}"}"#.to_owned(),
+                pipeline: crate::model::PipelineSpec {
+                    assertions: vec![
+                        crate::model::AssertionRule {
+                            name: "Chained token injected".to_owned(),
+                            expr: "$.tok == chained_tok_99".to_owned(),
+                            enabled: true,
+                        },
+                        crate::model::AssertionRule {
+                            name: "SKU present".to_owned(),
+                            expr: "$.sku contains SKU_".to_owned(),
+                            enabled: true,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let csv_data = "user,sku\nalice,SKU_A\nbob,SKU_B\ncharlie,SKU_C\n";
+        let report = runner::execute_collection_run(CollectionRunOptions {
+            root_path: root.to_string_lossy().into_owned(),
+            env_id: "local".to_owned(),
+            folder_filter: "collections/flow".to_owned(),
+            concurrency: 1,
+            dataset_text: csv_data.to_owned(),
+            run_saved_cases: false,
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(report.iterations, 3);
+        assert_eq!(report.total, 6);
+        assert_eq!(report.passed, 6);
+        assert_eq!(report.failed, 0);
+        assert!(report.p99_ms >= report.p50_ms);
+
+        // Also test concurrent execution mode (4 workers)
+        let concurrent_rep = runner::execute_collection_run(CollectionRunOptions {
+            root_path: root.to_string_lossy().into_owned(),
+            env_id: "local".to_owned(),
+            folder_filter: "collections/flow".to_owned(),
+            concurrency: 4,
+            dataset_text: r#"[{"user":"x","sku":"SKU_1","session_tok":"chained_tok_99"}]"#
+                .to_owned(),
+            run_saved_cases: false,
+        })
+        .await
+        .unwrap();
+        assert_eq!(concurrent_rep.total, 2);
+        assert_eq!(concurrent_rep.passed, 2);
 
         let _ = std::fs::remove_dir_all(&root);
     }

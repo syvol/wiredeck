@@ -5,6 +5,8 @@ import { computed, signal, Text, View } from "nsh";
 import { Button, Command, Dialog, type CommandEntry, type CommandItem } from "nsh/base";
 import {
   activeTab,
+  archiveModalTabId,
+  checkExternalProjectChanges,
   commandOpen,
   createScratchpadTab,
   envModalOpen,
@@ -12,7 +14,9 @@ import {
   importModalOpen,
   importModalTab,
   openEndpointTab,
+  openResponseDiffWithHistory,
   project,
+  projectHubOpen,
   setTabMode,
   switchEnvironment,
   toggleTheme,
@@ -61,8 +65,12 @@ export function CommandPalette() {
       { id: "mode:doc", label: "视图模式: 📖 纯文档模式 (Doc Studio)", group: "工作台视图", shortcut: "mod+4" },
       { id: "action:new-http", label: "新建 Scratchpad HTTP 速调", group: "快捷操作", shortcut: "mod+n" },
       { id: "action:new-aisse", label: "新建 Scratchpad AI SSE 速调", group: "快捷操作" },
+      { id: "action:project-hub", label: "打开 / 新建本地 YAML 项目", group: "快捷操作" },
+      { id: "action:reload-git", label: "重新扫描磁盘 YAML (Git 热重载)", group: "快捷操作" },
       { id: "action:open-env", label: "管理环境、多前置服务与 .env.local 密钥", group: "快捷操作", shortcut: "mod+e" },
-      { id: "action:open-import", label: "导入 cURL / OpenAPI / mcpServers JSON", group: "快捷操作" },
+      { id: "action:open-import", label: "导入 cURL / OpenAPI / Postman / Apifox / MCP", group: "快捷操作" },
+      { id: "action:open-export", label: "导出项目文档 (Markdown / OpenAPI 3.1 / 离线 HTML)", group: "快捷操作" },
+      { id: "action:open-diff", label: "对比当前响应与历史记录 / 文档规范 (DiffView)", group: "快捷操作", shortcut: "mod+d" },
       { id: "action:theme", label: "切换浅色 / 深色主题", group: "快捷操作" },
     );
 
@@ -95,11 +103,21 @@ export function CommandPalette() {
     }
     if (id === "action:new-http") createScratchpadTab("http");
     if (id === "action:new-aisse") createScratchpadTab("aisse");
+    if (id === "action:project-hub") {
+      archiveModalTabId.set(null);
+      projectHubOpen.set(true);
+    }
+    if (id === "action:reload-git") void checkExternalProjectChanges(true);
     if (id === "action:open-env") envModalOpen.set(true);
     if (id === "action:open-import") {
       importModalTab.set("curl");
       importModalOpen.set(true);
     }
+    if (id === "action:open-export") {
+      importModalTab.set("export");
+      importModalOpen.set(true);
+    }
+    if (id === "action:open-diff") openResponseDiffWithHistory();
     if (id === "action:theme") toggleTheme();
   };
 

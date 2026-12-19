@@ -1,7 +1,8 @@
-//! Import / Export Modal (cURL, OpenAPI 3.0/3.1 non-destructive sync, Claude/Cursor `mcpServers` JSON,
-//! Project Markdown Export) + New Endpoint Creator Dialog.
+//! Import / Export Modal (cURL, OpenAPI 3.0/3.1 non-destructive sync, Postman v2.1 / Apifox JSON,
+//! Claude/Cursor `mcpServers` JSON, and Markdown / OpenAPI 3.1 / Offline Interactive HTML Export)
+//! + New Endpoint Creator Dialog.
 
-import { Clipboard, computed, signal, Text, View } from "nsh";
+import { Clipboard, computed, linkedSignal, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Select, Tab, Tabs } from "nsh/base";
 import { InteropApi, type ProtocolKind } from "wiredeck-native";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
@@ -12,6 +13,8 @@ import {
   importModalOpen,
   importModalTab,
   importOpenApiSpec,
+  importPostmanOrApifoxJson,
+  newEndpointDefaultFolder,
   newEndpointModalOpen,
   notify,
   project,
@@ -19,15 +22,37 @@ import {
 
 export function ImportExportModal() {
   const inputText = signal("");
+  const exportFormat = signal<"markdown" | "openapi" | "html">("markdown");
 
-  const exportedMarkdown = computed(() => {
+  const isExportTab = computed(
+    () => importModalTab() === "export" || importModalTab() === "markdown",
+  );
+
+  const exportedContent = computed(() => {
     const p = project();
-    if (!p?.rootPath || importModalTab() !== "markdown") return "";
+    if (!p?.rootPath || !isExportTab()) return "";
+    const fmt = exportFormat();
     try {
+      if (fmt === "openapi") return InteropApi.exportOpenapi(p.rootPath);
+      if (fmt === "html") return InteropApi.exportHtml(p.rootPath);
       return InteropApi.exportMarkdown(p.rootPath);
     } catch (err) {
       return `Export failed: ${String(err)}`;
     }
+  });
+
+  const exportLanguage = computed(() => {
+    const fmt = exportFormat();
+    if (fmt === "openapi") return "yaml";
+    if (fmt === "html") return "html";
+    return "markdown";
+  });
+
+  const exportFileName = computed(() => {
+    const fmt = exportFormat();
+    if (fmt === "openapi") return "exports/openapi-3.1.yaml";
+    if (fmt === "html") return "exports/api-docs.html";
+    return "exports/API.md";
   });
 
   const handleImport = async () => {
@@ -43,10 +68,29 @@ export function ImportExportModal() {
       await importOpenApiSpec(raw);
       inputText.set("");
       importModalOpen.set(false);
+    } else if (tab === "postman") {
+      await importPostmanOrApifoxJson(raw);
+      inputText.set("");
+      importModalOpen.set(false);
     } else if (tab === "mcp") {
       await importMcpServersJson(raw);
       inputText.set("");
       importModalOpen.set(false);
+    }
+  };
+
+  const handleExportToDisk = async () => {
+    const p = project();
+    if (!p?.rootPath) return;
+    try {
+      const written = await InteropApi.writeExportFile(
+        p.rootPath,
+        exportFileName(),
+        exportedContent(),
+      );
+      notify(`已导出文档至 ${written}`, "success");
+    } catch (err) {
+      notify(`导出文件失败: ${String(err)}`, "error");
     }
   };
 
@@ -58,7 +102,7 @@ export function ImportExportModal() {
         if (!e.open) importModalOpen.set(false);
       }}
       backdropClass="bg-black/55 items-center justify-center p-6"
-      class="w-[740px] max-w-[94%] h-[520px] bg-card border border-border rounded-lg shadow-2xl flex-col overflow-hidden"
+      class="w-[780px] max-w-[94%] h-[540px] bg-card border border-border rounded-lg shadow-2xl flex-col overflow-hidden"
     >
       <View class="px-4 py-2.5 border-b border-border bg-sidebar flex-row items-center justify-between">
         <Text class="text-sm font-bold text-foreground">导入协议资产 & 导出项目文档</Text>
@@ -71,17 +115,23 @@ export function ImportExportModal() {
       </View>
 
       <View class="px-4 py-2 border-b border-border">
-        <Tabs orientation="horizontal" class="flex-row gap-1.5">
+        <Tabs orientation="horizontal" class="flex-row gap-1.5 flex-wrap">
           {(
             [
-              ["curl", "粘贴 cURL"],
-              ["openapi", "OpenAPI 3.x 增量同步"],
-              ["mcp", "mcpServers JSON"],
-              ["markdown", "导出项目 Markdown 文档"],
+              ["curl", "粘贴 cURL", "import-tab-curl"],
+              ["openapi", "OpenAPI 3.x", "import-tab-openapi"],
+              ["postman", "Postman / Apifox", "import-tab-postman"],
+              ["mcp", "mcpServers JSON", "import-tab-mcp"],
+              ["export", "导出文档 (MD/OAS/HTML)", "import-tab-export"],
             ] as const
-          ).map(([id, label]) => (
+          ).map(([id, label, tid]) => (
             <Tab
-              selected={importModalTab() === id}
+              testID={tid}
+              selected={
+                id === "export"
+                  ? isExportTab()
+                  : importModalTab() === id
+              }
               onPress={() => importModalTab.set(id)}
               class="px-3 py-1 rounded selected:bg-primary/15"
             >
@@ -93,7 +143,7 @@ export function ImportExportModal() {
 
       <View class="flex-1 p-4 flex-col gap-3 overflow-hidden">
         <If
-          when={importModalTab() === "markdown"}
+          when={isExportTab()}
           else={
             <View class="flex-1 flex-col gap-2.5 overflow-hidden">
               <Text class="text-xs text-muted-foreground">
@@ -101,7 +151,9 @@ export function ImportExportModal() {
                   ? "粘贴任意 curl 命令（自动识别 HTTP 与 AI SSE 流式接口），直接打开为可运行工作台标签页。"
                   : importModalTab() === "openapi"
                     ? "粘贴 OpenAPI 3.0 / 3.1 JSON 或 YAML，增量合并进 collections/ 与 schemas/，绝对保留已有 Saved Cases。"
-                    : "粘贴 Claude Desktop 或 Cursor 的 mcpServers JSON，一键生成 mcp/*.mcp.yaml。"}
+                    : importModalTab() === "postman"
+                      ? "粘贴 Postman Collection v2.1 JSON、Postman Environment JSON 或 Apifox 导出 JSON，无损导入目录、用例、环境与数据模型。"
+                      : "粘贴 Claude Desktop 或 Cursor 的 mcpServers JSON，一键生成 mcp/*.mcp.yaml。"}
               </Text>
               <Input
                 testID="import-text-input"
@@ -128,23 +180,53 @@ export function ImportExportModal() {
           }
         >
           <View class="flex-1 flex-col gap-2 overflow-hidden">
-            <View class="flex-row items-center justify-between">
-              <Text class="text-xs text-muted-foreground">
-                完整项目多协议接口文档（可直接粘贴至 GitHub / 飞书 / Notion）
-              </Text>
-              <Button
-                onPress={async () => {
-                  await Clipboard.writeText(exportedMarkdown());
-                  notify("已复制整份项目 Markdown 文档至剪贴板", "success");
-                }}
-                class="h-7 px-3 rounded bg-primary items-center justify-center"
-              >
-                <Text class="text-xs font-semibold text-primary-foreground">复制全部 Markdown</Text>
-              </Button>
+            <View class="flex-row items-center justify-between gap-2 flex-wrap">
+              <View class="flex-row items-center gap-1.5">
+                {(
+                  [
+                    ["markdown", "Markdown", "export-format-markdown"],
+                    ["openapi", "OpenAPI 3.1 (YAML)", "export-format-openapi"],
+                    ["html", "离线单文件 HTML", "export-format-html"],
+                  ] as const
+                ).map(([fmt, label, tid]) => (
+                  <Button
+                    testID={tid}
+                    onPress={() => exportFormat.set(fmt)}
+                    class={
+                      exportFormat() === fmt
+                        ? "px-2.5 py-1 rounded bg-primary/15 border border-primary/50"
+                        : "px-2.5 py-1 rounded bg-secondary border border-border"
+                    }
+                  >
+                    <Text class="text-xs font-medium text-foreground">{label}</Text>
+                  </Button>
+                ))}
+              </View>
+
+              <View class="flex-row items-center gap-1.5">
+                <Button
+                  testID="export-save-file-btn"
+                  onPress={() => void handleExportToDisk()}
+                  class="h-7 px-2.5 rounded bg-secondary border border-border items-center justify-center"
+                >
+                  <Text class="text-xs text-secondary-foreground">
+                    写入 {exportFileName()}
+                  </Text>
+                </Button>
+                <Button
+                  onPress={async () => {
+                    await Clipboard.writeText(exportedContent());
+                    notify(`已复制 ${exportFormat().toUpperCase()} 文档至剪贴板`, "success");
+                  }}
+                  class="h-7 px-3 rounded bg-primary items-center justify-center"
+                >
+                  <Text class="text-xs font-semibold text-primary-foreground">复制全部内容</Text>
+                </Button>
+              </View>
             </View>
             <SmartCodeEditor
-              value={exportedMarkdown}
-              language={() => "markdown"}
+              value={exportedContent}
+              language={exportLanguage}
               readOnly={true}
               showToolbar={false}
             />
@@ -158,7 +240,7 @@ export function ImportExportModal() {
 export function NewEndpointModal() {
   const name = signal("");
   const kind = signal<ProtocolKind>("http");
-  const folder = signal("collections/order");
+  const folder = linkedSignal<string>(() => newEndpointDefaultFolder());
 
   return (
     <Dialog

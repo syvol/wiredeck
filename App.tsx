@@ -8,14 +8,17 @@ import { CommandPalette } from "./src/modals/CommandPalette";
 import { DiffModal } from "./src/modals/DiffModal";
 import { EnvManagerModal } from "./src/modals/EnvManagerModal";
 import { ImportExportModal, NewEndpointModal } from "./src/modals/ImportCodegenModal";
+import { ProjectHubModal } from "./src/modals/ProjectHubModal";
 import { BottomDrawer } from "./src/shell/BottomDrawer";
 import { AppSidebar } from "./src/shell/Sidebar";
 import { AppTitleBar } from "./src/shell/TitleBar";
 import {
   activeTab,
   appAppearance,
+  archiveModalTabId,
   bootstrapWorkspace,
   bottomDrawerOpen,
+  checkExternalProjectChanges,
   commandOpen,
   createScratchpadTab,
   envModalOpen,
@@ -23,7 +26,9 @@ import {
   importModalOpen,
   importModalTab,
   newEndpointModalOpen,
+  openResponseDiffWithHistory,
   openSpecSyncPreview,
+  projectHubOpen,
   saveCurrentCase,
   setTabMode,
   toggleSplitRightTab,
@@ -82,9 +87,29 @@ function WiredeckApp() {
           },
           { type: "separator" },
           {
-            label: "导入 cURL / OpenAPI / MCP",
+            label: "打开 / 新建本地项目...",
+            onSelect: () => {
+              archiveModalTabId.set(null);
+              projectHubOpen.set(true);
+            },
+          },
+          {
+            label: "重新扫描磁盘 YAML (Git 同步)",
+            shortcut: "mod+r",
+            onSelect: () => void checkExternalProjectChanges(true),
+          },
+          { type: "separator" },
+          {
+            label: "导入 cURL / OpenAPI / Postman / Apifox / MCP",
             onSelect: () => {
               importModalTab.set("curl");
+              importModalOpen.set(true);
+            },
+          },
+          {
+            label: "导出文档 (Markdown / OpenAPI 3.1 / HTML)",
+            onSelect: () => {
+              importModalTab.set("export");
               importModalOpen.set(true);
             },
           },
@@ -187,6 +212,8 @@ function WiredeckApp() {
     "mod+n": () => createScratchpadTab("http"),
     "mod+shift+n": () => newEndpointModalOpen.set(true),
     "mod+e": () => envModalOpen.update((v) => !v),
+    "mod+d": () => openResponseDiffWithHistory(),
+    "mod+r": () => void checkExternalProjectChanges(true),
     "mod+j": () => bottomDrawerOpen.update((v) => !v),
     "mod+\\": () => toggleSplitRightTab(),
   });
@@ -216,6 +243,7 @@ function WiredeckApp() {
       {/* Global Modals */}
       <CommandPalette />
       <EnvManagerModal />
+      <ProjectHubModal />
       <DiffModal />
       <ImportExportModal />
       <NewEndpointModal />
