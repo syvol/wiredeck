@@ -1,0 +1,11 @@
+{
+  "name": "wiredeck",
+  "id": "com.example.wiredeck",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "wiredeck-native": {
+      "path": "ext/wiredeck-native"
+    }
+  }
+}
