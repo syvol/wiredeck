@@ -5,7 +5,6 @@ import { computed, signal, Text, View } from "nsh";
 import { Button, Command, Dialog, type CommandEntry, type CommandItem } from "nsh/base";
 import {
   activeTab,
-  archiveModalTabId,
   checkExternalProjectChanges,
   commandOpen,
   createScratchpadTab,
@@ -17,10 +16,10 @@ import {
   importModalOpen,
   importModalTab,
   openEndpointTab,
+  openProjectHub,
   openProjects,
   openResponseDiffWithHistory,
   project,
-  projectHubOpen,
   scratchpadModalOpen,
   setTabMode,
   showHome,
@@ -147,8 +146,7 @@ export function CommandPalette() {
     if (id === "action:new-grpc") createScratchpadTab("grpc");
     if (id === "action:progressive-close") handleProgressiveClose();
     if (id === "action:project-hub") {
-      archiveModalTabId.set(null);
-      projectHubOpen.set(true);
+      openProjectHub("open");
     }
     if (id === "action:reload-git") void checkExternalProjectChanges(true);
     if (id === "action:open-env") envModalOpen.set(true);

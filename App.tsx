@@ -15,12 +15,12 @@ import {
 } from "./src/modals/ImportCodegenModal";
 import { ProjectHubModal } from "./src/modals/ProjectHubModal";
 import { BottomDrawer } from "./src/shell/BottomDrawer";
+import { HomePage } from "./src/shell/HomePage";
 import { AppSidebar } from "./src/shell/Sidebar";
 import { AppTitleBar } from "./src/shell/TitleBar";
 import {
   activeTab,
   appAppearance,
-  archiveModalTabId,
   bootstrapWorkspace,
   bottomDrawerOpen,
   checkExternalProjectChanges,
@@ -33,10 +33,10 @@ import {
   importModalTab,
   isHome,
   newEndpointModalOpen,
+  openProjectHub,
   openResponseDiffWithHistory,
   openSpecSyncPreview,
   project,
-  projectHubOpen,
   saveCurrentCase,
   scratchpadModalOpen,
   setTabMode,
@@ -51,7 +51,7 @@ import { MainWorkbench } from "./src/workbench/Workbench";
 function WorkspaceContent() {
   return (
     <View class="flex-1 min-h-0">
-      <If when={!isHome()} else={<View testID="home-page" class="flex-1 bg-background" />}>
+      <If when={!isHome()} else={<HomePage />}>
         {/* Main Split Workspace: Left Explorer + Right Multi-Tab Workbench */}
         <ResizablePanelGroup
           axis="horizontal"
@@ -113,7 +113,7 @@ function WiredeckApp() {
           {
             label: "新建项目接口 (YAML)",
             shortcut: "mod+shift+n",
-            onSelect: () => project() ? newEndpointModalOpen.set(true) : projectHubOpen.set(true),
+            onSelect: () => project() ? newEndpointModalOpen.set(true) : openProjectHub("open"),
           },
           {
             label: activeTab()
@@ -144,10 +144,7 @@ function WiredeckApp() {
           { type: "separator" },
           {
             label: "打开 / 新建本地项目...",
-            onSelect: () => {
-              archiveModalTabId.set(null);
-              projectHubOpen.set(true);
-            },
+            onSelect: () => openProjectHub("open"),
           },
           {
             label: "重新扫描磁盘 YAML (Git 同步)",
@@ -272,8 +269,8 @@ function WiredeckApp() {
     },
     "mod+n": () => scratchpadModalOpen.set(true),
     "mod+w": () => handleProgressiveClose(),
-    "mod+shift+n": () => project() ? newEndpointModalOpen.set(true) : projectHubOpen.set(true),
-    "mod+e": () => project() ? envModalOpen.update((v) => !v) : projectHubOpen.set(true),
+    "mod+shift+n": () => project() ? newEndpointModalOpen.set(true) : openProjectHub("open"),
+    "mod+e": () => project() ? envModalOpen.update((v) => !v) : openProjectHub("open"),
     "mod+d": () => openResponseDiffWithHistory(),
     "mod+shift+r": () => void checkExternalProjectChanges(true),
     "mod+j": () => { if (!isHome()) bottomDrawerOpen.update((v) => !v); },

@@ -16,12 +16,12 @@ import {
   openTabs,
   project,
   projectHubOpen,
+  projectHubTab as hubTab,
   recentProjects,
   switchProject,
 } from "../state/store";
 
 export function ProjectHubModal() {
-  const hubTab = signal<"open" | "create">("open");
   const openDirPath = signal("");
   const newProjName = signal("");
   const newProjPath = signal("");

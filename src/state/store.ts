@@ -176,7 +176,9 @@ export const hasScratchpads = computed(() => scratchpads.openTabs().length > 0);
 export const commandOpen = signal<boolean>(false);
 export const envModalOpen = signal<boolean>(false);
 export const projectHubOpen = signal<boolean>(false);
+export const projectHubTab = signal<"open" | "create">("open");
 export const archiveModalTabId = signal<string | null>(null);
+export const knownProjectProtocols = signal<Record<string, ProtocolKind[]>>({});
 export const importModalOpen = signal<boolean>(false);
 export const importModalTab = signal<
   "curl" | "openapi" | "postman" | "mcp" | "export" | "markdown" | "codegen"
@@ -221,6 +223,65 @@ export const activeEnvironment = computed<EnvironmentDoc | null>(() => {
   if (!p) return null;
   const envs = p.environments ?? [];
   return envs.find((e) => e.id === activeEnvId()) ?? envs[0] ?? null;
+});
+
+export interface HomeWorkspaceItem {
+  rootPath: string;
+  name: string;
+  envId: string;
+  envName: string;
+  envColor: string;
+  protocols: ProtocolKind[];
+  activeStreams: number;
+}
+
+const CANONICAL_PROTOCOLS: ProtocolKind[] = ["http", "ws", "aisse", "mcp", "grpc"];
+
+function extractProjectProtocols(p: ProjectData | null): ProtocolKind[] {
+  if (!p?.endpoints?.length) return [];
+  const present = new Set((p.endpoints ?? []).map((e) => e.kind ?? "http"));
+  return CANONICAL_PROTOCOLS.filter((k) => present.has(k));
+}
+
+export const openWorkspaceItems = computed<HomeWorkspaceItem[]>(() => {
+  const list: HomeWorkspaceItem[] = [];
+  for (const w of workspaces()) {
+    const p = w.project();
+    if (!p?.rootPath) continue;
+    const envId = w.activeEnvId();
+    const env =
+      (p.environments ?? []).find((e) => e.id === envId) ??
+      p.environments?.[0] ??
+      null;
+    let activeStreams = 0;
+    const states = w.streamStates();
+    for (const key of Object.keys(states)) {
+      const st = states[key]?.status;
+      if (st === "active" || st === "connecting") activeStreams += 1;
+    }
+    list.push({
+      rootPath: p.rootPath,
+      name: p.name || p.rootPath,
+      envId,
+      envName: env?.name || envId || "",
+      envColor: env?.color || "#64748b",
+      protocols: extractProjectProtocols(p),
+      activeStreams,
+    });
+  }
+  return list;
+});
+
+export const scratchpadTabsSummary = computed<OpenTab[]>(() => scratchpads.openTabs());
+
+export const scratchpadStreamCount = computed<number>(() => {
+  let count = 0;
+  const states = scratchpads.streamStates();
+  for (const key of Object.keys(states)) {
+    const st = states[key]?.status;
+    if (st === "active" || st === "connecting") count += 1;
+  }
+  return count;
 });
 
 export const activeStreamCount = computed<number>(() => {
@@ -314,6 +375,7 @@ function selectWorkspace(next: Workspace) {
     commandOpen.set(false);
     archiveModalTabId.set(null);
     projectHubOpen.set(false);
+    projectHubTab.set("open");
     envModalOpen.set(false);
     importModalOpen.set(false);
     newEndpointModalOpen.set(false);
@@ -322,12 +384,23 @@ function selectWorkspace(next: Workspace) {
   });
 }
 
+export function openProjectHub(tab: "open" | "create" = "open") {
+  projectHubTab.set(tab);
+  archiveModalTabId.set(null);
+  projectHubOpen.set(true);
+}
+
 export function showHome() {
   selectWorkspace(home);
 }
 
 export function showScratchpads() {
   selectWorkspace(scratchpads);
+}
+
+export function openScratchpadFromHome(tabId?: string) {
+  if (tabId) scratchpads.activeTabId.set(tabId);
+  showScratchpads();
 }
 
 function applyLoadedProject(owner: Workspace, p: ProjectData) {
@@ -340,6 +413,10 @@ function applyLoadedProject(owner: Workspace, p: ProjectData) {
   batch(() => {
     owner.project.set(p);
     owner.activeEnvId.set(p.activeEnvironment || p.defaultEnvironment || p.environments?.[0]?.id || "local");
+    if (p.rootPath) {
+      const kinds = extractProjectProtocols(p);
+      knownProjectProtocols.update((prev) => ({ ...prev, [p.rootPath!]: kinds }));
+    }
     try {
       recentProjects.set(WorkspaceApi.listRecentProjects());
       owner.historyEntries.set(WorkspaceApi.listHistory(p.id ?? "", 80));
@@ -387,6 +464,11 @@ async function openProject(load: () => Promise<ProjectData>, failure: string) {
 }
 
 export function bootstrapWorkspace() {
+  try {
+    recentProjects.set(WorkspaceApi.listRecentProjects());
+  } catch {
+    // Recent projects can still be loaded after initDefaultProject succeeds.
+  }
   return openProject(() => WorkspaceApi.initDefaultProject(), "加载工作区失败");
 }
 

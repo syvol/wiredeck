@@ -440,3 +440,67 @@ test("switches projects without resetting drafts and closes only the selected pr
   await app.press("close-confirm-project-btn");
   expect(app.shows("home-page")).toBe(true);
 });
+
+test("renders single-column Layout A home page with quick protocols, scratchpads, and project lifecycle", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+  });
+
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await app.press("home-btn");
+  await app.waitUntil(() => app.shows("home-container"), { timeout: 3000 });
+
+  // Centered single-column container (max-w-[680px] centered at x=640)
+  const container = app.layout("home-container")!;
+  expect(container).not.toBeNull();
+  expect(container.width).toBeLessThanOrEqual(680);
+  expect(Math.abs(container.x + container.width / 2 - 640)).toBeLessThan(12);
+
+  // Direct actions and 1-click multi-protocol pills
+  expect(app.shows("home-open-project-btn")).toBe(true);
+  expect(app.shows("home-create-project-btn")).toBe(true);
+  expect(app.shows("home-import-btn")).toBe(true);
+  expect(app.shows("home-quick-http")).toBe(true);
+  expect(app.shows("home-quick-ws")).toBe(true);
+  expect(app.shows("home-quick-aisse")).toBe(true);
+  expect(app.shows("home-quick-mcp")).toBe(true);
+  expect(app.shows("home-quick-grpc")).toBe(true);
+
+  // Active open project card renders visually without verbose redundant status text
+  expect(app.shows("home-open-item-0")).toBe(true);
+  const homeTexts = app.texts().join("\n");
+  expect(homeTexts).toContain("Payment Platform API");
+  expect(homeTexts).not.toContain("已打开");
+  expect(homeTexts).not.toContain("打开 Tab");
+
+  // "新建" opens ProjectHubModal directly on Create tab
+  await app.press("home-create-project-btn");
+  await app.waitUntil(() => app.shows("new-project-name-input"), { timeout: 3000 });
+  await app.press("关闭");
+  await app.waitUntil(() => !app.shows("project-hub-dialog"), { timeout: 3000 });
+
+  // 1-click protocol pill creates a WS scratchpad and surfaces it on Home
+  await app.press("home-quick-ws");
+  await app.waitUntil(() => app.shows("ws-connect-btn"), { timeout: 3000 });
+  await app.press("home-btn");
+  await app.waitUntil(() => app.shows("home-scratchpads-row"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("echo.websocket.events");
+  await app.press("home-scratchpads-row");
+  await app.waitUntil(() => app.shows("ws-connect-btn"), { timeout: 3000 });
+  await app.press("home-btn");
+  await app.waitUntil(() => app.shows("home-open-item-0"), { timeout: 3000 });
+
+  // Closing open project from Home moves it down into dormant recent projects and allows re-opening
+  await app.press("home-close-item-0");
+  await app.waitUntil(() => app.shows("close-confirm-project-btn"), { timeout: 3000 });
+  await app.press("close-confirm-project-btn");
+  await app.waitUntil(() => !app.shows("home-open-item-0"), { timeout: 3000 });
+  expect(app.shows("home-page")).toBe(true);
+  await app.waitUntil(() => app.shows("home-recent-item-0"), { timeout: 3000 });
+  await app.press("home-recent-item-0");
+  await app.waitUntil(() => app.shows("id:tree-item-ep:collections/order/create_order.http.yaml"), {
+    timeout: 4000,
+  });
+});

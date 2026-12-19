@@ -5,7 +5,6 @@ import {
   activeEnvId,
   activeEnvironment,
   appAppearance,
-  archiveModalTabId,
   checkExternalProjectChanges,
   commandOpen,
   envModalOpen,
@@ -13,9 +12,9 @@ import {
   importModalOpen,
   importModalTab,
   isHome,
+  openProjectHub,
   openProjects,
   project,
-  projectHubOpen,
   requestCloseProject,
   scratchpadModalOpen,
   showHome,
@@ -28,7 +27,7 @@ import {
 import { TitleIcon, type TitleIconName } from "./TitleIcon";
 
 // Give the built-in environment colors enough contrast at icon size.
-function environmentInk(color: string) {
+export function environmentInk(color: string) {
   const dark = colorScheme() === "dark";
   switch (color.toLowerCase()) {
     case "#22c55e": return dark ? "#40d69a" : "#10855e";
@@ -72,7 +71,7 @@ function ToolButton(props: {
   );
 }
 
-function StatusDot(props: { color?: string }) {
+export function StatusDot(props: { color?: string }) {
   return (
     <View class="w-[13px] h-[13px] items-center justify-center shrink-0">
       <View
@@ -89,8 +88,7 @@ export function AppTitleBar() {
   const close = () => menu.set(null);
   const openHub = () => {
     close();
-    archiveModalTabId.set(null);
-    projectHubOpen.set(true);
+    openProjectHub("open");
   };
 
   // TitleBar already reserves the platform's window controls. Subtract the

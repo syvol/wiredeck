@@ -15,6 +15,7 @@ const paths = {
   check: "M5 12l4 4L19 6",
   close: "M6 6l12 12M6 18 18 6",
   plus: "M5 12h14M12 5v14",
+  arrowRight: "M5 12h14M13 6l6 6-6 6",
 };
 
 export type TitleIconName = keyof typeof paths | "brand";
