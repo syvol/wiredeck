@@ -1,7 +1,7 @@
 //! Left Activity Bar + Multi-Protocol Asset Explorer (`<Tree>`),
 //! Shared Schemas (`schemas/*.schema.yaml`), Collection Runner (M7), and SQLite History (M8).
 
-import { Clipboard, computed, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, Scroll, Text, View } from "nsh";
 import { Button, Checkbox, Input, Tree, type TreeEntry, type TreeItem } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { InteropApi, type EndpointDoc, type ProtocolKind, type SchemaDoc } from "wiredeck-native";
@@ -28,6 +28,7 @@ import {
   scratchpadModalOpen,
   sidebarFilter,
   sidebarSection,
+  sidebarState,
   type SidebarSection,
 } from "../state/store";
 
@@ -54,20 +55,18 @@ export function protocolBadgeStyle(kind?: ProtocolKind, method?: string): {
 }
 
 export function AppSidebar() {
-  const selectedSchema = signal<SchemaDoc | null>(null);
-  const schemaEditName = signal<string>("");
-  const schemaEditJson = signal<string>("");
-  const userExpandedIds = signal<string[] | null>(null);
-
-  // M7 Collection Runner controls
-  const runnerFolder = signal<string>("");
-  const runnerConcurrency = signal<number>(1);
-  const runnerIncludeCases = signal<boolean>(false);
-  const runnerDatasetText = signal<string>("");
-  const showDatasetInput = signal<boolean>(false);
-
-  // M8 History search filter
-  const historyFilter = signal<string>("");
+  const {
+    selectedSchema,
+    schemaEditName,
+    schemaEditJson,
+    userExpandedIds,
+    runnerFolder,
+    runnerConcurrency,
+    runnerIncludeCases,
+    runnerDatasetText,
+    showDatasetInput,
+    historyFilter,
+  } = sidebarState();
   const filteredHistory = computed(() => {
     const q = historyFilter().trim().toLowerCase();
     const list = historyEntries();
@@ -238,7 +237,7 @@ export function AppSidebar() {
                   </Button>
                   <Button
                     testID="new-endpoint-btn"
-                    onPress={() => newEndpointModalOpen.set(true)}
+                    onPress={() => project() ? newEndpointModalOpen.set(true) : projectHubOpen.set(true)}
                     class="px-1.5 py-0.5 rounded bg-primary"
                   >
                     <Text class="text-[10px] font-semibold text-primary-foreground">+ 新建</Text>

@@ -11,16 +11,23 @@ import {
   createScratchpadTab,
   envModalOpen,
   handleProgressiveClose,
+  hasScratchpads,
+  isHome,
   importCurlCommand,
   importModalOpen,
   importModalTab,
   openEndpointTab,
+  openProjects,
   openResponseDiffWithHistory,
   project,
   projectHubOpen,
   scratchpadModalOpen,
   setTabMode,
+  showHome,
+  showScratchpads,
   switchEnvironment,
+  switchProject,
+  unopenedRecentProjects,
   toggleTheme,
 } from "../state/store";
 
@@ -60,27 +67,45 @@ export function CommandPalette() {
       });
     }
 
-    items.push(
+    if (!isHome()) items.push({ id: "home", label: "返回首页", group: "项目" });
+    if (hasScratchpads() && (p || isHome())) {
+      items.push({ id: "scratchpads", label: "返回速调请求", group: "项目" });
+    }
+    for (const item of [...openProjects(), ...unopenedRecentProjects()]) {
+      if (!item.rootPath || item.rootPath === p?.rootPath) continue;
+      items.push({
+        id: `project:${item.rootPath}`,
+        label: `${item.name}  ·  ${item.rootPath}`,
+        keywords: ["项目", "project", "切换"],
+        group: "项目",
+      });
+    }
+
+    if (activeTab()) items.push(
       { id: "mode:blended", label: "视图模式: 🔀 融合模式 (Blended)", group: "工作台视图", shortcut: "mod+1" },
       { id: "mode:split", label: "视图模式: ◫ 分屏对照 (Split)", group: "工作台视图", shortcut: "mod+2" },
       { id: "mode:debug", label: "视图模式: ⚡ 纯调试模式 (Zen Debug)", group: "工作台视图", shortcut: "mod+3" },
       { id: "mode:doc", label: "视图模式: 📖 纯文档模式 (Doc Studio)", group: "工作台视图", shortcut: "mod+4" },
+    );
+    items.push(
       { id: "action:new-scratchpad", label: "新建多协议速调请求 (选择协议)...", group: "快捷操作", shortcut: "mod+n" },
       { id: "action:new-http", label: "新建 Scratchpad HTTP 速调", group: "快捷操作" },
       { id: "action:new-ws", label: "新建 Scratchpad WebSocket 速调", group: "快捷操作" },
       { id: "action:new-aisse", label: "新建 Scratchpad AI SSE 速调", group: "快捷操作" },
       { id: "action:new-mcp", label: "新建 Scratchpad MCP 速调", group: "快捷操作" },
       { id: "action:new-grpc", label: "新建 Scratchpad gRPC 速调", group: "快捷操作" },
-      { id: "action:progressive-close", label: "关闭当前标签页 / 项目", group: "快捷操作", shortcut: "mod+w" },
+      { id: "action:progressive-close", label: isHome() ? "退出 Wiredeck…" : "关闭当前标签页 / 项目", group: "快捷操作", shortcut: "mod+w" },
       { id: "action:project-hub", label: "打开 / 新建本地 YAML 项目", group: "快捷操作" },
-      { id: "action:reload-git", label: "重新扫描磁盘 YAML (Git 热重载)", group: "快捷操作" },
-      { id: "action:open-env", label: "管理环境、多前置服务与 .env.local 密钥", group: "快捷操作", shortcut: "mod+e" },
-      { id: "action:open-import", label: "导入 cURL / OpenAPI / Postman / Apifox / MCP", group: "快捷操作" },
-      { id: "action:open-export", label: "导出项目文档 (Markdown / OpenAPI 3.1 / 离线 HTML)", group: "快捷操作" },
-      { id: "action:open-diff", label: "对比当前响应与历史记录 / 文档规范 (DiffView)", group: "快捷操作", shortcut: "mod+d" },
+      { id: "action:open-import", label: p ? "导入 cURL / OpenAPI / Postman / Apifox / MCP" : "导入 cURL", group: "快捷操作" },
       { id: "action:theme", label: "切换浅色 / 深色主题", group: "快捷操作" },
     );
 
+    if (p) items.push(
+      { id: "action:reload-git", label: "重新扫描磁盘 YAML (Git 热重载)", group: "快捷操作" },
+      { id: "action:open-env", label: "管理环境、多前置服务与 .env.local 密钥", group: "快捷操作", shortcut: "mod+e" },
+      { id: "action:open-export", label: "导出项目文档 (Markdown / OpenAPI 3.1 / 离线 HTML)", group: "快捷操作" },
+      { id: "action:open-diff", label: "对比当前响应与历史记录 / 文档规范 (DiffView)", group: "快捷操作", shortcut: "mod+d" },
+    );
     return items;
   });
 
@@ -91,6 +116,12 @@ export function CommandPalette() {
 
     if (id === "action:parse-curl-query") {
       importCurlCommand(q);
+      return;
+    }
+    if (id === "home") return showHome();
+    if (id === "scratchpads") return showScratchpads();
+    if (id.startsWith("project:")) {
+      void switchProject(id.slice("project:".length));
       return;
     }
     if (id.startsWith("ep:")) {
@@ -154,7 +185,7 @@ export function CommandPalette() {
         query={query()}
         filterable={!isCurlInput()}
         autoFocus={true}
-        placeholder="输入接口名、环境、命令，或直接粘贴 curl 命令..."
+        placeholder={project() ? "搜索接口、项目、环境，或直接粘贴 cURL…" : "搜索项目、粘贴 cURL 或运行命令…"}
         onQueryChange={(e) => query.set(e.query)}
         onSelect={(e) => handleSelect(e.id)}
         onCancel={() => commandOpen.set(false)}

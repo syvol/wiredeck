@@ -3,7 +3,7 @@
 //! 4-Mode Spec×Debug state, 3-layer SQLite Working Drafts, Unary results,
 //! 16ms-coalesced StreamSessions, AI SSE × MCP tool bridge, and Modals.
 
-import { batch, computed, setColorScheme, signal } from "nsh";
+import { batch, computed, setColorScheme, signal, type Signal } from "nsh";
 import {
   EngineApi,
   InteropApi,
@@ -81,28 +81,97 @@ export interface ToastNotice {
 // Global Reactive Signals
 // ---------------------------------------------------------------------------
 
-export const project = signal<ProjectData | null>(null);
+// A workspace owns its live requests as well as its UI state. Async operations
+// capture this object before awaiting so they can finish in a background project.
+function createWorkspace(key: string) {
+  return {
+    key,
+    sessions: new Map<string, StreamSession>(),
+    fingerprint: "",
+    environmentVersion: 0,
+    closed: false,
+    project: signal<ProjectData | null>(null),
+    activeEnvId: signal<string>("staging"),
+    sidebar: {
+      selectedSchema: signal<SchemaDoc | null>(null),
+      schemaEditName: signal<string>(""),
+      schemaEditJson: signal<string>(""),
+      userExpandedIds: signal<string[] | null>(null),
+      runnerFolder: signal<string>(""),
+      runnerConcurrency: signal<number>(1),
+      runnerIncludeCases: signal<boolean>(false),
+      runnerDatasetText: signal<string>(""),
+      showDatasetInput: signal<boolean>(false),
+      historyFilter: signal<string>(""),
+    },
+    sidebarSection: signal<SidebarSection>("collections"),
+    sidebarFilter: signal<string>(""),
+    openTabs: signal<OpenTab[]>([]),
+    activeTabId: signal<string>(""),
+    splitRightTabId: signal<string | null>(null),
+    unaryResults: signal<Record<string, UnaryResult>>({}),
+    streamStates: signal<Record<string, StreamTabState>>({}),
+    historyEntries: signal<HistoryEntry[]>([]),
+    runnerReport: signal<CollectionRunReport | null>(null),
+    runnerBusy: signal<boolean>(false),
+    bottomDrawerOpen: signal<boolean>(false),
+    bottomDrawerTab: signal<BottomDrawerTab>("console"),
+    consoleLogs: signal<string[]>([
+      "[wiredeck] Native Rust core initialized (HTTP / WS / AI SSE / MCP / gRPC ready)",
+    ]),
+    terminalLines: signal<string[]>([]),
+    terminalResetVersion: signal<number>(0),
+    newEndpointDefaultFolder: signal<string>("collections/order"),
+  };
+}
+
+type Workspace = ReturnType<typeof createWorkspace>;
+const home = createWorkspace("home");
+const scratchpads = createWorkspace("scratchpads");
+const current = signal(home);
+const workspaces = signal<Workspace[]>([]);
+
+// Preserve the signal interface used by the editors, tracking both the active
+// workspace and its individual fields (typing doesn't invalidate other projects).
+function scoped<T>(pick: (workspace: Workspace) => Signal<T>): Signal<T> {
+  const read = () => pick(current())();
+  read.set = (value: T) => pick(current()).set(value);
+  read.update = (mutate: (value: T) => T) => pick(current()).update(mutate);
+  return read;
+}
+
+export const project = scoped((w) => w.project);
+export const activeEnvId = scoped((w) => w.activeEnvId);
+
+// The keyed sidebar view is recreated on a switch. Keep unsaved schema
+// edits, runner input and the expanded tree with the project.
+export const sidebarState = () => current().sidebar;
+export const sidebarSection = scoped((w) => w.sidebarSection);
+export const sidebarFilter = scoped((w) => w.sidebarFilter);
+export const openTabs = scoped((w) => w.openTabs);
+export const activeTabId = scoped((w) => w.activeTabId);
+export const splitRightTabId = scoped((w) => w.splitRightTabId);
+export const unaryResults = scoped((w) => w.unaryResults);
+export const streamStates = scoped((w) => w.streamStates);
+export const historyEntries = scoped((w) => w.historyEntries);
+export const runnerReport = scoped((w) => w.runnerReport);
+export const runnerBusy = scoped((w) => w.runnerBusy);
+export const bottomDrawerOpen = scoped((w) => w.bottomDrawerOpen);
+export const bottomDrawerTab = scoped((w) => w.bottomDrawerTab);
+export const consoleLogs = scoped((w) => w.consoleLogs);
+export const terminalLines = scoped((w) => w.terminalLines);
+export const terminalResetVersion = scoped((w) => w.terminalResetVersion);
+export const newEndpointDefaultFolder = scoped((w) => w.newEndpointDefaultFolder);
+
 export const recentProjects = signal<RecentProject[]>([]);
-export const activeEnvId = signal<string>("staging");
-export const sidebarSection = signal<SidebarSection>("collections");
-export const sidebarFilter = signal<string>("");
-export const openTabs = signal<OpenTab[]>([]);
-export const activeTabId = signal<string>("");
-export const splitRightTabId = signal<string | null>(null);
-
-export const unaryResults = signal<Record<string, UnaryResult>>({});
-export const streamStates = signal<Record<string, StreamTabState>>({});
-export const historyEntries = signal<HistoryEntry[]>([]);
-export const runnerReport = signal<CollectionRunReport | null>(null);
-export const runnerBusy = signal<boolean>(false);
-
-export const bottomDrawerOpen = signal<boolean>(false);
-export const bottomDrawerTab = signal<BottomDrawerTab>("console");
-export const consoleLogs = signal<string[]>([
-  "[wiredeck] Native Rust core initialized (HTTP / WS / AI SSE / MCP / gRPC ready)",
-]);
-export const terminalLines = signal<string[]>([]);
-export const terminalResetVersion = signal<number>(0);
+export const openProjects = computed(() => workspaces().map((w) => w.project()!));
+export const unopenedRecentProjects = computed(() => {
+  const opened = new Set(openProjects().map((p) => p.rootPath));
+  return recentProjects().filter((p) => p.rootPath && !opened.has(p.rootPath));
+});
+export const workspaceKey = computed(() => current().key);
+export const isHome = computed(() => current() === home);
+export const hasScratchpads = computed(() => scratchpads.openTabs().length > 0);
 
 export const commandOpen = signal<boolean>(false);
 export const envModalOpen = signal<boolean>(false);
@@ -113,7 +182,6 @@ export const importModalTab = signal<
   "curl" | "openapi" | "postman" | "mcp" | "export" | "markdown" | "codegen"
 >("curl");
 export const newEndpointModalOpen = signal<boolean>(false);
-export const newEndpointDefaultFolder = signal<string>("collections/order");
 export const scratchpadModalOpen = signal<boolean>(false);
 export const closeConfirmKind = signal<"project" | "app" | null>(null);
 export const diffModal = signal<DiffModalState>({
@@ -128,10 +196,10 @@ export const diffModal = signal<DiffModalState>({
 export const toasts = signal<ToastNotice[]>([]);
 export const appAppearance = signal<"dark" | "light">("dark");
 
-// Non-reactive handle registry for active native Rust `StreamSession` instances
-const activeNativeSessions = new Map<string, StreamSession>();
 let toastSeq = 1;
-let lastProjectFingerprint = "";
+let navigationVersion = 0;
+const closingWorkspace = signal<Workspace | null>(null);
+export const closingProject = computed(() => closingWorkspace()?.project());
 
 // ---------------------------------------------------------------------------
 // Derived Selectors
@@ -170,18 +238,20 @@ export const activeStreamCount = computed<number>(() => {
 // Helpers & Notifications
 // ---------------------------------------------------------------------------
 
-export function notify(title: string, kind: ToastNotice["kind"] = "info") {
+export function notify(title: string, kind: ToastNotice["kind"] = "info", owner = current()) {
+  if (owner.closed) return;
+  appendConsole(`[${kind}] ${title}`, owner);
+  if (owner !== current()) return;
   const id = toastSeq++;
   toasts.update((prev) => [...prev.slice(-3), { id, title, kind }]);
-  appendConsole(`[${kind}] ${title}`);
   setTimeout(() => {
     toasts.update((prev) => prev.filter((t) => t.id !== id));
   }, 3600);
 }
 
-export function appendConsole(line: string) {
+export function appendConsole(line: string, owner = current()) {
   const ts = new Date().toTimeString().slice(0, 8);
-  consoleLogs.update((prev) => [...prev.slice(-250), `${ts} ${line}`]);
+  owner.consoleLogs.update((prev) => [...prev.slice(-250), `${ts} ${line}`]);
 }
 
 export function toggleTheme() {
@@ -207,17 +277,17 @@ function deepClone<T>(val: T): T {
   return JSON.parse(JSON.stringify(val));
 }
 
-function computeResolvedUrl(ep: EndpointDoc): string {
-  const p = project();
+function computeResolvedUrl(ep: EndpointDoc, owner = current()): string {
+  const p = owner.project();
   try {
-    return WorkspaceApi.previewUrl(p?.rootPath ?? "", activeEnvId(), ep);
+    return WorkspaceApi.previewUrl(p?.rootPath ?? "", owner.activeEnvId(), ep);
   } catch {
     return ep.path ?? "";
   }
 }
 
-function computeBodyDiagnostics(ep: EndpointDoc): SchemaDiagnostic[] {
-  const p = project();
+function computeBodyDiagnostics(ep: EndpointDoc, owner = current()): SchemaDiagnostic[] {
+  const p = owner.project();
   const body = ep.body ?? "";
   if (!body.trim() || (ep.bodyType ?? "json") !== "json") return [];
   try {
@@ -235,182 +305,216 @@ function computeBodyDiagnostics(ep: EndpointDoc): SchemaDiagnostic[] {
 // Project & Environment Initialization
 // ---------------------------------------------------------------------------
 
-export async function bootstrapWorkspace() {
+function selectWorkspace(next: Workspace) {
+  navigationVersion++;
+  if (next === current()) return;
+  batch(() => {
+    current.set(next);
+    toasts.set([]);
+    commandOpen.set(false);
+    archiveModalTabId.set(null);
+    projectHubOpen.set(false);
+    envModalOpen.set(false);
+    importModalOpen.set(false);
+    newEndpointModalOpen.set(false);
+    scratchpadModalOpen.set(false);
+    diffModal.update((m) => ({ ...m, open: false, onConfirm: undefined }));
+  });
+}
+
+export function showHome() {
+  selectWorkspace(home);
+}
+
+export function showScratchpads() {
+  selectWorkspace(scratchpads);
+}
+
+function applyLoadedProject(owner: Workspace, p: ProjectData) {
+  if (owner.closed || owner.key !== p.rootPath) return;
   try {
-    const p = await WorkspaceApi.initDefaultProject();
-    applyLoadedProject(p, true);
+    owner.fingerprint = WorkspaceApi.getProjectFingerprint(owner.key);
+  } catch {
+    owner.fingerprint = "";
+  }
+  batch(() => {
+    owner.project.set(p);
+    owner.activeEnvId.set(p.activeEnvironment || p.defaultEnvironment || p.environments?.[0]?.id || "local");
+    try {
+      recentProjects.set(WorkspaceApi.listRecentProjects());
+      owner.historyEntries.set(WorkspaceApi.listHistory(p.id ?? "", 80));
+    } catch {
+      // A project can still be opened without local history.
+    }
+    owner.openTabs.update((tabs) =>
+      tabs.map((t) => {
+        const fresh = !t.isScratchpad
+          ? p.endpoints?.find((e) => e.relPath === t.relPath)
+          : undefined;
+        const ep = fresh && !t.hasDraft && !t.hasSpecEdits ? deepClone(fresh) : t.endpoint;
+        return {
+          ...t,
+          endpoint: ep,
+          resolvedUrl: computeResolvedUrl(ep, owner),
+          diagnostics: computeBodyDiagnostics(ep, owner),
+        };
+      }),
+    );
+  });
+}
+
+async function openProject(load: () => Promise<ProjectData>, failure: string) {
+  const version = ++navigationVersion;
+  try {
+    const p = await load();
+    if (!p.rootPath) throw new Error("项目目录为空");
+    // The Rust loader returns a canonical path, including for symlinks.
+    const existing = workspaces().find((w) => w.key === p.rootPath);
+    const owner = existing ?? createWorkspace(p.rootPath);
+    batch(() => {
+      if (!existing) {
+        applyLoadedProject(owner, p);
+        workspaces.update((all) => [...all, owner]);
+        const first = p.endpoints?.find((e) => e.kind === "http") ?? p.endpoints?.[0];
+        if (first) openEndpointTab(first, "", owner);
+      }
+      // A slow load must never steal focus from a later selection.
+      if (version === navigationVersion) selectWorkspace(owner);
+    });
   } catch (err) {
-    notify(`加载工作区失败: ${String(err)}`, "error");
+    notify(`${failure}: ${String(err)}`, "error");
   }
 }
 
-export function applyLoadedProject(p: ProjectData, openFirstEndpoint: boolean) {
-  if (p.rootPath) {
-    try {
-      lastProjectFingerprint = WorkspaceApi.getProjectFingerprint(p.rootPath);
-    } catch {
-      // ignore
-    }
-  }
-  batch(() => {
-    project.set(p);
-    activeEnvId.set(p.activeEnvironment || p.defaultEnvironment || p.environments?.[0]?.id || "local");
-    try {
-      recentProjects.set(WorkspaceApi.listRecentProjects());
-      historyEntries.set(WorkspaceApi.listHistory(p.id ?? "", 80));
-    } catch {
-      // ignore if empty
-    }
-  });
-
-  // Refresh resolved URLs for already open tabs
-  openTabs.update((tabs) =>
-    tabs.map((t) => {
-      const fresh = !t.isScratchpad
-        ? (p.endpoints ?? []).find((e) => e.relPath === t.relPath)
-        : undefined;
-      const ep = fresh && !t.hasDraft && !t.hasSpecEdits ? deepClone(fresh) : t.endpoint;
-      return {
-        ...t,
-        endpoint: ep,
-        resolvedUrl: computeResolvedUrl(ep),
-        diagnostics: computeBodyDiagnostics(ep),
-      };
-    }),
-  );
-
-  if (openFirstEndpoint && openTabs().length === 0) {
-    const first = (p.endpoints ?? []).find((e) => e.kind === "http") ?? p.endpoints?.[0];
-    if (first) {
-      openEndpointTab(first);
-    }
-  }
+export function bootstrapWorkspace() {
+  return openProject(() => WorkspaceApi.initDefaultProject(), "加载工作区失败");
 }
 
 export async function switchProject(rootPath: string) {
-  try {
-    closeAllStreams();
-    openTabs.set([]);
-    splitRightTabId.set(null);
-    const p = await WorkspaceApi.loadProject(rootPath, null);
-    applyLoadedProject(p, true);
-    notify(`已切换项目: ${p.name}`, "success");
-  } catch (err) {
-    notify(`打开项目失败: ${String(err)}`, "error");
+  const existing = workspaces().find((w) => w.key === rootPath);
+  if (existing) {
+    selectWorkspace(existing);
+    return;
   }
+  await openProject(() => WorkspaceApi.loadProject(rootPath, null), "打开项目失败");
 }
 
-export async function createNewProjectAt(rootPath: string, name: string) {
-  try {
-    closeAllStreams();
-    openTabs.set([]);
-    splitRightTabId.set(null);
-    const p = await WorkspaceApi.createProject(rootPath, name);
-    applyLoadedProject(p, true);
-    notify(`已创建项目: ${p.name}`, "success");
-  } catch (err) {
-    notify(`创建项目失败: ${String(err)}`, "error");
-  }
+export function createNewProjectAt(rootPath: string, name: string) {
+  return openProject(() => WorkspaceApi.createProject(rootPath, name), "创建项目失败");
 }
 
-export function closeCurrentProject() {
-  closeAllStreams();
+export function requestCloseProject(rootPath: string) {
+  const owner = workspaces().find((w) => w.key === rootPath);
+  if (!owner) return;
+  closingWorkspace.set(owner);
+  closeConfirmKind.set("project");
+}
+
+export function dismissClose() {
+  closeConfirmKind.set(null);
+  closingWorkspace.set(null);
+}
+
+export function confirmCloseProject() {
+  const owner = closingWorkspace();
+  if (!owner) return;
+  const index = workspaces().indexOf(owner);
+  const remaining = workspaces().filter((w) => w !== owner);
+  owner.closed = true;
+  for (const tabId of owner.sessions.keys()) stopStream(tabId, owner);
   batch(() => {
-    openTabs.set([]);
-    activeTabId.set("");
-    splitRightTabId.set(null);
-    project.set(null);
-    historyEntries.set([]);
-    runnerReport.set(null);
-    closeConfirmKind.set(null);
+    dismissClose();
+    workspaces.set(remaining);
+    if (owner === current()) {
+      selectWorkspace(remaining[index] ?? remaining[index - 1] ?? home);
+    }
   });
-  notify("已关闭当前项目", "info");
 }
 
 export function handleProgressiveClose() {
   if (closeConfirmKind() !== null) return;
-  const tabs = openTabs();
-  if (tabs.length > 0) {
-    const cur = activeTab() ?? tabs[tabs.length - 1];
-    if (cur) closeTab(cur.id);
-    return;
-  }
-  if (project() !== null) {
-    closeConfirmKind.set("project");
-    return;
-  }
-  closeConfirmKind.set("app");
+  const tab = activeTab();
+  if (tab) closeTab(tab.id);
+  else if (project()) requestCloseProject(current().key);
+  else closeConfirmKind.set("app");
 }
 
 export async function switchEnvironment(envId: string) {
-  const p = project();
-  activeEnvId.set(envId);
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
   try {
+    const version = ++owner.environmentVersion;
     const updated = await WorkspaceApi.switchEnvironment(p.rootPath, envId);
-    applyLoadedProject(updated, false);
+    if (version !== owner.environmentVersion) return;
+    applyLoadedProject(owner, updated);
     const envName =
       (updated.environments ?? []).find((e) => e.id === envId)?.name ?? envId;
-    notify(`已切换环境 -> ${envName}`, "info");
+    notify(`已切换环境 -> ${envName}`, "info", owner);
   } catch (err) {
-    notify(`切换环境失败: ${String(err)}`, "error");
+    notify(`切换环境失败: ${String(err)}`, "error", owner);
   }
 }
 
 export async function saveEnvironmentDoc(envDoc: EnvironmentDoc) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
   try {
     const updated = await WorkspaceApi.saveEnvironment(p.rootPath, envDoc);
-    applyLoadedProject(updated, false);
-    notify(`已保存环境 YAML: ${envDoc.name}`, "success");
+    applyLoadedProject(owner, updated);
+    notify(`已保存环境 YAML: ${envDoc.name}`, "success", owner);
   } catch (err) {
-    notify(`保存环境失败: ${String(err)}`, "error");
+    notify(`保存环境失败: ${String(err)}`, "error", owner);
   }
 }
 
 export async function saveLocalSecretsMap(secrets: Record<string, string>) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
   try {
     const updated = await WorkspaceApi.saveLocalSecrets(
       p.rootPath,
-      activeEnvId(),
+      owner.activeEnvId(),
       secrets,
     );
-    applyLoadedProject(updated, false);
-    notify("已保存本地密钥 (.env.local，已加入 .gitignore)", "success");
+    applyLoadedProject(owner, updated);
+    notify("已保存本地密钥 (.env.local，已加入 .gitignore)", "success", owner);
   } catch (err) {
-    notify(`保存密钥失败: ${String(err)}`, "error");
+    notify(`保存密钥失败: ${String(err)}`, "error", owner);
   }
 }
 
 export async function setRuntimeVariable(key: string, value: string) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.id || !p.rootPath) return;
-  WorkspaceApi.setRuntimeVar(p.id, activeEnvId(), key, value);
-  const updated = await WorkspaceApi.loadProject(p.rootPath, activeEnvId());
-  applyLoadedProject(updated, false);
+  WorkspaceApi.setRuntimeVar(p.id, owner.activeEnvId(), key, value);
+  const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+  applyLoadedProject(owner, updated);
 }
 
 export async function deleteRuntimeVariable(key: string) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.id || !p.rootPath) return;
-  WorkspaceApi.deleteRuntimeVar(p.id, activeEnvId(), key);
-  const updated = await WorkspaceApi.loadProject(p.rootPath, activeEnvId());
-  applyLoadedProject(updated, false);
+  WorkspaceApi.deleteRuntimeVar(p.id, owner.activeEnvId(), key);
+  const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+  applyLoadedProject(owner, updated);
 }
 
 // ---------------------------------------------------------------------------
 // Tab Management, 4-Mode Workbench, Case Loading & Layer-1 SQLite Drafts
 // ---------------------------------------------------------------------------
 
-export function openEndpointTab(ep: EndpointDoc, caseId = "") {
+export function openEndpointTab(ep: EndpointDoc, caseId = "", owner = current()) {
+  const { project, openTabs, activeTabId } = owner;
   const relPath = ep.relPath ?? "";
   const existing = openTabs().find((t) => !t.isScratchpad && t.relPath === relPath);
   if (existing) {
     activeTabId.set(existing.id);
-    if (caseId && existing.activeCaseId !== caseId) {
+    if (owner === current() && caseId && existing.activeCaseId !== caseId) {
       selectTabCase(existing.id, caseId);
     }
     return;
@@ -453,8 +557,8 @@ export function openEndpointTab(ep: EndpointDoc, caseId = "") {
     endpoint: effective,
     loading: false,
     error: "",
-    resolvedUrl: computeResolvedUrl(effective),
-    diagnostics: computeBodyDiagnostics(effective),
+    resolvedUrl: computeResolvedUrl(effective, owner),
+    diagnostics: computeBodyDiagnostics(effective, owner),
     grpcServices: [],
   };
 
@@ -464,11 +568,12 @@ export function openEndpointTab(ep: EndpointDoc, caseId = "") {
   });
 
   if (effective.kind === "grpc") {
-    void discoverGrpcForTab(tabId);
+    void discoverGrpcForTab(tabId, owner);
   }
 }
 
 export function createScratchpadTab(kind: ProtocolKind = "http", initialDoc?: EndpointDoc) {
+  if (isHome()) showScratchpads();
   const id = `scratch:${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   const ep: EndpointDoc = initialDoc
     ? { ...deepClone(initialDoc), relPath: "" }
@@ -536,8 +641,9 @@ export function createScratchpadTab(kind: ProtocolKind = "http", initialDoc?: En
   });
 }
 
-export function closeTab(tabId: string) {
-  stopStream(tabId);
+export function closeTab(tabId: string, owner = current()) {
+  const { openTabs, activeTabId, splitRightTabId } = owner;
+  stopStream(tabId, owner);
   openTabs.update((prev) => {
     const next = prev.filter((t) => t.id !== tabId);
     if (activeTabId() === tabId) {
@@ -548,6 +654,7 @@ export function closeTab(tabId: string) {
     }
     return next;
   });
+  if (owner === scratchpads && owner === current() && !openTabs().length) showHome();
 }
 
 export function toggleSplitRightTab() {
@@ -653,9 +760,10 @@ export function updateTabDraft(
   tabId: string,
   mutator: (ep: EndpointDoc) => EndpointDoc,
   marksSpecEdit = false,
+  owner = current(),
 ) {
-  const p = project();
-  openTabs.update((tabs) =>
+  const p = owner.project();
+  owner.openTabs.update((tabs) =>
     tabs.map((t) => {
       if (t.id !== tabId) return t;
       const nextEp = mutator(deepClone(t.endpoint));
@@ -693,8 +801,8 @@ export function updateTabDraft(
         endpoint: nextEp,
         hasDraft: marksSpecEdit ? t.hasDraft : true,
         hasSpecEdits: marksSpecEdit ? true : t.hasSpecEdits,
-        resolvedUrl: computeResolvedUrl(nextEp),
-        diagnostics: computeBodyDiagnostics(nextEp),
+        resolvedUrl: computeResolvedUrl(nextEp, owner),
+        diagnostics: computeBodyDiagnostics(nextEp, owner),
       };
     }),
   );
@@ -716,8 +824,9 @@ export function resetTabDraft(tabId: string) {
 
 /** Layer 2: Saves debug values to YAML `cases:` ONLY without altering `spec:`. */
 export async function saveCurrentCase(tabId: string, customName?: string) {
-  const p = project();
-  const tab = openTabs().find((t) => t.id === tabId);
+  const owner = current();
+  const p = owner.project();
+  const tab = owner.openTabs().find((t) => t.id === tabId);
   if (!tab) return;
   if (!p?.rootPath || tab.isScratchpad) {
     // Open archive dialog so user can pick target folder & slug in project
@@ -751,20 +860,20 @@ export async function saveCurrentCase(tabId: string, customName?: string) {
       p.rootPath,
       tab.relPath,
       savedCase,
-      activeEnvId(),
+      owner.activeEnvId(),
     );
     if (p.id) {
       WorkspaceApi.deleteWorkingDraft(p.id, tab.relPath, tab.activeCaseId);
     }
-    openTabs.update((tabs) =>
+    owner.openTabs.update((tabs) =>
       tabs.map((t) =>
         t.id === tabId ? { ...t, activeCaseId: caseId, hasDraft: false } : t,
       ),
     );
-    applyLoadedProject(updated, false);
-    notify(`已保存用例「${caseName}」至 YAML (未改动文档 Spec)`, "success");
+    applyLoadedProject(owner, updated);
+    notify(`已保存用例「${caseName}」至 YAML (未改动文档 Spec)`, "success", owner);
   } catch (err) {
-    notify(`保存用例失败: ${String(err)}`, "error");
+    notify(`保存用例失败: ${String(err)}`, "error", owner);
   }
 }
 
@@ -801,28 +910,34 @@ export function openSpecSyncPreview(tabId: string, endpointOverride?: EndpointDo
 }
 
 export async function commitEndpointSpec(tabId: string, ep: EndpointDoc) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
   try {
-    const updated = await WorkspaceApi.saveEndpointSpec(p.rootPath, ep, activeEnvId());
-    const tab = openTabs().find((t) => t.id === tabId);
+    const updated = await WorkspaceApi.saveEndpointSpec(p.rootPath, ep, owner.activeEnvId());
+    const tab = owner.openTabs().find((t) => t.id === tabId);
     if (tab && p.id && tab.relPath) {
       WorkspaceApi.deleteWorkingDraft(p.id, tab.relPath, tab.activeCaseId);
     }
-    openTabs.update((tabs) =>
+    owner.openTabs.update((tabs) =>
       tabs.map((t) =>
         t.id === tabId ? { ...t, endpoint: ep, hasDraft: false, hasSpecEdits: false } : t,
       ),
     );
-    diffModal.update((m) => ({ ...m, open: false }));
-    applyLoadedProject(updated, false);
-    notify(`已同步接口文档至 ${ep.relPath || ep.name}`, "success");
+    if (owner === current()) diffModal.update((m) => ({ ...m, open: false }));
+    applyLoadedProject(owner, updated);
+    notify(`已同步接口文档至 ${ep.relPath || ep.name}`, "success", owner);
   } catch (err) {
-    notify(`写入 YAML 文档失败: ${String(err)}`, "error");
+    notify(`写入 YAML 文档失败: ${String(err)}`, "error", owner);
   }
 }
 
 export function openArchiveScratchpadModal(tabId: string) {
+  if (!project() && !openProjects().length) {
+    notify("请先打开项目，再从项目菜单回到速调请求进行归档。");
+    projectHubOpen.set(true);
+    return;
+  }
   archiveModalTabId.set(tabId);
   projectHubOpen.set(true);
 }
@@ -832,10 +947,13 @@ export async function archiveScratchpadToProject(
   folderPath = "collections/general",
   slug = "",
   customName = "",
+  targetRoot?: string,
 ) {
-  const p = project();
-  const tab = openTabs().find((t) => t.id === tabId);
-  if (!p?.rootPath || !tab) return;
+  const owner = current();
+  const target = owner === scratchpads ? workspaces().find((w) => w.key === targetRoot) : owner;
+  const p = target?.project();
+  const tab = owner.openTabs().find((t) => t.id === tabId);
+  if (!target || !p?.rootPath || !tab) return;
   const ep = deepClone(tab.endpoint);
   if (customName.trim()) {
     ep.name = customName.trim();
@@ -847,12 +965,22 @@ export async function archiveScratchpadToProject(
       targetFolder,
       slug,
       ep,
-      activeEnvId(),
+      target.activeEnvId(),
     );
     const created =
       (updated.endpoints ?? []).find((e) => e.name === ep.name && e.folderPath === targetFolder) ??
       (updated.endpoints ?? []).find((e) => e.name === ep.name);
-    openTabs.update((tabs) =>
+    // A standalone scratchpad stays independent of the saved copy.
+    if (owner !== target) {
+      applyLoadedProject(target, updated);
+      if (owner === current() && !target.closed) {
+        selectWorkspace(target);
+        if (created) openEndpointTab(created);
+        notify(`已保存至「${p.name}」`, "success");
+      }
+      return;
+    }
+    owner.openTabs.update((tabs) =>
       tabs.map((t) =>
         t.id === tabId
           ? {
@@ -866,54 +994,61 @@ export async function archiveScratchpadToProject(
           : t,
       ),
     );
-    archiveModalTabId.set(null);
-    projectHubOpen.set(false);
-    applyLoadedProject(updated, false);
-    notify(`已归档至项目: ${created?.relPath ?? ep.name}`, "success");
+    if (owner === current()) {
+      archiveModalTabId.set(null);
+      projectHubOpen.set(false);
+    }
+    applyLoadedProject(owner, updated);
+    notify(`已归档至项目: ${created?.relPath ?? ep.name}`, "success", owner);
   } catch (err) {
-    notify(`归档失败: ${String(err)}`, "error");
+    notify(`归档失败: ${String(err)}`, "error", owner);
   }
 }
 
 export async function deleteEndpointFromProject(relPath: string) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath || !relPath) return;
   try {
-    const updated = await WorkspaceApi.deleteEndpoint(p.rootPath, relPath, activeEnvId());
-    const tabToClose = openTabs().find((t) => t.relPath === relPath);
+    const updated = await WorkspaceApi.deleteEndpoint(p.rootPath, relPath, owner.activeEnvId());
+    const tabToClose = owner.openTabs().find((t) => t.relPath === relPath);
     if (tabToClose) {
-      closeTab(tabToClose.id);
+      closeTab(tabToClose.id, owner);
     }
-    applyLoadedProject(updated, false);
-    notify(`已删除接口文件: ${relPath}`, "info");
+    applyLoadedProject(owner, updated);
+    notify(`已删除接口文件: ${relPath}`, "info", owner);
   } catch (err) {
-    notify(`删除接口失败: ${String(err)}`, "error");
+    notify(`删除接口失败: ${String(err)}`, "error", owner);
   }
 }
 
 export async function checkExternalProjectChanges(forceReload = false) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
   try {
     const fp = WorkspaceApi.getProjectFingerprint(p.rootPath);
-    if (forceReload || (lastProjectFingerprint && fp !== lastProjectFingerprint)) {
-      const updated = await WorkspaceApi.loadProject(p.rootPath, activeEnvId());
-      applyLoadedProject(updated, false);
+    const changed = owner.fingerprint && fp !== owner.fingerprint;
+    if (forceReload || changed) {
+      const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+      applyLoadedProject(owner, updated);
       notify(
-        fp !== lastProjectFingerprint
+        changed
           ? "检测到磁盘 YAML / .proto 变更，已自动热重载项目（本地草稿已保留）"
           : "已重新扫描磁盘 YAML 项目资产",
         "info",
+        owner,
       );
     }
-    lastProjectFingerprint = fp;
+    owner.fingerprint = fp;
   } catch (err) {
-    notify(`扫描磁盘变更失败: ${String(err)}`, "error");
+    notify(`扫描磁盘变更失败: ${String(err)}`, "error", owner);
   }
 }
 
 export async function createEndpointInProject(name: string, kind: ProtocolKind, folderPath: string) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
   const ep: EndpointDoc = {
     relPath: "",
@@ -957,25 +1092,26 @@ export async function createEndpointInProject(name: string, kind: ProtocolKind, 
     grpcCallType: "unary",
   };
   try {
-    const updated = await WorkspaceApi.saveEndpointSpec(p.rootPath, ep, activeEnvId());
-    applyLoadedProject(updated, false);
+    const updated = await WorkspaceApi.saveEndpointSpec(p.rootPath, ep, owner.activeEnvId());
+    applyLoadedProject(owner, updated);
     const created = (updated.endpoints ?? []).find((e) => e.name === ep.name);
-    if (created) openEndpointTab(created);
-    notify(`已新建 ${kind.toUpperCase()} 接口: ${ep.name}`, "success");
+    if (created && !owner.closed) openEndpointTab(created, "", owner);
+    notify(`已新建 ${kind.toUpperCase()} 接口: ${ep.name}`, "success", owner);
   } catch (err) {
-    notify(`新建接口失败: ${String(err)}`, "error");
+    notify(`新建接口失败: ${String(err)}`, "error", owner);
   }
 }
 
 export async function saveSchemaModel(schemaDoc: SchemaDoc) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
   try {
-    const updated = await WorkspaceApi.saveSchema(p.rootPath, schemaDoc, activeEnvId());
-    applyLoadedProject(updated, false);
-    notify(`已保存数据模型 ${schemaDoc.name}`, "success");
+    const updated = await WorkspaceApi.saveSchema(p.rootPath, schemaDoc, owner.activeEnvId());
+    applyLoadedProject(owner, updated);
+    notify(`已保存数据模型 ${schemaDoc.name}`, "success", owner);
   } catch (err) {
-    notify(`保存模型失败: ${String(err)}`, "error");
+    notify(`保存模型失败: ${String(err)}`, "error", owner);
   }
 }
 
@@ -1011,14 +1147,16 @@ export async function executeActiveAction(tabId: string) {
 }
 
 export async function sendHttpForTab(tabId: string) {
-  const p = project();
-  const tab = openTabs().find((t) => t.id === tabId);
+  const owner = current();
+  const p = owner.project();
+  const tab = owner.openTabs().find((t) => t.id === tabId);
   if (!tab) return;
 
-  openTabs.update((tabs) =>
+  owner.openTabs.update((tabs) =>
     tabs.map((t) => (t.id === tabId ? { ...t, loading: true, error: "" } : t)),
   );
 
+  const envId = owner.activeEnvId();
   const flatVars = buildFlatVars();
   const preRes = runUserScript(
     tab.endpoint.pipeline?.preScript ?? "",
@@ -1032,11 +1170,12 @@ export async function sendHttpForTab(tabId: string) {
     const result = await EngineApi.sendHttp({
       projectRoot: p?.rootPath ?? "",
       projectId: p?.id ?? "",
-      envId: activeEnvId(),
+      envId,
       endpoint: tab.endpoint,
       extraVars: preRes.updatedVars,
     });
 
+    if (owner.closed) return;
     const postRes = runUserScript(
       tab.endpoint.pipeline?.postScript ?? "",
       "post",
@@ -1044,11 +1183,11 @@ export async function sendHttpForTab(tabId: string) {
       tab.endpoint,
       result,
     );
-    for (const line of postRes.logs) appendConsole(line);
+    for (const line of postRes.logs) appendConsole(line, owner);
 
     if (p?.id) {
       for (const [k, v] of Object.entries({ ...preRes.updatedVars, ...postRes.updatedVars })) {
-        WorkspaceApi.setRuntimeVar(p.id, activeEnvId(), k, v);
+        WorkspaceApi.setRuntimeVar(p.id, envId, k, v);
       }
     }
 
@@ -1057,17 +1196,17 @@ export async function sendHttpForTab(tabId: string) {
       assertions: [...(result.assertions ?? []), ...postRes.assertions],
     };
 
-    unaryResults.update((prev) => ({ ...prev, [tabId]: mergedResult }));
-    openTabs.update((tabs) =>
+    owner.unaryResults.update((prev) => ({ ...prev, [tabId]: mergedResult }));
+    owner.openTabs.update((tabs) =>
       tabs.map((t) => (t.id === tabId ? { ...t, loading: false, error: "" } : t)),
     );
 
     if (p?.rootPath) {
       try {
-        historyEntries.set(WorkspaceApi.listHistory(p.id ?? "", 80));
+        owner.historyEntries.set(WorkspaceApi.listHistory(p.id ?? "", 80));
         if (Object.keys(result.extractedVars ?? {}).length > 0 || Object.keys(postRes.updatedVars).length > 0) {
-          const refreshed = await WorkspaceApi.loadProject(p.rootPath, activeEnvId());
-          applyLoadedProject(refreshed, false);
+          const refreshed = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+          applyLoadedProject(owner, refreshed);
         }
       } catch {
         // ignore
@@ -1075,74 +1214,76 @@ export async function sendHttpForTab(tabId: string) {
     }
   } catch (err) {
     const msg = String(err);
-    openTabs.update((tabs) =>
+    owner.openTabs.update((tabs) =>
       tabs.map((t) => (t.id === tabId ? { ...t, loading: false, error: msg } : t)),
     );
-    notify(`HTTP 请求失败: ${msg}`, "error");
+    notify(`HTTP 请求失败: ${msg}`, "error", owner);
   }
 }
 
 export async function sendGrpcUnaryForTab(tabId: string) {
-  const p = project();
-  const tab = openTabs().find((t) => t.id === tabId);
+  const owner = current();
+  const p = owner.project();
+  const tab = owner.openTabs().find((t) => t.id === tabId);
   if (!tab) return;
-  openTabs.update((tabs) =>
+  owner.openTabs.update((tabs) =>
     tabs.map((t) => (t.id === tabId ? { ...t, loading: true, error: "" } : t)),
   );
   try {
     const result = await EngineApi.invokeGrpcUnary({
       projectRoot: p?.rootPath ?? "",
       projectId: p?.id ?? "",
-      envId: activeEnvId(),
+      envId: owner.activeEnvId(),
       endpoint: tab.endpoint,
     });
-    unaryResults.update((prev) => ({ ...prev, [tabId]: result }));
-    openTabs.update((tabs) =>
+    owner.unaryResults.update((prev) => ({ ...prev, [tabId]: result }));
+    owner.openTabs.update((tabs) =>
       tabs.map((t) => (t.id === tabId ? { ...t, loading: false, error: "" } : t)),
     );
     if (p?.id) {
-      historyEntries.set(WorkspaceApi.listHistory(p.id, 80));
+      owner.historyEntries.set(WorkspaceApi.listHistory(p.id, 80));
     }
   } catch (err) {
     const msg = String(err);
-    openTabs.update((tabs) =>
+    owner.openTabs.update((tabs) =>
       tabs.map((t) => (t.id === tabId ? { ...t, loading: false, error: msg } : t)),
     );
-    notify(`gRPC 调用失败: ${msg}`, "error");
+    notify(`gRPC 调用失败: ${msg}`, "error", owner);
   }
 }
 
-export async function discoverGrpcForTab(tabId: string) {
-  const p = project();
-  const tab = openTabs().find((t) => t.id === tabId);
+export async function discoverGrpcForTab(tabId: string, owner = current()) {
+  const p = owner.project();
+  const tab = owner.openTabs().find((t) => t.id === tabId);
   if (!tab) return;
   try {
     const services = await EngineApi.discoverGrpc(
       p?.rootPath ?? "",
-      activeEnvId(),
+      owner.activeEnvId(),
       tab.endpoint,
     );
-    openTabs.update((tabs) =>
+    owner.openTabs.update((tabs) =>
       tabs.map((t) => (t.id === tabId ? { ...t, grpcServices: services } : t)),
     );
     appendConsole(
       `[grpc] Discovered ${services.length} service(s) for ${tab.endpoint.name}`,
+      owner,
     );
   } catch (err) {
-    appendConsole(`[grpc:warn] ${String(err)}`);
+    appendConsole(`[grpc:warn] ${String(err)}`, owner);
   }
 }
 
 /** Collects tools from mounted MCP servers (live session if connected, else offline YAML snapshot). */
-function collectMountedMcpTools(ep: EndpointDoc): McpToolSnapshot[] {
-  const p = project();
+function collectMountedMcpTools(ep: EndpointDoc, owner: Workspace): McpToolSnapshot[] {
+  const p = owner.project();
   if (!p) return [];
   const mounts = ep.aiMcpMounts ?? [];
   const tools: McpToolSnapshot[] = [];
   for (const mount of mounts) {
     const rel = mount.mcpRelPath ?? "";
-    const mcpTab = openTabs().find((t) => t.relPath === rel);
-    const liveTools = mcpTab ? streamStates()[mcpTab.id]?.mcpTools ?? [] : [];
+    const mcpTab = owner.openTabs().find((t) => t.relPath === rel);
+    const liveTools = mcpTab ? owner.streamStates()[mcpTab.id]?.mcpTools ?? [] : [];
     const diskMcp = (p.endpoints ?? []).find((e) => e.relPath === rel);
     const sourceTools = liveTools.length > 0 ? liveTools : (diskMcp?.mcpToolsSnapshot ?? []);
     const allowed = mount.allowedTools ?? [];
@@ -1155,10 +1296,10 @@ function collectMountedMcpTools(ep: EndpointDoc): McpToolSnapshot[] {
   return tools;
 }
 
-export async function startStreamForTab(tabId: string, bodyOverride?: string) {
-  stopStream(tabId);
-  const p = project();
-  const tab = openTabs().find((t) => t.id === tabId);
+export async function startStreamForTab(tabId: string, bodyOverride?: string, owner = current()) {
+  stopStream(tabId, owner);
+  const p = owner.project();
+  const tab = owner.openTabs().find((t) => t.id === tabId);
   if (!tab) return;
 
   const ep = deepClone(tab.endpoint);
@@ -1167,9 +1308,9 @@ export async function startStreamForTab(tabId: string, bodyOverride?: string) {
   }
 
   const injectedMcpTools =
-    ep.kind === "aisse" ? collectMountedMcpTools(ep) : [];
+    ep.kind === "aisse" ? collectMountedMcpTools(ep, owner) : [];
 
-  streamStates.update((prev) => ({
+  owner.streamStates.update((prev) => ({
     ...prev,
     [tabId]: { ...defaultStreamState(), status: "connecting" },
   }));
@@ -1179,27 +1320,27 @@ export async function startStreamForTab(tabId: string, bodyOverride?: string) {
     session = EngineApi.startStream({
       projectRoot: p?.rootPath ?? "",
       projectId: p?.id ?? "",
-      envId: activeEnvId(),
+      envId: owner.activeEnvId(),
       endpoint: ep,
       injectedMcpTools,
     });
   } catch (err) {
-    streamStates.update((prev) => ({
+    owner.streamStates.update((prev) => ({
       ...prev,
       [tabId]: { ...defaultStreamState(), status: "error", error: String(err) },
     }));
-    notify(`启动流会话失败: ${String(err)}`, "error");
+    notify(`启动流会话失败: ${String(err)}`, "error", owner);
     return;
   }
 
-  activeNativeSessions.set(tabId, session);
+  owner.sessions.set(tabId, session);
 
   // Consume 16ms-coalesced batches until stream closes
   void (async () => {
     try {
-      while (activeNativeSessions.get(tabId) === session) {
+      while (owner.sessions.get(tabId) === session) {
         const nextBatch = await session.nextBatch();
-        if (!nextBatch) break;
+        if (!nextBatch || owner.sessions.get(tabId) !== session) break;
 
         const newStderr: string[] = [];
         for (const f of nextBatch.frames ?? []) {
@@ -1208,10 +1349,10 @@ export async function startStreamForTab(tabId: string, bodyOverride?: string) {
           }
         }
         if (newStderr.length > 0) {
-          terminalLines.update((prev) => [...prev.slice(-400), ...newStderr]);
+          owner.terminalLines.update((prev) => [...prev.slice(-400), ...newStderr]);
         }
 
-        streamStates.update((prev) => {
+        owner.streamStates.update((prev) => {
           const cur = prev[tabId] ?? defaultStreamState();
           const mergedFrames =
             (nextBatch.frames ?? []).length > 0
@@ -1244,7 +1385,8 @@ export async function startStreamForTab(tabId: string, bodyOverride?: string) {
         }
       }
     } catch (err) {
-      streamStates.update((prev) => ({
+      if (owner.sessions.get(tabId) !== session) return;
+      owner.streamStates.update((prev) => ({
         ...prev,
         [tabId]: {
           ...(prev[tabId] ?? defaultStreamState()),
@@ -1253,12 +1395,12 @@ export async function startStreamForTab(tabId: string, bodyOverride?: string) {
         },
       }));
     } finally {
-      if (activeNativeSessions.get(tabId) === session) {
-        activeNativeSessions.delete(tabId);
+      if (owner.sessions.get(tabId) === session) {
+        owner.sessions.delete(tabId);
       }
-      if (p?.id) {
+      if (p?.id && !owner.closed) {
         try {
-          historyEntries.set(WorkspaceApi.listHistory(p.id, 80));
+          owner.historyEntries.set(WorkspaceApi.listHistory(p.id, 80));
         } catch {
           // ignore
         }
@@ -1268,26 +1410,28 @@ export async function startStreamForTab(tabId: string, bodyOverride?: string) {
 }
 
 export async function sendStreamMessage(tabId: string, payload: string) {
-  const session = activeNativeSessions.get(tabId);
+  const owner = current();
+  const session = owner.sessions.get(tabId);
   if (!session) {
-    notify("当前连接未处于活跃状态", "warn");
+    notify("当前连接未处于活跃状态", "warn", owner);
     return;
   }
   try {
     await session.send(payload);
   } catch (err) {
-    notify(`发送消息失败: ${String(err)}`, "error");
+    notify(`发送消息失败: ${String(err)}`, "error", owner);
   }
 }
 
 export async function halfCloseGrpcStream(tabId: string) {
-  const session = activeNativeSessions.get(tabId);
+  const owner = current();
+  const session = owner.sessions.get(tabId);
   if (!session) return;
   try {
     await session.halfClose();
-    notify("已发送 Half-Close 结束客户端发送流", "info");
+    notify("已发送 Half-Close 结束客户端发送流", "info", owner);
   } catch (err) {
-    notify(`Half-Close 失败: ${String(err)}`, "error");
+    notify(`Half-Close 失败: ${String(err)}`, "error", owner);
   }
 }
 
@@ -1296,7 +1440,8 @@ export async function invokeMcpToolOnTab(
   toolName: string,
   argumentsJson: string,
 ): Promise<string> {
-  const session = activeNativeSessions.get(tabId);
+  const owner = current();
+  const session = owner.sessions.get(tabId);
   if (!session) {
     throw new Error("MCP Server 未连接，请先点击 Connect");
   }
@@ -1315,7 +1460,8 @@ export async function executeAiToolCallAndContinue(
   argumentsJson: string,
   manualMockResult?: string,
 ) {
-  const tab = openTabs().find((t) => t.id === aiTabId);
+  const owner = current();
+  const tab = owner.openTabs().find((t) => t.id === aiTabId);
   if (!tab) return;
 
   let toolOutput = manualMockResult;
@@ -1323,8 +1469,8 @@ export async function executeAiToolCallAndContinue(
     // Find a connected mounted MCP server exposing this tool
     let foundMcpTabId: string | null = null;
     for (const mount of tab.endpoint.aiMcpMounts ?? []) {
-      const candidateTab = openTabs().find((t) => t.relPath === mount.mcpRelPath);
-      if (candidateTab && activeNativeSessions.has(candidateTab.id)) {
+      const candidateTab = owner.openTabs().find((t) => t.relPath === mount.mcpRelPath);
+      if (candidateTab && owner.sessions.has(candidateTab.id)) {
         foundMcpTabId = candidateTab.id;
         break;
       }
@@ -1338,9 +1484,9 @@ export async function executeAiToolCallAndContinue(
     }
     try {
       toolOutput = await invokeMcpToolOnTab(foundMcpTabId, toolName, argumentsJson);
-      appendConsole(`[ai×mcp] ${toolName} -> ${toolOutput.slice(0, 160)}`);
+      appendConsole(`[ai×mcp] ${toolName} -> ${toolOutput.slice(0, 160)}`, owner);
     } catch (err) {
-      notify(`MCP 执行工具 ${toolName} 失败: ${String(err)}`, "error");
+      notify(`MCP 执行工具 ${toolName} 失败: ${String(err)}`, "error", owner);
       return;
     }
   }
@@ -1368,18 +1514,19 @@ export async function executeAiToolCallAndContinue(
     });
     bodyObj.messages = messages;
     const nextBody = JSON.stringify(bodyObj, null, 2);
-    updateTabDraft(aiTabId, (ep) => ({ ...ep, body: nextBody }));
-    await startStreamForTab(aiTabId, nextBody);
-    notify(`已携带 ${toolName} 结果发起下一轮 AI SSE 流式续写`, "success");
+    if (owner.closed || !owner.openTabs().some((t) => t.id === aiTabId && t.endpoint === tab.endpoint)) return;
+    updateTabDraft(aiTabId, (ep) => ({ ...ep, body: nextBody }), false, owner);
+    await startStreamForTab(aiTabId, nextBody, owner);
+    notify(`已携带 ${toolName} 结果发起下一轮 AI SSE 流式续写`, "success", owner);
   } catch (err) {
-    notify(`组装多轮对话 JSON 失败: ${String(err)}`, "error");
+    notify(`组装多轮对话 JSON 失败: ${String(err)}`, "error", owner);
   }
 }
 
-export function stopStream(tabId: string) {
-  const session = activeNativeSessions.get(tabId);
+export function stopStream(tabId: string, owner = current()) {
+  const session = owner.sessions.get(tabId);
   if (session) {
-    activeNativeSessions.delete(tabId);
+    owner.sessions.delete(tabId);
     try {
       session.close();
       session.dispose();
@@ -1387,23 +1534,11 @@ export function stopStream(tabId: string) {
       // ignore
     }
   }
-  streamStates.update((prev) => {
+  owner.streamStates.update((prev) => {
     const cur = prev[tabId];
     if (!cur || cur.status === "idle" || cur.status === "closed") return prev;
     return { ...prev, [tabId]: { ...cur, status: "closed" } };
   });
-}
-
-export function closeAllStreams() {
-  for (const [id, sess] of activeNativeSessions.entries()) {
-    try {
-      sess.close();
-      sess.dispose();
-    } catch {
-      // ignore
-    }
-    activeNativeSessions.delete(id);
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1420,40 +1555,43 @@ export async function runCollectionAdvancedSuite(opts: {
   datasetText?: string;
   runSavedCases?: boolean;
 }) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
-  runnerBusy.set(true);
+  owner.runnerBusy.set(true);
   try {
     const report = await EngineApi.runCollectionAdvanced({
       rootPath: p.rootPath,
-      envId: activeEnvId(),
+      envId: owner.activeEnvId(),
       folderFilter: opts.folderFilter ?? "",
       concurrency: opts.concurrency ?? 1,
       datasetText: opts.datasetText ?? "",
       runSavedCases: opts.runSavedCases ?? false,
     });
-    runnerReport.set(report);
+    owner.runnerReport.set(report);
     notify(
       `集合运行完成: ${report.passed ?? 0}/${report.total ?? 0} 通过 (P50 ${report.p50Ms ?? 0}ms · P95 ${report.p95Ms ?? 0}ms)`,
       (report.failed ?? 0) === 0 ? "success" : "warn",
+      owner,
     );
   } catch (err) {
-    notify(`集合测试失败: ${String(err)}`, "error");
+    notify(`集合测试失败: ${String(err)}`, "error", owner);
   } finally {
-    runnerBusy.set(false);
+    owner.runnerBusy.set(false);
   }
 }
 
 export async function importPostmanOrApifoxJson(rawJson: string) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
   try {
     const created = await InteropApi.importPostmanOrApifox(p.rootPath, rawJson);
-    const updated = await WorkspaceApi.loadProject(p.rootPath, activeEnvId());
-    applyLoadedProject(updated, false);
-    notify(`已导入 Postman / Apifox 资产（共 ${created.length} 个文件，已有用例已保留）`, "success");
+    const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+    applyLoadedProject(owner, updated);
+    notify(`已导入 Postman / Apifox 资产（共 ${created.length} 个文件，已有用例已保留）`, "success", owner);
   } catch (err) {
-    notify(`导入 Postman / Apifox 失败: ${String(err)}`, "error");
+    notify(`导入 Postman / Apifox 失败: ${String(err)}`, "error", owner);
   }
 }
 
@@ -1530,28 +1668,30 @@ export function importCurlCommand(rawCurl: string): boolean {
 }
 
 export async function importOpenApiSpec(specText: string) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
   try {
     const created = await InteropApi.importOpenapi(p.rootPath, specText);
-    const updated = await WorkspaceApi.loadProject(p.rootPath, activeEnvId());
-    applyLoadedProject(updated, false);
-    notify(`已增量同步 OpenAPI（导入/更新 ${created.length} 个文件，已有用例已保留）`, "success");
+    const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+    applyLoadedProject(owner, updated);
+    notify(`已增量同步 OpenAPI（导入/更新 ${created.length} 个文件，已有用例已保留）`, "success", owner);
   } catch (err) {
-    notify(`导入 OpenAPI 失败: ${String(err)}`, "error");
+    notify(`导入 OpenAPI 失败: ${String(err)}`, "error", owner);
   }
 }
 
 export async function importMcpServersJson(rawJson: string) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p?.rootPath) return;
   try {
     const created = await InteropApi.importMcpServers(p.rootPath, rawJson);
-    const updated = await WorkspaceApi.loadProject(p.rootPath, activeEnvId());
-    applyLoadedProject(updated, false);
-    notify(`已导入 ${created.length} 个 MCP Server 配置`, "success");
+    const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+    applyLoadedProject(owner, updated);
+    notify(`已导入 ${created.length} 个 MCP Server 配置`, "success", owner);
   } catch (err) {
-    notify(`导入 mcpServers JSON 失败: ${String(err)}`, "error");
+    notify(`导入 mcpServers JSON 失败: ${String(err)}`, "error", owner);
   }
 }
 

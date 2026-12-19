@@ -1,9 +1,6 @@
-//! Integrated frameless Desktop TitleBar:
-//! Brand badge, Project switcher popover, centered ⌘K Command Palette trigger,
-//! Multi-Service Environment switcher popover + Secrets modal button, and Theme toggle.
-
-import { signal, Text, View } from "nsh";
-import { Button, Dialog, TitleBar } from "nsh/base";
+import { colorScheme, computed, Scroll, signal, Text, View, windowSize } from "nsh";
+import { Button, Dialog, TitleBar, Tooltip } from "nsh/base";
+import { titleBar } from "nsh/desktop";
 import {
   activeEnvId,
   activeEnvironment,
@@ -12,259 +9,342 @@ import {
   checkExternalProjectChanges,
   commandOpen,
   envModalOpen,
+  hasScratchpads,
   importModalOpen,
   importModalTab,
+  isHome,
+  openProjects,
   project,
   projectHubOpen,
-  recentProjects,
+  requestCloseProject,
+  scratchpadModalOpen,
+  showHome,
+  showScratchpads,
   switchEnvironment,
   switchProject,
   toggleTheme,
+  unopenedRecentProjects,
 } from "../state/store";
+import { TitleIcon, type TitleIconName } from "./TitleIcon";
+
+// Give the built-in environment colors enough contrast at icon size.
+function environmentInk(color: string) {
+  const dark = colorScheme() === "dark";
+  switch (color.toLowerCase()) {
+    case "#22c55e": return dark ? "#40d69a" : "#10855e";
+    case "#f59e0b": return dark ? "#ffc266" : "#b26907";
+    case "#ef4444": return dark ? "#ff919c" : "#c9343c";
+    default: return color || (dark ? "#afbed1" : "#57687e");
+  }
+}
+
+function ToolButton(props: {
+  id: string;
+  label: string;
+  icon: TitleIconName;
+  tint?: string;
+  onPress: () => void;
+}) {
+  return (
+    <Button
+      testID={props.id}
+      accessibilityLabel={props.label}
+      tooltip={
+        <Tooltip placement="bottom" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
+          <Text class="text-xs text-popover-foreground">{props.label}</Text>
+        </Tooltip>
+      }
+      onPress={props.onPress}
+      class={
+        props.tint
+          ? "group h-[25px] w-[26px] items-center justify-center rounded-md focus-visible:bg-accent shrink-0"
+          : "h-7 w-7 items-center justify-center rounded-md hover:bg-accent focus-visible:bg-accent shrink-0"
+      }
+    >
+      <If when={props.tint}>
+        <View
+          class="absolute inset-0 rounded-md opacity-[0.09] group-hover:opacity-[0.19] pointer-events-none"
+          style={{ backgroundColor: props.tint }}
+        />
+      </If>
+      <TitleIcon name={props.icon} size={props.icon === "brand" ? 23 : props.tint ? 15 : 16} color={props.tint} />
+    </Button>
+  );
+}
+
+function StatusDot(props: { color?: string }) {
+  return (
+    <View class="w-[13px] h-[13px] items-center justify-center shrink-0">
+      <View
+        class="absolute inset-0 rounded-full opacity-[0.14]"
+        style={{ backgroundColor: props.color || "#64748b" }}
+      />
+      <View class="w-[7px] h-[7px] rounded-full" style={{ backgroundColor: props.color || "#64748b" }} />
+    </View>
+  );
+}
 
 export function AppTitleBar() {
-  const projectMenuOpen = signal(false);
-  const envMenuOpen = signal(false);
+  const menu = signal<"projects" | "environments" | null>(null);
+  const close = () => menu.set(null);
+  const openHub = () => {
+    close();
+    archiveModalTabId.set(null);
+    projectHubOpen.set(true);
+  };
+
+  // TitleBar already reserves the platform's window controls. Subtract the
+  // actual left inset from half of the free width to center on the window.
+  const searchWidth = computed(() => Math.min(408, Math.max(228, windowSize().width - 728)));
+  const leftWidth = computed(() => (windowSize().width - searchWidth()) / 2 - titleBar().left);
+  const compact = computed(() => windowSize().width <= 1080);
+  const projectLabel = computed(() => project()?.name || (isHome() ? "首页" : "速调请求"));
+  const envLabel = computed(() => activeEnvironment()?.name || activeEnvId() || "无环境");
+  const envInk = computed(() => environmentInk(activeEnvironment()?.color ?? ""));
+  const production = computed(() => /^(prod|production)$/i.test(activeEnvId()));
 
   return (
-    <TitleBar class="h-11 bg-sidebar border-b border-border items-center">
-      <View class="flex-1 flex-row items-center justify-between px-3 gap-2.5 min-w-0">
-        {/* Left: Brand + Project Switcher + Hub + Git Reload */}
-        <View class="flex-row items-center gap-2 shrink-0">
-          <View class="px-2 py-0.5 rounded bg-primary items-center justify-center shrink-0">
-            <Text class="text-[11px] font-bold text-primary-foreground tracking-wide">
-              WIREDECK
-            </Text>
-          </View>
-
+    <TitleBar class="h-11 bg-[#f8f9fb] dark:bg-[#111925] border-b border-border/60 items-center">
+      <View class="flex-row items-center pl-2 pr-2 min-w-0 shrink-0" style={{ width: leftWidth() }}>
+        <ToolButton id="home-btn" icon="brand" label="返回首页" onPress={showHome} />
+        <View class="h-[15px] w-px shrink-0 bg-[#d7dde6] dark:bg-[#344153]" style={{ marginHorizontal: compact() ? 6 : 10 }} />
+        <View class="flex-row items-center min-w-0 shrink pl-0.5 rounded-lg hover:bg-accent/40">
+          <ToolButton
+            id="project-hub-btn"
+            icon="folder"
+            tint={colorScheme() === "dark" ? "#83abff" : "#2563eb"}
+            label="项目管理"
+            onPress={openHub}
+          />
           <Button
             testID="project-switcher"
-            onPress={() => {
-              envMenuOpen.set(false);
-              projectMenuOpen.update((v) => !v);
-            }}
-            class="h-7 px-2.5 flex-row items-center gap-1.5 rounded bg-card border border-border hover:bg-accent shrink-0"
+            accessibilityLabel={`切换项目，${projectLabel()}`}
+            hasPopup={true}
+            expanded={menu() === "projects"}
+            selected={menu() === "projects"}
+            onPress={() => menu.set("projects")}
+            class="h-[30px] pl-[7px] pr-1.5 flex-row items-center gap-1.5 rounded-md hover:bg-accent selected:bg-accent focus-visible:bg-accent min-w-0 shrink"
           >
-            <Text class="text-xs font-semibold text-foreground line-clamp-1">
-              {project()?.name ?? "未打开项目"}
+            <Text class="font-semibold text-foreground line-clamp-1 min-w-0 shrink" style={{ fontSize: compact() ? 12 : 13 }}>
+              {projectLabel()}
             </Text>
-            <Text class="text-xs text-muted-foreground shrink-0">▾</Text>
+            <TitleIcon name="chevron" size={13} />
           </Button>
-
-          <Button
-            testID="project-hub-btn"
-            onPress={() => {
-              archiveModalTabId.set(null);
-              projectHubOpen.set(true);
-            }}
-            class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
-          >
-            <Text class="text-xs text-secondary-foreground">项目管理</Text>
-          </Button>
-
-          <Button
-            testID="reload-project-btn"
+        </View>
+        <If when={project()}>
+          <ToolButton
+            id="reload-project-btn"
+            icon="reload"
+            label="重新加载项目"
             onPress={() => void checkExternalProjectChanges(true)}
-            class="h-7 w-7 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
-          >
-            <Text class="text-xs text-secondary-foreground">↻</Text>
-          </Button>
-        </View>
-
-        {/* Center: ⌘K Command Palette Trigger */}
-        <Button
-          testID="command-palette-trigger"
-          onPress={() => commandOpen.set(true)}
-          class="flex-1 min-w-36 max-w-md h-7 px-3 flex-row items-center justify-between gap-2 rounded-md bg-background/80 border border-border hover:border-primary/60 hover:bg-card"
-        >
-          <Text class="text-xs text-muted-foreground flex-1 min-w-0 line-clamp-1">
-            搜索接口、切换环境、粘贴 cURL 或调用 MCP...
-          </Text>
-          <View class="px-1.5 py-0.5 rounded bg-muted border border-border shrink-0">
-            <Text class="text-[10px] font-mono text-muted-foreground">⌘K</Text>
-          </View>
-        </Button>
-
-        {/* Right: Multi-Service Environment Switcher + Import + Theme */}
-        <View class="flex-row items-center gap-2 shrink-0">
-          <Button
-            testID="env-switcher"
-            disabled={!project()}
-            onPress={() => {
-              if (!project()) return;
-              projectMenuOpen.set(false);
-              envMenuOpen.update((v) => !v);
-            }}
-            class="h-7 px-2.5 flex-row items-center gap-1.5 rounded bg-card border border-border hover:bg-accent disabled:opacity-50 shrink-0"
-          >
-            <View
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: 4,
-                backgroundColor: project()
-                  ? activeEnvironment()?.color || "#3b82f6"
-                  : "#64748b",
-              }}
-              class="shrink-0"
-            />
-            <Text class="text-xs font-medium text-foreground">
-              {project() ? (activeEnvironment()?.name ?? activeEnvId()) : "无环境"}
-            </Text>
-            <Text class="text-xs text-muted-foreground shrink-0">▾</Text>
-          </Button>
-
-          <Button
-            testID="env-manager-btn"
-            onPress={() => envModalOpen.set(true)}
-            class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
-          >
-            <Text class="text-xs text-secondary-foreground">环境与密钥</Text>
-          </Button>
-
-          <Button
-            testID="import-btn"
-            onPress={() => {
-              importModalTab.set("curl");
-              importModalOpen.set(true);
-            }}
-            class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
-          >
-            <Text class="text-xs text-secondary-foreground">导入 / 导出</Text>
-          </Button>
-
-          <Button
-            testID="theme-toggle-btn"
-            onPress={toggleTheme}
-            class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
-          >
-            <Text class="text-xs text-secondary-foreground">
-              {appAppearance() === "dark" ? "☀ 浅色" : "🌙 深色"}
-            </Text>
-          </Button>
-        </View>
+          />
+        </If>
       </View>
 
-      {/* Project Switcher Flush Popover (avoids macOS hidden TitleBar +44px Select offset) */}
+      <Button
+        testID="command-palette-trigger"
+        accessibilityLabel="全局搜索与命令面板"
+        onPress={() => commandOpen.set(true)}
+        style={{ width: searchWidth() }}
+        class="h-7 pl-[9px] pr-1.5 flex-row items-center gap-2 rounded-[7px] bg-[#eef1f5] dark:bg-[#0a111d] border border-[#e5eaf0] dark:border-[#27374c] hover:border-primary/60 focus-visible:border-primary shrink-0"
+      >
+        <TitleIcon name="search" size={14} />
+        <Text class="text-xs text-muted-foreground flex-1 min-w-0 line-clamp-1">
+          {!project()
+            ? "搜索项目、粘贴 cURL 或运行命令…"
+            : searchWidth() >= 348
+              ? "搜索接口、切换环境、粘贴 cURL 或调用 MCP..."
+              : "搜索接口、项目或运行命令…"}
+        </Text>
+        <Text class="px-1 text-[11px] text-muted-foreground font-medium shrink-0">⌘K</Text>
+      </Button>
+
+      <View class="flex-row flex-1 min-w-0 items-center justify-end gap-1 pl-2.5 pr-3">
+        <If when={project()} else={
+          <Button
+            testID="quick-request-btn"
+            onPress={() => scratchpadModalOpen.set(true)}
+            class="h-7 px-2 flex-row gap-1.5 rounded-md items-center hover:bg-accent focus-visible:bg-accent"
+          >
+            <TitleIcon name="quick" size={15} />
+            <Text class="text-xs font-medium text-foreground">速调请求</Text>
+          </Button>
+        }>
+          <View class="flex-row items-center min-w-0 shrink pl-0.5 rounded-lg hover:bg-accent/40">
+            <ToolButton
+              id="env-manager-btn"
+              icon="key"
+              tint={envInk()}
+              label="环境与密钥"
+              onPress={() => envModalOpen.set(true)}
+            />
+            <Button
+              testID="env-switcher"
+              accessibilityLabel={`切换环境，${envLabel()}`}
+              hasPopup={true}
+              expanded={menu() === "environments"}
+              selected={menu() === "environments"}
+              onPress={() => menu.set("environments")}
+              class="h-[30px] pl-[7px] pr-[3px] flex-row items-center gap-1.5 rounded-md hover:bg-accent selected:bg-accent focus-visible:bg-accent min-w-0 shrink"
+            >
+              <Text
+                class="font-medium text-foreground line-clamp-1 min-w-0 shrink"
+                style={{ fontSize: compact() ? 12 : 13, color: production() ? envInk() : undefined }}
+              >
+                {envLabel()}
+              </Text>
+              <TitleIcon name="chevron" size={13} />
+            </Button>
+          </View>
+        </If>
+        <View class="h-[15px] w-px mx-[7px] bg-[#d7dde6] dark:bg-[#344153] shrink-0" />
+        <ToolButton
+          id="import-btn"
+          icon="transfer"
+          label={project() ? "导入 / 导出" : "导入 cURL"}
+          onPress={() => {
+            importModalTab.set("curl");
+            importModalOpen.set(true);
+          }}
+        />
+        <ToolButton
+          id="theme-toggle-btn"
+          icon={appAppearance() === "dark" ? "sun" : "moon"}
+          label={appAppearance() === "dark" ? "切换浅色主题" : "切换深色主题"}
+          onPress={toggleTheme}
+        />
+      </View>
+
       <Dialog
-        open={projectMenuOpen()}
+        open={menu() === "projects"}
         animation="fade"
-        onOpenChange={(e) => {
-          if (!e.open) projectMenuOpen.set(false);
-        }}
+        onOpenChange={(e) => { if (!e.open) close(); }}
         backdropClass="bg-transparent"
         class="w-full h-full items-start justify-start"
-        style={{ pointerEvents: "box-none", paddingTop: 42, paddingLeft: 162 }}
+        style={{ pointerEvents: "box-none", paddingTop: 42, paddingLeft: titleBar().left + (compact() ? 49 : 57) }}
       >
         <View
           testID="project-switcher-popover"
           style={{ pointerEvents: "auto" }}
-          class="w-[400px] max-w-[90%] bg-popover border border-border rounded-lg shadow-2xl p-1 gap-0.5"
+          class="w-[344px] bg-popover border border-border/70 rounded-xl shadow-xl p-1.5 gap-1"
         >
-          <Each of={recentProjects()} key={(rp) => rp.rootPath ?? ""}>
-            {(rp) => {
-              const isCurrent = () => rp().rootPath === project()?.rootPath;
-              return (
-                <Button
-                  onPress={() => {
-                    const target = rp().rootPath;
-                    projectMenuOpen.set(false);
-                    if (target && target !== project()?.rootPath) {
-                      void switchProject(target);
-                    }
-                  }}
-                  class={
-                    isCurrent()
-                      ? "px-2.5 py-2 rounded-md bg-primary/15 hover:bg-primary/20 flex-row items-center justify-between gap-3"
-                      : "px-2.5 py-2 rounded-md hover:bg-accent flex-row items-center justify-between gap-3"
-                  }
-                >
-                  <View class="flex-col gap-0.5 flex-1 min-w-0">
-                    <Text
-                      class={
-                        isCurrent()
-                          ? "text-xs font-semibold text-primary line-clamp-1"
-                          : "text-xs font-medium text-popover-foreground line-clamp-1"
-                      }
-                    >
-                      {rp().name ?? "Project"}
-                    </Text>
-                    <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1">
-                      {rp().rootPath ?? ""}
-                    </Text>
-                  </View>
-                  <If when={isCurrent()}>
-                    <Text class="text-xs font-bold text-primary shrink-0">✓</Text>
-                  </If>
-                </Button>
-              );
-            }}
-          </Each>
+          <Button
+            testID="switch-home"
+            onPress={() => { close(); showHome(); }}
+            class="px-2 h-8 rounded-md hover:bg-accent flex-row items-center gap-2"
+          >
+            <TitleIcon name="home" />
+            <Text class="text-xs font-medium text-foreground flex-1">首页</Text>
+            <If when={isHome()}><TitleIcon name="check" /></If>
+          </Button>
+          <If when={hasScratchpads()}>
+            <Button
+              testID="switch-scratchpads"
+              onPress={() => { close(); showScratchpads(); }}
+              class="px-2 h-8 rounded-md hover:bg-accent flex-row items-center gap-2"
+            >
+              <TitleIcon name="quick" />
+              <Text class="text-xs font-medium text-foreground flex-1">速调请求</Text>
+              <If when={!project() && !isHome()}><TitleIcon name="check" /></If>
+            </Button>
+          </If>
+          <Scroll class="max-h-[380px]">
+            <If when={openProjects().length > 0}>
+              <Text class="px-2 py-1.5 text-[11px] text-muted-foreground">已打开 ({openProjects().length})</Text>
+              <Each of={openProjects()} key={(p) => p.rootPath ?? ""}>
+                {(item, index) => {
+                  const selected = () => item().rootPath === project()?.rootPath;
+                  return (
+                    <View class={selected() ? "flex-row items-center rounded-lg bg-primary/10" : "flex-row items-center"}>
+                      <Button
+                        testID={`switch-project-${index()}`}
+                        onPress={() => { close(); void switchProject(item().rootPath!); }}
+                        class="flex-1 min-w-0 flex-row items-center gap-2 p-2 rounded-md hover:bg-accent/60"
+                      >
+                        <View class="flex-1 min-w-0 gap-0.5">
+                          <Text class={selected() ? "text-xs font-semibold text-primary line-clamp-1" : "text-xs font-medium text-foreground line-clamp-1"}>
+                            {item().name}
+                          </Text>
+                          <Text class="text-[11px] text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>{item().rootPath}</Text>
+                        </View>
+                        <If when={selected()}><TitleIcon name="check" /></If>
+                      </Button>
+                      <ToolButton
+                        id={`close-project-${index()}`}
+                        icon="close"
+                        label={`关闭项目「${item().name}」`}
+                        onPress={() => { close(); requestCloseProject(item().rootPath!); }}
+                      />
+                    </View>
+                  );
+                }}
+              </Each>
+            </If>
+            <If when={unopenedRecentProjects().length > 0}>
+              <Text class="px-2 py-1.5 text-[11px] text-muted-foreground">最近打开</Text>
+              <Each of={unopenedRecentProjects().slice(0, 5)} key={(p) => p.rootPath ?? ""}>
+                {(item, index) => (
+                  <Button
+                    testID={`recent-project-${index()}`}
+                    onPress={() => { close(); void switchProject(item().rootPath!); }}
+                    class="px-2 py-1.5 rounded-md hover:bg-accent items-start gap-0.5"
+                  >
+                    <Text class="text-xs font-medium text-foreground line-clamp-1">{item().name}</Text>
+                    <Text class="text-[11px] text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>{item().rootPath}</Text>
+                  </Button>
+                )}
+              </Each>
+            </If>
+          </Scroll>
+          <View class="bg-border/60 h-px mx-1" />
+          <Button testID="open-another-project" onPress={openHub} class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2">
+            <TitleIcon name="plus" />
+            <Text class="text-xs font-medium text-foreground">打开或新建项目…</Text>
+          </Button>
         </View>
       </Dialog>
 
-      {/* Environment Switcher Flush Popover */}
       <Dialog
-        open={envMenuOpen()}
+        open={menu() === "environments"}
         animation="fade"
-        onOpenChange={(e) => {
-          if (!e.open) envMenuOpen.set(false);
-        }}
+        onOpenChange={(e) => { if (!e.open) close(); }}
         backdropClass="bg-transparent"
         class="w-full h-full items-end justify-start"
-        style={{ pointerEvents: "box-none", paddingTop: 42, paddingRight: 258 }}
+        style={{ pointerEvents: "box-none", paddingTop: 42, paddingRight: titleBar().right + 95 }}
       >
         <View
           testID="env-switcher-popover"
           style={{ pointerEvents: "auto" }}
-          class="w-64 bg-popover border border-border rounded-lg shadow-2xl p-1 gap-0.5"
+          class="w-60 bg-popover border border-border/70 rounded-xl shadow-xl p-1.5"
         >
-          <Each of={project()?.environments ?? []} key={(env) => env.id ?? ""}>
-            {(env) => {
-              const isCurrent = () => env().id === activeEnvId();
-              return (
+          <Scroll class="max-h-[380px]">
+            <Each of={project()?.environments ?? []} key={(env) => env.id ?? ""}>
+              {(env) => (
                 <Button
+                  testID={`switch-env-${env().id}`}
                   onPress={() => {
                     const target = env().id;
-                    envMenuOpen.set(false);
-                    if (target) void switchEnvironment(target);
+                    close();
+                    if (target && target !== activeEnvId()) void switchEnvironment(target);
                   }}
-                  class={
-                    isCurrent()
-                      ? "px-2.5 py-1.5 rounded-md bg-primary/15 hover:bg-primary/20 flex-row items-center justify-between gap-3"
-                      : "px-2.5 py-1.5 rounded-md hover:bg-accent flex-row items-center justify-between gap-3"
-                  }
+                  selected={env().id === activeEnvId()}
+                  class="px-2 h-9 rounded-md hover:bg-accent selected:bg-primary/10 flex-row items-center gap-2"
                 >
-                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                    <View
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: 4,
-                        backgroundColor: env().color || "#3b82f6",
-                      }}
-                      class="shrink-0"
-                    />
-                    <Text
-                      class={
-                        isCurrent()
-                          ? "text-xs font-semibold text-primary shrink-0"
-                          : "text-xs font-medium text-popover-foreground shrink-0"
-                      }
-                    >
-                      {env().name ?? env().id ?? ""}
-                    </Text>
-                    <Text class="text-[11px] font-mono text-muted-foreground flex-1 min-w-0 line-clamp-1">
-                      {env().id ?? ""}
-                    </Text>
-                  </View>
-                  <If when={isCurrent()}>
-                    <Text class="text-xs font-bold text-primary shrink-0">✓</Text>
-                  </If>
+                  <StatusDot color={env().color} />
+                  <Text class="text-xs font-medium text-foreground min-w-0 flex-1 line-clamp-1">{env().name || env().id}</Text>
+                  <If when={env().id === activeEnvId()}><TitleIcon name="check" /></If>
                 </Button>
-              );
-            }}
-          </Each>
+              )}
+            </Each>
+          </Scroll>
+          <View class="h-px bg-border/60 mx-1 my-1" />
+          <Button
+            onPress={() => { close(); envModalOpen.set(true); }}
+            class="h-8 px-2 flex-row gap-2 items-center rounded-md hover:bg-accent"
+          >
+            <TitleIcon name="key" />
+            <Text class="text-xs font-medium text-foreground">管理环境与密钥…</Text>
+          </Button>
         </View>
       </Dialog>
     </TitleBar>

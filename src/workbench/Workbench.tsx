@@ -23,7 +23,6 @@ import { protocolBadgeStyle } from "../shell/Sidebar";
 import {
   activeTab,
   activeTabId,
-  archiveModalTabId,
   closeTab,
   createScratchpadTab,
   handleProgressiveClose,
@@ -31,7 +30,6 @@ import {
   openTabs,
   type OpenTab,
   project,
-  projectHubOpen,
   resetTabDraft,
   saveCurrentCase,
   scratchpadModalOpen,
@@ -401,77 +399,39 @@ export function MainWorkbench() {
         when={activeTab()}
         else={
           <View class="flex-1 items-center justify-center gap-3 p-6">
-            <If
-              when={Boolean(project())}
-              else={
-                <View class="items-center gap-3">
-                  <Text class="text-lg font-bold text-foreground">当前未打开任何项目</Text>
-                  <Text class="text-xs text-muted-foreground">
-                    打开或新建本地 YAML 项目目录，按 ⌘N 创建多协议速调，或按 ⌘W 退出 Wiredeck
+            <View class="items-center gap-3">
+              <Text class="text-lg font-bold text-foreground">当前没有打开的标签页</Text>
+              <Text class="text-xs text-muted-foreground">
+                从左侧目录选择接口，按 ⌘N 选择协议新建速调，或按 ⌘W 关闭当前项目「{project()?.name}」
+              </Text>
+              <View class="flex-row items-center gap-2">
+                <Button
+                  onPress={() => scratchpadModalOpen.set(true)}
+                  class="px-3.5 py-1.5 rounded bg-primary items-center justify-center"
+                >
+                  <Text class="text-xs font-semibold text-primary-foreground">
+                    ⚡ 新建多协议速调 ⌘N
                   </Text>
-                  <View class="flex-row items-center gap-2">
-                    <Button
-                      onPress={() => {
-                        archiveModalTabId.set(null);
-                        projectHubOpen.set(true);
-                      }}
-                      class="px-3.5 py-1.5 rounded bg-primary items-center justify-center"
-                    >
-                      <Text class="text-xs font-semibold text-primary-foreground">
-                        打开 / 新建本地项目
-                      </Text>
-                    </Button>
-                    <Button
-                      onPress={() => scratchpadModalOpen.set(true)}
-                      class="px-3 py-1.5 rounded bg-card border border-border hover:border-primary"
-                    >
-                      <Text class="text-xs font-medium text-foreground">⚡ 新建多协议速调 ⌘N</Text>
-                    </Button>
-                    <Button
-                      testID="empty-quit-app-btn"
-                      onPress={() => handleProgressiveClose()}
-                      class="px-3 py-1.5 rounded bg-secondary hover:bg-destructive/15 border border-border"
-                    >
-                      <Text class="text-xs text-muted-foreground">退出应用 ⌘W</Text>
-                    </Button>
-                  </View>
-                </View>
-              }
-            >
-              <View class="items-center gap-3">
-                <Text class="text-lg font-bold text-foreground">当前没有打开的标签页</Text>
-                <Text class="text-xs text-muted-foreground">
-                  从左侧目录选择接口，按 ⌘N 选择协议新建速调，或按 ⌘W 关闭当前项目「{project()?.name}」
-                </Text>
-                <View class="flex-row items-center gap-2">
-                  <Button
-                    onPress={() => scratchpadModalOpen.set(true)}
-                    class="px-3.5 py-1.5 rounded bg-primary items-center justify-center"
-                  >
-                    <Text class="text-xs font-semibold text-primary-foreground">
-                      ⚡ 新建多协议速调 ⌘N
-                    </Text>
-                  </Button>
-                  <Button
-                    testID="empty-close-project-btn"
-                    onPress={() => handleProgressiveClose()}
-                    class="px-3 py-1.5 rounded bg-secondary hover:bg-destructive/15 border border-border"
-                  >
-                    <Text class="text-xs text-secondary-foreground">关闭当前项目 ⌘W</Text>
-                  </Button>
-                </View>
-                <View class="flex-row gap-2 pt-1">
-                  {(["http", "ws", "aisse", "mcp", "grpc"] as const).map((k) => (
-                    <Button
-                      onPress={() => createScratchpadTab(k)}
-                      class="px-3 py-1.5 rounded bg-card border border-border hover:border-primary"
-                    >
-                      <Text class="text-xs font-mono text-foreground">+ {k.toUpperCase()}</Text>
-                    </Button>
-                  ))}
-                </View>
+                </Button>
+                <Button
+                  testID="empty-close-project-btn"
+                  onPress={() => handleProgressiveClose()}
+                  class="px-3 py-1.5 rounded bg-secondary hover:bg-destructive/15 border border-border"
+                >
+                  <Text class="text-xs text-secondary-foreground">关闭当前项目 ⌘W</Text>
+                </Button>
               </View>
-            </If>
+              <View class="flex-row gap-2 pt-1">
+                {(["http", "ws", "aisse", "mcp", "grpc"] as const).map((k) => (
+                  <Button
+                    onPress={() => createScratchpadTab(k)}
+                    class="px-3 py-1.5 rounded bg-card border border-border hover:border-primary"
+                  >
+                    <Text class="text-xs font-mono text-foreground">+ {k.toUpperCase()}</Text>
+                  </Button>
+                ))}
+              </View>
+            </View>
           </View>
         }
       >

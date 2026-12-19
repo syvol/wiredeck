@@ -6,11 +6,13 @@
 
 import { computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Tab, Tabs } from "nsh/base";
+import { AppSelect } from "../editors/AppSelect";
 import {
   archiveModalTabId,
   archiveScratchpadToProject,
   checkExternalProjectChanges,
   createNewProjectAt,
+  openProjects,
   openTabs,
   project,
   projectHubOpen,
@@ -23,6 +25,10 @@ export function ProjectHubModal() {
   const openDirPath = signal("");
   const newProjName = signal("");
   const newProjPath = signal("");
+  const archiveRoot = signal<string | null>(null);
+  const destination = computed(() =>
+    project() ?? openProjects().find((p) => p.rootPath === archiveRoot()),
+  );
   const archiveFolder = signal("collections/order");
   const archiveSlug = signal("");
 
@@ -35,6 +41,9 @@ export function ProjectHubModal() {
   const archiveName = linkedSignal<string>(() => archivingTab()?.endpoint.name ?? "");
 
   const closeModal = () => {
+    hubTab.set("open");
+    archiveRoot.set(null);
+    archiveSlug.set("");
     archiveModalTabId.set(null);
     projectHubOpen.set(false);
   };
@@ -65,7 +74,9 @@ export function ProjectHubModal() {
           </Text>
           <Text class="text-[11px] text-muted-foreground line-clamp-1">
             {archivingTab()
-              ? "设置接口名称、目标业务目录与文件名，将 Scratchpad 草稿固化为团队 Git 协作的 YAML 文件"
+              ? project()
+                ? `保存到「${project()?.name}」`
+                : "选择已打开的项目保存副本，原速调请求会保留"
               : "一个磁盘目录即一个项目，支持直接打开业务仓库中的 api-docs/ 目录并热重载 Git 变更"}
           </Text>
         </View>
@@ -80,6 +91,25 @@ export function ProjectHubModal() {
       {/* Mode A: Scratchpad Archive */}
       <If when={Boolean(archivingTab())}>
         <View class="flex-1 p-4 gap-3 min-h-0 overflow-hidden">
+          <If when={!project()}>
+            <AppSelect
+              testID="archive-project-select"
+              value={archiveRoot()}
+              options={openProjects().map((p) => ({
+                value: p.rootPath!,
+                title: p.name || p.rootPath!,
+                subtitle: p.rootPath,
+              }))}
+              subtitleBelow={true}
+              onChange={archiveRoot.set}
+              trigger={
+                <View class="h-8 px-2.5 rounded border border-input bg-background flex-row items-center gap-2">
+                  <Text class="text-xs text-foreground line-clamp-1">{destination()?.name ?? "选择目标项目"}</Text>
+                  <Text class="text-xs text-muted-foreground">▾</Text>
+                </View>
+              }
+            />
+          </If>
           <View class="gap-1">
             <Text class="text-xs font-semibold text-foreground">接口名称</Text>
             <Input
@@ -94,7 +124,7 @@ export function ProjectHubModal() {
           <View class="gap-1">
             <Text class="text-xs font-semibold text-foreground">目标项目目录 (collections/...)</Text>
             <View class="flex-row gap-1.5 flex-wrap">
-              {(project()?.folders ?? []).map((f) => (
+              {(destination()?.folders ?? []).map((f) => (
                 <Button
                   onPress={() => archiveFolder.set(f.relPath ?? "collections/general")}
                   class={
@@ -136,6 +166,7 @@ export function ProjectHubModal() {
             </Button>
             <Button
               testID="archive-confirm-btn"
+              disabled={!destination()}
               onPress={() => {
                 const tab = archivingTab();
                 if (tab) {
@@ -144,11 +175,13 @@ export function ProjectHubModal() {
                     archiveFolder(),
                     archiveSlug(),
                     archiveName(),
+                    destination()?.rootPath,
                   );
+                  archiveRoot.set(null);
                   archiveSlug.set("");
                 }
               }}
-              class="h-8 px-4 rounded bg-primary items-center justify-center"
+              class="h-8 px-4 rounded bg-primary items-center justify-center disabled:opacity-50"
             >
               <Text class="text-xs font-semibold text-primary-foreground">保存为项目 YAML</Text>
             </Button>
@@ -177,6 +210,7 @@ export function ProjectHubModal() {
             </Tab>
             <Tab
               selected={hubTab() === "create"}
+              testID="project-hub-create"
               onPress={() => hubTab.set("create")}
               class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
             >
@@ -193,6 +227,7 @@ export function ProjectHubModal() {
           </Tabs>
 
           <Button
+            disabled={!project()}
             onPress={() => void checkExternalProjectChanges(true)}
             class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
           >
@@ -254,11 +289,13 @@ export function ProjectHubModal() {
                           <Text class="text-xs font-semibold text-foreground line-clamp-1">
                             {rp().name}
                           </Text>
-                          <If when={rp().rootPath === project()?.rootPath}>
-                            <Text class="text-[10px] font-semibold text-primary shrink-0">当前已打开</Text>
+                          <If when={openProjects().some((p) => p.rootPath === rp().rootPath)}>
+                            <Text class="text-[10px] font-semibold text-primary shrink-0">
+                              {rp().rootPath === project()?.rootPath ? "当前项目" : "已打开"}
+                            </Text>
                           </If>
                         </View>
-                        <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1">
+                        <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>
                           {rp().rootPath}
                         </Text>
                       </Button>

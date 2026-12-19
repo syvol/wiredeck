@@ -31,6 +31,7 @@ import {
   handleProgressiveClose,
   importModalOpen,
   importModalTab,
+  isHome,
   newEndpointModalOpen,
   openResponseDiffWithHistory,
   openSpecSyncPreview,
@@ -39,11 +40,49 @@ import {
   saveCurrentCase,
   scratchpadModalOpen,
   setTabMode,
+  showHome,
   toggleSplitRightTab,
   toggleTheme,
   toasts,
+  workspaceKey,
 } from "./src/state/store";
 import { MainWorkbench } from "./src/workbench/Workbench";
+
+function WorkspaceContent() {
+  return (
+    <View class="flex-1 min-h-0">
+      <If when={!isHome()} else={<View testID="home-page" class="flex-1 bg-background" />}>
+        {/* Main Split Workspace: Left Explorer + Right Multi-Tab Workbench */}
+        <ResizablePanelGroup
+          axis="horizontal"
+          class="flex-1 min-h-0 overflow-hidden"
+          handleClass="bg-transparent hover:bg-primary/40"
+        >
+          <ResizablePanel
+            size={272}
+            minSize={210}
+            maxSize={420}
+            fixed={true}
+            class="flex-col min-w-0 min-h-0 overflow-hidden"
+          >
+            <AppSidebar />
+          </ResizablePanel>
+          <ResizablePanel minSize={480} class="flex-col min-w-0 min-h-0 overflow-hidden">
+            <MainWorkbench />
+          </ResizablePanel>
+        </ResizablePanelGroup>
+
+        {/* Collapsible Bottom Drawer (Console / MCP Terminal / Wire Monitor) */}
+        <BottomDrawer />
+      </If>
+      <CommandPalette />
+      <ProjectHubModal />
+      <EnvManagerModal />
+      <ImportExportModal />
+      <NewEndpointModal />
+    </View>
+  );
+}
 
 function WiredeckApp() {
   // Initialize theme and load default/recent YAML project once on startup
@@ -74,7 +113,7 @@ function WiredeckApp() {
           {
             label: "新建项目接口 (YAML)",
             shortcut: "mod+shift+n",
-            onSelect: () => newEndpointModalOpen.set(true),
+            onSelect: () => project() ? newEndpointModalOpen.set(true) : projectHubOpen.set(true),
           },
           {
             label: activeTab()
@@ -112,12 +151,13 @@ function WiredeckApp() {
           },
           {
             label: "重新扫描磁盘 YAML (Git 同步)",
+            disabled: !project(),
             shortcut: "mod+shift+r",
             onSelect: () => void checkExternalProjectChanges(true),
           },
           { type: "separator" },
           {
-            label: "导入 cURL / OpenAPI / Postman / Apifox / MCP",
+            label: project() ? "导入 cURL / OpenAPI / Postman / Apifox / MCP" : "导入 cURL",
             onSelect: () => {
               importModalTab.set("curl");
               importModalOpen.set(true);
@@ -125,6 +165,7 @@ function WiredeckApp() {
           },
           {
             label: "导出文档 (Markdown / OpenAPI 3.1 / HTML)",
+            disabled: !project(),
             onSelect: () => {
               importModalTab.set("export");
               importModalOpen.set(true);
@@ -147,6 +188,8 @@ function WiredeckApp() {
       {
         label: "View",
         submenu: [
+          { label: "返回首页", disabled: isHome(), onSelect: showHome },
+          { type: "separator" },
           {
             label: "🔀 融合模式",
             shortcut: "mod+1",
@@ -187,6 +230,7 @@ function WiredeckApp() {
           },
           {
             label: "展开 / 收起底部控制台",
+            disabled: isHome(),
             shortcut: "mod+j",
             onSelect: () => bottomDrawerOpen.update((v) => !v),
           },
@@ -228,11 +272,11 @@ function WiredeckApp() {
     },
     "mod+n": () => scratchpadModalOpen.set(true),
     "mod+w": () => handleProgressiveClose(),
-    "mod+shift+n": () => newEndpointModalOpen.set(true),
-    "mod+e": () => envModalOpen.update((v) => !v),
+    "mod+shift+n": () => project() ? newEndpointModalOpen.set(true) : projectHubOpen.set(true),
+    "mod+e": () => project() ? envModalOpen.update((v) => !v) : projectHubOpen.set(true),
     "mod+d": () => openResponseDiffWithHistory(),
     "mod+shift+r": () => void checkExternalProjectChanges(true),
-    "mod+j": () => bottomDrawerOpen.update((v) => !v),
+    "mod+j": () => { if (!isHome()) bottomDrawerOpen.update((v) => !v); },
     "mod+\\": () => toggleSplitRightTab(),
   });
 
@@ -241,36 +285,12 @@ function WiredeckApp() {
       {/* Integrated Frameless Desktop Title Bar */}
       <AppTitleBar />
 
-      {/* Main Split Workspace: Left Explorer + Right Multi-Tab Workbench */}
-      <ResizablePanelGroup
-        axis="horizontal"
-        class="flex-1 min-h-0 overflow-hidden"
-        handleClass="bg-transparent hover:bg-primary/40"
-      >
-        <ResizablePanel
-          size={272}
-          minSize={210}
-          maxSize={420}
-          fixed={true}
-          class="flex-col min-w-0 min-h-0 overflow-hidden"
-        >
-          <AppSidebar />
-        </ResizablePanel>
-        <ResizablePanel minSize={480} class="flex-col min-w-0 min-h-0 overflow-hidden">
-          <MainWorkbench />
-        </ResizablePanel>
-      </ResizablePanelGroup>
+      {/* Remount local editor/secret fields even for projects with identical paths. */}
+      <Each of={[workspaceKey()]} key={(key) => key}>
+        {() => <WorkspaceContent />}
+      </Each>
 
-      {/* Collapsible Bottom Drawer (Console / MCP Terminal / Wire Monitor) */}
-      <BottomDrawer />
-
-      {/* Global Modals */}
-      <CommandPalette />
-      <EnvManagerModal />
-      <ProjectHubModal />
       <DiffModal />
-      <ImportExportModal />
-      <NewEndpointModal />
       <NewScratchpadModal />
       <CloseConfirmModal />
 

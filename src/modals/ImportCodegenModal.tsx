@@ -114,7 +114,7 @@ export function ImportExportModal() {
         class="w-[780px] max-w-[92%] h-[540px] max-h-[82%] bg-card border border-border rounded-xl shadow-2xl flex-col overflow-hidden"
       >
       <View class="px-4 py-2.5 border-b border-border bg-sidebar flex-row items-center justify-between">
-        <Text class="text-sm font-bold text-foreground">导入协议资产 & 导出项目文档</Text>
+        <Text class="text-sm font-bold text-foreground">{project() ? "导入协议资产 & 导出项目文档" : "导入 cURL"}</Text>
         <Button
           onPress={() => importModalOpen.set(false)}
           class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border"
@@ -133,7 +133,7 @@ export function ImportExportModal() {
               ["mcp", "mcpServers JSON", "import-tab-mcp"],
               ["export", "导出文档 (MD/OAS/HTML)", "import-tab-export"],
             ] as const
-          ).map(([id, label, tid]) => (
+          ).filter(([id]) => project() || id === "curl").map(([id, label, tid]) => (
             <Tab
               testID={tid}
               selected={

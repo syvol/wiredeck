@@ -322,15 +322,121 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
   // Stage 2: closing with 0 tabs prompts project close confirmation
   await app.press("empty-close-project-btn");
   await app.waitUntil(() => app.shows("close-confirm-project-btn"), { timeout: 3000 });
-  expect(app.texts().join("\n")).toContain("确认关闭当前项目？");
+  expect(app.texts().join("\n")).toContain("确认关闭项目？");
   await app.press("close-confirm-project-btn");
-  await app.waitUntil(() => app.shows("empty-quit-app-btn"), { timeout: 3000 });
-  expect(app.texts().join("\n")).toContain("未打开项目");
+  await app.waitUntil(() => app.shows("home-page"), { timeout: 3000 });
+  expect(app.texts()).toContain("首页");
+  expect(app.shows("toggle-drawer-btn")).toBe(false);
+  expect(app.shows("new-scratchpad-btn")).toBe(false);
 
   // Stage 3: closing with no project open prompts app quit confirmation
-  await app.press("empty-quit-app-btn");
+  await app.keyboard.press("mod+w");
   await app.waitUntil(() => app.shows("close-confirm-quit-btn"), { timeout: 3000 });
   expect(app.texts().join("\n")).toContain("确认退出 Wiredeck？");
   await app.press("close-confirm-cancel-btn");
   await app.waitUntil(() => !app.shows("close-confirm-dialog"), { timeout: 3000 });
+});
+
+test("keeps management icons before their selectors, search centered and home empty", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1360, height: 860 });
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  for (const width of [1360, 960]) {
+    await app.setViewport(width, 740);
+    const search = app.layout("command-palette-trigger")!;
+    expect(Math.abs(search.x + search.width / 2 - width / 2)).toBeLessThan(1);
+    const folder = app.layout("project-hub-btn")!;
+    const projects = app.layout("project-switcher")!;
+    const reload = app.layout("reload-project-btn")!;
+    const key = app.layout("env-manager-btn")!;
+    const environments = app.layout("env-switcher")!;
+    expect(folder.x + folder.width).toBeLessThanOrEqual(projects.x);
+    expect(projects.x + projects.width).toBeLessThanOrEqual(reload.x);
+    expect(reload.x + reload.width).toBeLessThan(search.x);
+    expect(search.x + search.width).toBeLessThan(key.x);
+    expect(key.x + key.width).toBeLessThanOrEqual(environments.x);
+  }
+
+  await app.press("mode-doc");
+  await app.press("home-btn");
+  expect(app.layout("home-page")!.y).toBe(44);
+  expect(app.layout("home-page")!.height).toBe(696);
+  expect(app.shows("project-hub-btn")).toBe(true);
+  expect(app.shows("env-manager-btn")).toBe(false);
+  expect(app.shows("env-switcher")).toBe(false);
+  expect(app.shows("new-scratchpad-btn")).toBe(false);
+  expect(app.shows("toggle-drawer-btn")).toBe(false);
+  await app.press("command-palette-trigger");
+  expect(app.texts().join("\n")).toContain("Payment Platform API");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().includes("客户端调用代码生成 (Codegen)"));
+
+  await app.press("home-btn");
+  await app.press("quick-request-btn");
+  await app.press("scratchpad-pick-ws");
+  expect(app.shows("ws-connect-btn")).toBe(true);
+  await app.press("home-btn");
+  await app.press("project-switcher");
+  await app.press("switch-scratchpads");
+  expect(app.shows("ws-connect-btn")).toBe(true);
+  await app.press("close-active-tab-btn");
+  expect(app.shows("home-page")).toBe(true);
+});
+
+test("switches projects without resetting drafts and closes only the selected project", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await app.press("new-scratchpad-btn");
+  await app.press("scratchpad-pick-http");
+  await app.type("http-path-input", "/first-workspace-draft");
+  await app.press("nav-history");
+  await app.press("project-switcher");
+  const root = app.texts().find((line) => line.endsWith("demo-project"));
+  expect(Boolean(root)).toBe(true);
+
+  // Use an existing subdirectory as a separate, empty workspace. No project
+  // files need to be created and no saved demo endpoint is edited.
+  await app.press("open-another-project");
+  await app.type("open-project-path-input", `${root}/collections/order`);
+  await app.press("open-project-submit-btn");
+  await app.waitUntil(() => app.texts().includes("order"), { timeout: 3000 });
+  expect(app.texts().join("\n")).not.toContain("first-workspace-draft");
+  await app.press("new-scratchpad-btn");
+  await app.press("scratchpad-pick-ws");
+  await app.press("project-switcher");
+  expect(app.texts().join("\n")).toContain("已打开 (2)");
+  await app.press("switch-project-0");
+  expect(app.texts().join("\n")).toContain("first-workspace-draft");
+  expect(app.shows("ws-connect-btn")).toBe(false);
+  expect(app.texts()).toContain("Staging 测试环境");
+  expect(app.texts()).toContain("本地执行历史 (SQLite)");
+
+  await app.press("project-hub-btn");
+  await app.type("open-project-path-input", `${root}/collections/order/.`);
+  await app.press("open-project-submit-btn");
+  await app.waitUntil(() => app.shows("ws-connect-btn"), { timeout: 3000 });
+  await app.press("project-switcher");
+  expect(app.shows("switch-project-2")).toBe(false);
+  await app.press("close-project-0");
+  expect(app.texts().join("\n")).toContain("关闭「Payment Platform API」");
+  await app.press("close-confirm-cancel-btn");
+  expect(app.shows("ws-connect-btn")).toBe(true);
+
+  await app.press("project-switcher");
+  await app.press("close-project-1");
+  await app.press("close-confirm-project-btn");
+  expect(app.texts().join("\n")).toContain("first-workspace-draft");
+  await app.press("project-switcher");
+  expect(app.shows("switch-project-1")).toBe(false);
+  expect(app.shows("recent-project-0")).toBe(true);
+  await app.press("recent-project-0");
+  await app.waitUntil(() => app.texts().includes("order"), { timeout: 3000 });
+  expect(app.shows("ws-connect-btn")).toBe(false);
+  await app.press("project-switcher");
+  await app.press("close-project-0");
+  await app.press("close-confirm-project-btn");
+  expect(app.texts()).toContain("order");
+  await app.press("project-switcher");
+  await app.press("close-project-0");
+  await app.press("close-confirm-project-btn");
+  expect(app.shows("home-page")).toBe(true);
 });
