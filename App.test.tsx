@@ -141,3 +141,99 @@ test("exports OpenAPI 3.1 / interactive HTML docs and opens Project Hub", async 
   expect(app.texts().join("\n")).toContain("最近打开的项目");
   await app.press("关闭");
 });
+
+test("centers modal dialogs and anchors toast overlay away from window origin", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+  });
+
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+
+  // 1. ProjectHubModal must be centered horizontally & vertically (never at 0,0 over traffic lights)
+  await app.press("project-hub-btn");
+  await app.waitUntil(() => app.shows("project-hub-dialog"), { timeout: 3000 });
+  const hubBox = app.layout("project-hub-dialog");
+  expect(hubBox).not.toBeNull();
+  expect(hubBox!.x).toBeGreaterThan(150);
+  expect(hubBox!.y).toBeGreaterThan(60);
+  expect(Math.abs(hubBox!.x + hubBox!.width / 2 - 640)).toBeLessThan(12);
+  expect(Math.abs(hubBox!.y + hubBox!.height / 2 - 400)).toBeLessThan(12);
+  await app.press("关闭");
+
+  // 2. EnvManagerModal must be centered horizontally & vertically
+  await app.press("env-manager-btn");
+  await app.waitUntil(() => app.shows("env-manager-dialog"), { timeout: 3000 });
+  const envBox = app.layout("env-manager-dialog");
+  expect(envBox).not.toBeNull();
+  expect(envBox!.x).toBeGreaterThan(100);
+  expect(envBox!.y).toBeGreaterThan(50);
+  expect(Math.abs(envBox!.x + envBox!.width / 2 - 640)).toBeLessThan(12);
+  expect(Math.abs(envBox!.y + envBox!.height / 2 - 400)).toBeLessThan(12);
+  await app.press("关闭");
+
+  // 3. CommandPalette must be horizontally centered and positioned below the 44px TitleBar
+  await app.press("command-palette-trigger");
+  await app.waitUntil(() => app.shows("command-palette-dialog"), { timeout: 3000 });
+  const cmdBox = app.layout("command-palette-dialog");
+  expect(cmdBox).not.toBeNull();
+  expect(cmdBox!.x).toBeGreaterThan(200);
+  expect(cmdBox!.y).toBeGreaterThanOrEqual(56);
+  expect(Math.abs(cmdBox!.x + cmdBox!.width / 2 - 640)).toBeLessThan(12);
+  await app.back();
+
+  // 4. TitleBar flush popovers must sit directly below the 44px TitleBar (never shifted down by +44px)
+  await app.press("project-switcher");
+  await app.waitUntil(() => app.shows("project-switcher-popover"), { timeout: 3000 });
+  const projPopBox = app.layout("project-switcher-popover");
+  expect(projPopBox).not.toBeNull();
+  expect(projPopBox!.y).toBeGreaterThanOrEqual(36);
+  expect(projPopBox!.y).toBeLessThanOrEqual(52);
+  await app.back();
+
+  await app.press("env-switcher");
+  await app.waitUntil(() => app.shows("env-switcher-popover"), { timeout: 3000 });
+  const envPopBox = app.layout("env-switcher-popover");
+  expect(envPopBox).not.toBeNull();
+  expect(envPopBox!.y).toBeGreaterThanOrEqual(36);
+  expect(envPopBox!.y).toBeLessThanOrEqual(52);
+  expect(envPopBox!.x).toBeGreaterThan(700);
+  await app.back();
+
+  // 5. DiffModal must be centered and keep its close button inside the dialog header (no overflow clip)
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  await app.waitUntil(() => app.shows("sync-spec-btn"), { timeout: 3000 });
+  await app.press("sync-spec-btn");
+  await app.waitUntil(() => app.shows("diff-modal-dialog"), { timeout: 3000 });
+  const diffBox = app.layout("diff-modal-dialog");
+  const diffCloseBox = app.layout("diff-close-btn");
+  expect(diffBox).not.toBeNull();
+  expect(diffCloseBox).not.toBeNull();
+  expect(Math.abs(diffBox!.x + diffBox!.width / 2 - 640)).toBeLessThan(12);
+  expect(diffCloseBox!.x + diffCloseBox!.width).toBeLessThanOrEqual(
+    diffBox!.x + diffBox!.width,
+  );
+  await app.press("diff-close-btn");
+
+  // 6. Dropdown Select (`AppSelect`) must open below its trigger (`cover={false}`), not covering it
+  await app.press("new-scratchpad-btn");
+  await app.waitUntil(() => app.shows("http-service-select"), { timeout: 3000 });
+  const svcTrigger = app.layout("http-service-select");
+  expect(svcTrigger).not.toBeNull();
+  await app.press("http-service-select");
+  await app.waitUntil(() => app.shows("text:ai_gateway"), { timeout: 3000 });
+  const optBox = app.layout("text:ai_gateway");
+  expect(optBox).not.toBeNull();
+  expect(optBox!.y).toBeGreaterThanOrEqual(svcTrigger!.y + svcTrigger!.height);
+  await app.press("text:ai_gateway");
+  await app.waitUntil(() => !app.shows("text:https://api.openai.com"), { timeout: 3000 });
+
+  // 7. Floating Toast overlay must render in the bottom-right quadrant, never at (0,0)
+  await app.press("reload-project-btn");
+  await app.waitUntil(() => app.shows("toast-stack-box"), { timeout: 3000 });
+  const toastBox = app.layout("toast-stack-box");
+  expect(toastBox).not.toBeNull();
+  expect(toastBox!.x).toBeGreaterThan(700);
+  expect(toastBox!.y).toBeGreaterThan(500);
+});

@@ -106,10 +106,10 @@ export function FrameTimeline(props: FrameTimelineProps) {
 
       <ResizablePanelGroup
         axis="horizontal"
-        class="flex-1 border border-border rounded-md overflow-hidden"
+        class="flex-1 min-h-0 border border-border rounded-md overflow-hidden"
         handleClass="bg-border group-hover:bg-primary"
       >
-        <ResizablePanel size={520} minSize={240} class="flex-1 bg-card">
+        <ResizablePanel size={480} minSize={240} class="flex-col min-w-0 min-h-0 overflow-hidden bg-card">
           <DataTable
             class="flex-1"
             rowHeight={28}
@@ -120,7 +120,7 @@ export function FrameTimeline(props: FrameTimelineProps) {
               { key: "seq", title: "#", width: 52, align: "center" },
               { key: "dir", title: "方向", width: 68 },
               { key: "channel", title: "通道 / 事件", width: 148 },
-              { key: "delta", title: "间隔", width: 72, align: "end" },
+              { key: "delta", title: "间隔", width: 76, align: "center" },
               { key: "summary", title: "载荷摘要", width: 260, grow: 1 },
             ]}
             data={tableRows()}
@@ -139,7 +139,7 @@ export function FrameTimeline(props: FrameTimelineProps) {
           />
         </ResizablePanel>
 
-        <ResizablePanel size={360} minSize={220} class="flex-1 flex-col bg-card p-2 gap-1.5">
+        <ResizablePanel minSize={220} class="flex-col min-w-0 min-h-0 overflow-hidden bg-card p-2 gap-1.5">
           <View class="flex-row items-center justify-between">
             <Text class="text-xs font-semibold text-foreground">
               {selectedFrame()
@@ -165,6 +165,7 @@ export function FrameTimeline(props: FrameTimelineProps) {
             value={formattedPayload}
             language={() => (formatMode() === "json" ? "json" : "text")}
             readOnly={true}
+            placeholder="选择左侧消息帧查看格式化载荷 (JSON / TEXT / HEX / BASE64)..."
             showToolbar={false}
           />
         </ResizablePanel>

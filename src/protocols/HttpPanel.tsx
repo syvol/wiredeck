@@ -7,14 +7,15 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import {
   Button,
+  Checkbox,
   Input,
   ResizablePanel,
   ResizablePanelGroup,
-  Select,
   Tab,
   Tabs,
 } from "nsh/base";
 import { WorkspaceApi, type KvParam, type UnaryResult } from "wiredeck-native";
+import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
 import {
@@ -34,7 +35,19 @@ export interface HttpPanelProps {
   showDocMeta: () => boolean;
 }
 
-const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+const HTTP_METHODS: { value: string; color: string }[] = [
+  { value: "GET", color: "#22c55e" },
+  { value: "POST", color: "#f59e0b" },
+  { value: "PUT", color: "#3b82f6" },
+  { value: "PATCH", color: "#8b5cf6" },
+  { value: "DELETE", color: "#ef4444" },
+  { value: "HEAD", color: "#64748b" },
+  { value: "OPTIONS", color: "#64748b" },
+];
+
+function methodColor(m: string): string {
+  return HTTP_METHODS.find((x) => x.value === m.toUpperCase())?.color ?? "#3b82f6";
+}
 
 export function HttpPanel(props: HttpPanelProps) {
   const reqSubTab = signal<"query" | "headers" | "body" | "auth" | "pipeline" | "scripts">("body");
@@ -49,7 +62,8 @@ export function HttpPanel(props: HttpPanelProps) {
     const services = activeEnvironment()?.services ?? { default: "http://127.0.0.1:8080" };
     return Object.entries(services).map(([k, url]) => ({
       value: k,
-      title: `${k} (${url})`,
+      title: k,
+      subtitle: url,
     }));
   });
 
@@ -119,46 +133,52 @@ export function HttpPanel(props: HttpPanelProps) {
   return (
     <View class="flex-1 flex-col gap-2 overflow-hidden">
       {/* Request URL & Send Bar */}
-      <View class="flex-row items-center gap-1.5">
-        <Select
+      <View class="flex-row items-center gap-1.5 min-w-0">
+        <AppSelect
           value={props.tab().endpoint.method || "GET"}
-          items={HTTP_METHODS.map((m) => ({ value: m, title: m }))}
-          onChange={(e) => {
-            if (e.value) {
-              updateTabDraft(props.tab().id, (ep) => ({ ...ep, method: e.value ?? "GET" }));
+          options={HTTP_METHODS.map((m) => ({
+            value: m.value,
+            title: m.value,
+            badgeColor: m.color,
+          }))}
+          onChange={(val) => {
+            if (val) {
+              updateTabDraft(props.tab().id, (ep) => ({ ...ep, method: val }));
             }
           }}
+          popupClass="min-w-32"
           trigger={
-            <View class="h-8 w-20 px-2 flex-row items-center justify-between rounded bg-card border border-border">
-              <Text class="text-xs font-bold font-mono text-primary">
+            <View class="h-8 w-20 px-2.5 flex-row items-center justify-between rounded bg-card hover:bg-accent border border-input shrink-0">
+              <Text
+                style={{ color: methodColor(props.tab().endpoint.method || "GET") }}
+                class="text-xs font-bold font-mono"
+              >
                 {props.tab().endpoint.method || "GET"}
               </Text>
-              <Text class="text-[10px] text-muted-foreground">▾</Text>
+              <Text class="text-xs text-muted-foreground">▾</Text>
             </View>
           }
-          popupClass="bg-popover border border-border rounded-md shadow-md py-1"
-          itemClass="px-3 py-1 text-xs font-mono text-popover-foreground focus:bg-accent"
         />
 
         <If when={serviceOptions().length > 0}>
-          <Select
+          <AppSelect
+            testID="http-service-select"
             value={props.tab().endpoint.service || "default"}
-            items={serviceOptions()}
-            onChange={(e) => {
-              if (e.value) {
-                updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: e.value ?? "default" }));
+            options={serviceOptions()}
+            onChange={(val) => {
+              if (val) {
+                updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: val }));
               }
             }}
+            popupClass="min-w-80"
             trigger={
-              <View class="h-8 px-2 flex-row items-center gap-1 rounded bg-secondary border border-border">
+              <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-secondary hover:bg-accent border border-border shrink-0">
                 <Text class="text-[11px] font-mono text-secondary-foreground">
                   {props.tab().endpoint.service || "default"}
                 </Text>
-                <Text class="text-[10px] text-muted-foreground">▾</Text>
+                <Text class="text-xs text-muted-foreground">▾</Text>
               </View>
             }
-            popupClass="bg-popover border border-border rounded-md shadow-md py-1 min-w-64"
-            itemClass="px-2.5 py-1.5 text-xs font-mono text-popover-foreground focus:bg-accent"
           />
         </If>
 
@@ -191,11 +211,11 @@ export function HttpPanel(props: HttpPanelProps) {
       </View>
 
       {/* Live Resolved Multi-Service URL Preview */}
-      <View class="flex-row items-center justify-between px-2 py-0.5 rounded bg-muted/40 border border-border/60">
-        <Text testID="resolved-url-preview" class="text-[11px] font-mono text-muted-foreground flex-1 line-clamp-1">
+      <View class="flex-row items-center justify-between gap-2 px-2 py-0.5 rounded bg-muted/40 border border-border/60 min-w-0">
+        <Text testID="resolved-url-preview" class="text-[11px] font-mono text-muted-foreground flex-1 min-w-0 line-clamp-1">
           → {props.tab().resolvedUrl}
         </Text>
-        <Text class="text-[10px] font-mono text-muted-foreground">
+        <Text class="text-[10px] font-mono text-muted-foreground shrink-0">
           {activeEnvironment()?.network?.insecureTls ? "TLS: skip-verify" : "TLS: strict"} ·{" "}
           proxy: {activeEnvironment()?.network?.proxy || "direct"}
         </Text>
@@ -204,11 +224,11 @@ export function HttpPanel(props: HttpPanelProps) {
       {/* Main Vertical Split: Request Editor (Top) + Response & Contract Inspector (Bottom) */}
       <ResizablePanelGroup
         axis="vertical"
-        class="flex-1"
+        class="flex-1 min-h-0"
         handleClass="bg-border group-hover:bg-primary"
       >
         {/* Top Panel: Request Builder */}
-        <ResizablePanel size={300} minSize={150} class="flex-1 flex-col gap-1.5 pb-1.5">
+        <ResizablePanel size={300} minSize={150} class="flex-col min-h-0 overflow-hidden gap-1.5 pb-1.5">
           <Tabs orientation="horizontal" class="flex-row items-center gap-1 border-b border-border pb-1">
             {(
               [
@@ -357,84 +377,157 @@ export function HttpPanel(props: HttpPanelProps) {
           </If>
 
           <If when={reqSubTab() === "auth"}>
-            <View class="flex-1 p-3 bg-card border border-border rounded-md gap-2.5">
-              <View class="flex-row items-center gap-2">
-                <Text class="text-xs font-medium text-foreground w-24">鉴权类型</Text>
-                <Select
-                  value={props.tab().endpoint.auth?.authType || "inherit"}
-                  items={[
-                    { value: "inherit", title: "Inherit (继承目录 / 项目鉴权)" },
-                    { value: "none", title: "No Auth" },
-                    { value: "bearer", title: "Bearer Token" },
-                    { value: "basic", title: "Basic Auth" },
-                    { value: "apiKey", title: "API Key" },
-                  ]}
-                  onChange={(e) => {
-                    if (e.value) {
-                      updateTabDraft(props.tab().id, (ep) => ({
-                        ...ep,
-                        auth: { ...(ep.auth ?? {}), authType: e.value ?? "inherit" },
-                      }));
+            <Scroll class="flex-1 p-3 bg-card border border-border rounded-md">
+              <View class="gap-3">
+                <View class="flex-row items-center gap-2">
+                  <Text class="text-xs font-medium text-foreground w-24 shrink-0">鉴权类型</Text>
+                  <AppSelect
+                    value={props.tab().endpoint.auth?.authType || "inherit"}
+                    options={[
+                      { value: "inherit", title: "Inherit", subtitle: "继承目录 / 项目鉴权" },
+                      { value: "none", title: "No Auth", subtitle: "不使用鉴权" },
+                      { value: "bearer", title: "Bearer Token", subtitle: "Authorization: Bearer" },
+                      { value: "basic", title: "Basic Auth", subtitle: "Username & Password" },
+                      { value: "apiKey", title: "API Key", subtitle: "Header / Query 注入" },
+                    ]}
+                    onChange={(val) => {
+                      if (val) {
+                        updateTabDraft(props.tab().id, (ep) => ({
+                          ...ep,
+                          auth: { ...(ep.auth ?? {}), authType: val },
+                        }));
+                      }
+                    }}
+                    popupClass="min-w-72"
+                    trigger={
+                      <View class="h-8 px-3 flex-row items-center justify-between w-64 bg-background hover:bg-accent/50 border border-input rounded">
+                        <Text class="text-xs text-foreground">
+                          {props.tab().endpoint.auth?.authType || "inherit"}
+                        </Text>
+                        <Text class="text-xs text-muted-foreground">▾</Text>
+                      </View>
                     }
-                  }}
-                  trigger={
-                    <View class="h-8 px-3 flex-row items-center justify-between w-64 bg-background border border-border rounded">
-                      <Text class="text-xs text-foreground">
-                        {props.tab().endpoint.auth?.authType || "inherit"}
-                      </Text>
-                      <Text class="text-[10px] text-muted-foreground">▾</Text>
-                    </View>
+                  />
+                </View>
+
+                <If when={(props.tab().endpoint.auth?.authType || "inherit") === "inherit"}>
+                  <Text class="text-xs text-muted-foreground pl-26">
+                    当前接口自动继承所属目录 (_folder.yaml) 或项目 (project.yaml) 的公共鉴权配置。
+                  </Text>
+                </If>
+
+                <If when={props.tab().endpoint.auth?.authType === "bearer"}>
+                  <View class="flex-row items-center gap-2">
+                    <Text class="text-xs text-muted-foreground w-24 shrink-0">Token</Text>
+                    <Input
+                      value={props.tab().endpoint.auth?.token ?? ""}
+                      placeholder="{{access_token}}"
+                      onChange={(e) =>
+                        updateTabDraft(props.tab().id, (ep) => ({
+                          ...ep,
+                          auth: { ...(ep.auth ?? {}), token: e.value },
+                        }))
+                      }
+                      class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
+                    />
+                  </View>
+                </If>
+
+                <If when={props.tab().endpoint.auth?.authType === "basic"}>
+                  <View class="flex-row items-center gap-2">
+                    <Text class="text-xs text-muted-foreground w-24 shrink-0">凭据</Text>
+                    <Input
+                      value={props.tab().endpoint.auth?.username ?? ""}
+                      placeholder="Username"
+                      onChange={(e) =>
+                        updateTabDraft(props.tab().id, (ep) => ({
+                          ...ep,
+                          auth: { ...(ep.auth ?? {}), username: e.value },
+                        }))
+                      }
+                      class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
+                    />
+                    <Input
+                      value={props.tab().endpoint.auth?.password ?? ""}
+                      placeholder="Password"
+                      masked={true}
+                      onChange={(e) =>
+                        updateTabDraft(props.tab().id, (ep) => ({
+                          ...ep,
+                          auth: { ...(ep.auth ?? {}), password: e.value },
+                        }))
+                      }
+                      class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
+                    />
+                  </View>
+                </If>
+
+                <If
+                  when={
+                    props.tab().endpoint.auth?.authType === "apiKey" ||
+                    props.tab().endpoint.auth?.authType === "apikey"
                   }
-                  popupClass="bg-popover border border-border rounded-md shadow-md py-1"
-                  itemClass="px-3 py-1.5 text-xs text-popover-foreground focus:bg-accent"
-                />
+                >
+                  <View class="gap-2">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-xs text-muted-foreground w-24 shrink-0">Key 名称</Text>
+                      <Input
+                        value={props.tab().endpoint.auth?.apiKeyName ?? ""}
+                        placeholder="X-API-Key"
+                        onChange={(e) =>
+                          updateTabDraft(props.tab().id, (ep) => ({
+                            ...ep,
+                            auth: { ...(ep.auth ?? {}), apiKeyName: e.value },
+                          }))
+                        }
+                        class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
+                      />
+                    </View>
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-xs text-muted-foreground w-24 shrink-0">Key 值</Text>
+                      <Input
+                        value={props.tab().endpoint.auth?.apiKeyValue ?? ""}
+                        placeholder="{{API_KEY}}"
+                        onChange={(e) =>
+                          updateTabDraft(props.tab().id, (ep) => ({
+                            ...ep,
+                            auth: { ...(ep.auth ?? {}), apiKeyValue: e.value },
+                          }))
+                        }
+                        class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
+                      />
+                    </View>
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-xs text-muted-foreground w-24 shrink-0">注入位置</Text>
+                      <AppSelect
+                        value={props.tab().endpoint.auth?.apiKeyIn || "header"}
+                        options={[
+                          { value: "header", title: "Header", subtitle: "请求头" },
+                          { value: "query", title: "Query", subtitle: "URL 查询参数" },
+                        ]}
+                        onChange={(val) => {
+                          if (val) {
+                            updateTabDraft(props.tab().id, (ep) => ({
+                              ...ep,
+                              auth: { ...(ep.auth ?? {}), apiKeyIn: val },
+                            }));
+                          }
+                        }}
+                        popupClass="min-w-44"
+                        trigger={
+                          <View class="h-8 px-3 flex-row items-center justify-between w-40 bg-background hover:bg-accent/50 border border-input rounded">
+                            <Text class="text-xs font-mono text-foreground">
+                              {props.tab().endpoint.auth?.apiKeyIn || "header"}
+                            </Text>
+                            <Text class="text-xs text-muted-foreground">▾</Text>
+                          </View>
+                        }
+                      />
+                    </View>
+                  </View>
+                </If>
               </View>
-
-              <If when={props.tab().endpoint.auth?.authType === "bearer"}>
-                <View class="flex-row items-center gap-2">
-                  <Text class="text-xs text-muted-foreground w-24">Token</Text>
-                  <Input
-                    value={props.tab().endpoint.auth?.token ?? ""}
-                    placeholder="{{access_token}}"
-                    onChange={(e) =>
-                      updateTabDraft(props.tab().id, (ep) => ({
-                        ...ep,
-                        auth: { ...(ep.auth ?? {}), token: e.value },
-                      }))
-                    }
-                    class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
-                  />
-                </View>
-              </If>
-
-              <If when={props.tab().endpoint.auth?.authType === "basic"}>
-                <View class="flex-row items-center gap-2">
-                  <Input
-                    value={props.tab().endpoint.auth?.username ?? ""}
-                    placeholder="Username"
-                    onChange={(e) =>
-                      updateTabDraft(props.tab().id, (ep) => ({
-                        ...ep,
-                        auth: { ...(ep.auth ?? {}), username: e.value },
-                      }))
-                    }
-                    class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
-                  />
-                  <Input
-                    value={props.tab().endpoint.auth?.password ?? ""}
-                    placeholder="Password"
-                    masked={true}
-                    onChange={(e) =>
-                      updateTabDraft(props.tab().id, (ep) => ({
-                        ...ep,
-                        auth: { ...(ep.auth ?? {}), password: e.value },
-                      }))
-                    }
-                    class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
-                  />
-                </View>
-              </If>
-            </View>
+            </Scroll>
           </If>
 
           <If when={reqSubTab() === "pipeline"}>
@@ -476,11 +569,37 @@ export function HttpPanel(props: HttpPanelProps) {
                               return { ...ep, pipeline: { ...(ep.pipeline ?? {}), extract: list } };
                             })
                           }
-                          class="w-36 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                          class="w-32 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
+                        />
+                        <AppSelect
+                          value={rule().source || "body.jsonpath"}
+                          options={[
+                            { value: "body.jsonpath", title: "JSONPath", subtitle: "响应体 JSON" },
+                            { value: "header", title: "Header", subtitle: "响应头字段" },
+                            { value: "status", title: "Status", subtitle: "状态码" },
+                          ]}
+                          onChange={(val) => {
+                            if (val) {
+                              updateTabDraft(props.tab().id, (ep) => {
+                                const list = [...(ep.pipeline?.extract ?? [])];
+                                list[idx()] = { ...list[idx()], source: val };
+                                return { ...ep, pipeline: { ...(ep.pipeline ?? {}), extract: list } };
+                              });
+                            }
+                          }}
+                          popupClass="min-w-44"
+                          trigger={
+                            <View class="h-7 px-2 flex-row items-center gap-1 rounded bg-secondary hover:bg-accent border border-border shrink-0">
+                              <Text class="text-[11px] font-mono text-secondary-foreground">
+                                {rule().source || "body.jsonpath"}
+                              </Text>
+                              <Text class="text-[10px] text-muted-foreground">▾</Text>
+                            </View>
+                          }
                         />
                         <Input
                           value={rule().expr ?? ""}
-                          placeholder="$.order_id"
+                          placeholder="$.order_id 或 X-Request-Id"
                           onChange={(e) =>
                             updateTabDraft(props.tab().id, (ep) => {
                               const list = [...(ep.pipeline?.extract ?? [])];
@@ -488,8 +607,22 @@ export function HttpPanel(props: HttpPanelProps) {
                               return { ...ep, pipeline: { ...(ep.pipeline ?? {}), extract: list } };
                             })
                           }
-                          class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                          class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                         />
+                        <Button
+                          onPress={() =>
+                            updateTabDraft(props.tab().id, (ep) => ({
+                              ...ep,
+                              pipeline: {
+                                ...(ep.pipeline ?? {}),
+                                extract: (ep.pipeline?.extract ?? []).filter((_, i) => i !== idx()),
+                              },
+                            }))
+                          }
+                          class="size-7 rounded hover:bg-destructive/15 items-center justify-center shrink-0"
+                        >
+                          <Text class="text-xs text-muted-foreground">×</Text>
+                        </Button>
                       </View>
                     )}
                   </Each>
@@ -521,6 +654,23 @@ export function HttpPanel(props: HttpPanelProps) {
                   <Each of={props.tab().endpoint.pipeline?.assertions ?? []} key="index">
                     {(rule, idx) => (
                       <View class="flex-row items-center gap-1.5">
+                        <Checkbox
+                          checked={rule().enabled ?? true}
+                          onChange={(e) =>
+                            updateTabDraft(props.tab().id, (ep) => {
+                              const list = [...(ep.pipeline?.assertions ?? [])];
+                              list[idx()] = { ...list[idx()], enabled: e.checked };
+                              return { ...ep, pipeline: { ...(ep.pipeline ?? {}), assertions: list } };
+                            })
+                          }
+                          class="items-center justify-center shrink-0"
+                          indicatorClass="size-4 rounded border border-input bg-background checked:bg-primary items-center justify-center"
+                          indicator={
+                            <If when={rule().enabled ?? true}>
+                              <Text class="text-[10px] text-primary-foreground">✓</Text>
+                            </If>
+                          }
+                        />
                         <Input
                           value={rule().name ?? ""}
                           placeholder="断言名称"
@@ -531,7 +681,7 @@ export function HttpPanel(props: HttpPanelProps) {
                               return { ...ep, pipeline: { ...(ep.pipeline ?? {}), assertions: list } };
                             })
                           }
-                          class="w-40 h-7 px-2 text-xs bg-background text-foreground border border-border rounded"
+                          class="w-36 h-7 px-2 text-xs bg-background text-foreground border border-input rounded"
                         />
                         <Input
                           value={rule().expr ?? ""}
@@ -543,8 +693,24 @@ export function HttpPanel(props: HttpPanelProps) {
                               return { ...ep, pipeline: { ...(ep.pipeline ?? {}), assertions: list } };
                             })
                           }
-                          class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                          class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                         />
+                        <Button
+                          onPress={() =>
+                            updateTabDraft(props.tab().id, (ep) => ({
+                              ...ep,
+                              pipeline: {
+                                ...(ep.pipeline ?? {}),
+                                assertions: (ep.pipeline?.assertions ?? []).filter(
+                                  (_, i) => i !== idx(),
+                                ),
+                              },
+                            }))
+                          }
+                          class="size-7 rounded hover:bg-destructive/15 items-center justify-center shrink-0"
+                        >
+                          <Text class="text-xs text-muted-foreground">×</Text>
+                        </Button>
                       </View>
                     )}
                   </Each>
@@ -584,7 +750,7 @@ export function HttpPanel(props: HttpPanelProps) {
         </ResizablePanel>
 
         {/* Bottom Panel: Response + 5-Stage Timing Waterfall + Contract Drift */}
-        <ResizablePanel size={320} minSize={150} class="flex-1 flex-col gap-1.5 pt-1.5">
+        <ResizablePanel minSize={150} class="flex-col min-h-0 overflow-hidden gap-1.5 pt-1.5">
           <If
             when={response()}
             else={
@@ -601,7 +767,7 @@ export function HttpPanel(props: HttpPanelProps) {
             {(res) => (
               <View class="flex-1 flex-col gap-1.5 overflow-hidden">
                 {/* Response Status & Metrics Strip */}
-                <View class="flex-row items-center justify-between px-2.5 py-1.5 rounded bg-card border border-border">
+                <View class="flex-row items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded bg-card border border-border">
                   <View class="flex-row items-center gap-2.5">
                     <View
                       class={
@@ -634,7 +800,7 @@ export function HttpPanel(props: HttpPanelProps) {
                         onPress={openContractDiff}
                         class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/50"
                       >
-                        <Text class="text-[11px] font-medium text-amber-500">
+                        <Text class="text-[11px] font-medium text-amber-600 dark:text-amber-400">
                           ⚠️ 契约偏离 ({(res().contractDrift ?? []).length}) · 查看 Diff
                         </Text>
                       </Button>

@@ -3,8 +3,9 @@
 //! interactive edit toggle, multi-language codegen, and 1-click jump to Debug mode.
 
 import { Clipboard, computed, Scroll, signal, Text, View } from "nsh";
-import { Button, Input, Select, Tab, Tabs, TextView } from "nsh/base";
+import { Button, Input, Tab, Tabs, TextView } from "nsh/base";
 import { InteropApi, type EndpointStatus } from "wiredeck-native";
+import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { protocolBadgeStyle } from "../shell/Sidebar";
 import {
@@ -33,6 +34,7 @@ const CODEGEN_LANGS = [
 export function DocStudioView(props: DocStudioViewProps) {
   const editing = signal(false);
   const codeLang = signal<string>("curl");
+  const isSplitCompact = computed(() => props.tab().mode === "split");
 
   const badge = computed(() =>
     protocolBadgeStyle(props.tab().endpoint.kind, props.tab().endpoint.method),
@@ -58,8 +60,8 @@ export function DocStudioView(props: DocStudioViewProps) {
     <Scroll testID="doc-studio-view" class="flex-1 bg-card border border-border rounded-md">
       <View class="p-4 gap-4">
         {/* Header: Title + Status + Actions */}
-        <View class="flex-row items-start justify-between gap-3 border-b border-border pb-3">
-          <View class="flex-1 gap-1.5">
+        <View class="flex-row items-start justify-between gap-3 border-b border-border pb-3 flex-wrap">
+          <View class="flex-1 min-w-52 gap-1.5">
             <View class="flex-row items-center gap-2 flex-wrap">
               <View
                 style={{
@@ -93,32 +95,32 @@ export function DocStudioView(props: DocStudioViewProps) {
                 />
               </If>
 
-              <Select
+              <AppSelect
                 value={props.tab().endpoint.status || "developing"}
-                items={[
-                  { value: "designing", title: "设计中 (Designing)" },
-                  { value: "developing", title: "开发中 (Developing)" },
-                  { value: "released", title: "已发布 (Released)" },
-                  { value: "deprecated", title: "已废弃 (Deprecated)" },
+                options={[
+                  { value: "designing", title: "设计中", subtitle: "designing" },
+                  { value: "developing", title: "开发中", subtitle: "developing" },
+                  { value: "released", title: "已发布", subtitle: "released" },
+                  { value: "deprecated", title: "已废弃", subtitle: "deprecated" },
                 ]}
-                onChange={(e) => {
-                  if (e.value) {
+                onChange={(val) => {
+                  if (val) {
                     updateTabDraft(
                       props.tab().id,
-                      (ep) => ({ ...ep, status: e.value as EndpointStatus }),
+                      (ep) => ({ ...ep, status: val as EndpointStatus }),
                       true,
                     );
                   }
                 }}
+                popupClass="min-w-48"
                 trigger={
-                  <View class="px-2 py-0.5 rounded bg-secondary border border-border">
+                  <View class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border flex-row items-center gap-1">
                     <Text class="text-[11px] font-medium text-secondary-foreground">
-                      {props.tab().endpoint.status || "developing"} ▾
+                      {props.tab().endpoint.status || "developing"}
                     </Text>
+                    <Text class="text-[10px] text-muted-foreground">▾</Text>
                   </View>
                 }
-                popupClass="bg-popover border border-border rounded-md shadow-md py-1"
-                itemClass="px-2.5 py-1 text-xs text-popover-foreground focus:bg-accent"
               />
             </View>
 
@@ -193,43 +195,90 @@ export function DocStudioView(props: DocStudioViewProps) {
               请求参数与 Header 规范
             </Text>
             <View class="border border-border rounded-md overflow-hidden">
-              <View class="flex-row bg-muted/60 px-3 py-1.5 border-b border-border gap-2">
-                <Text class="w-36 text-[11px] font-semibold text-muted-foreground">参数名</Text>
-                <Text class="w-20 text-[11px] font-semibold text-muted-foreground">位置</Text>
-                <Text class="w-24 text-[11px] font-semibold text-muted-foreground">类型 / 必填</Text>
-                <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">说明与枚举</Text>
-              </View>
-              <Each
-                of={[
-                  ...(props.tab().endpoint.headers ?? []).map((h) => ({ ...h, loc: "Header" })),
-                  ...(props.tab().endpoint.query ?? []).map((q) => ({
-                    ...q,
-                    loc: props.tab().endpoint.kind === "aisse" ? "Prompt Var" : "Query",
-                  })),
-                ]}
-                key="index"
-              >
-                {(p) => (
-                  <View class="flex-row px-3 py-1.5 border-b border-border/50 gap-2 items-center">
-                    <Text class="w-36 text-xs font-mono font-semibold text-foreground">
-                      {p().key}
-                    </Text>
-                    <Text class="w-20 text-[11px] font-mono text-muted-foreground">
-                      {p().loc}
-                    </Text>
-                    <Text class="w-24 text-[11px] font-mono text-foreground">
-                      {p().paramType || "string"}
-                      {p().required ? " *" : ""}
-                    </Text>
-                    <Text class="flex-1 text-xs text-muted-foreground">
-                      {p().description || "-"}
-                      {(p().enumValues ?? []).length > 0
-                        ? ` [${(p().enumValues ?? []).join(" | ")}]`
-                        : ""}
-                    </Text>
+              <If
+                when={isSplitCompact()}
+                else={
+                  <View>
+                    <View class="flex-row bg-muted/60 px-3 py-1.5 border-b border-border gap-2">
+                      <Text class="w-36 text-[11px] font-semibold text-muted-foreground shrink-0">参数名</Text>
+                      <Text class="w-16 text-[11px] font-semibold text-muted-foreground shrink-0">位置</Text>
+                      <Text class="w-24 text-[11px] font-semibold text-muted-foreground shrink-0">类型 / 必填</Text>
+                      <Text class="flex-1 min-w-0 text-[11px] font-semibold text-muted-foreground">说明与枚举</Text>
+                    </View>
+                    <Each
+                      of={[
+                        ...(props.tab().endpoint.headers ?? []).map((h) => ({ ...h, loc: "Header" })),
+                        ...(props.tab().endpoint.query ?? []).map((q) => ({
+                          ...q,
+                          loc: props.tab().endpoint.kind === "aisse" ? "Prompt Var" : "Query",
+                        })),
+                      ]}
+                      key="index"
+                    >
+                      {(p) => (
+                        <View class="flex-row px-3 py-1.5 border-b border-border/50 gap-2 items-center">
+                          <Text class="w-36 text-xs font-mono font-semibold text-foreground shrink-0">
+                            {p().key}
+                          </Text>
+                          <Text class="w-16 text-[11px] font-mono text-muted-foreground shrink-0">
+                            {p().loc}
+                          </Text>
+                          <Text class="w-24 text-[11px] font-mono text-foreground shrink-0">
+                            {p().paramType || "string"}
+                            {p().required ? " *" : ""}
+                          </Text>
+                          <Text class="flex-1 min-w-0 text-xs text-muted-foreground">
+                            {p().description || "-"}
+                            {(p().enumValues ?? []).length > 0
+                              ? ` [${(p().enumValues ?? []).join(" | ")}]`
+                              : ""}
+                          </Text>
+                        </View>
+                      )}
+                    </Each>
                   </View>
-                )}
-              </Each>
+                }
+              >
+                <View>
+                  <Each
+                    of={[
+                      ...(props.tab().endpoint.headers ?? []).map((h) => ({ ...h, loc: "Header" })),
+                      ...(props.tab().endpoint.query ?? []).map((q) => ({
+                        ...q,
+                        loc: props.tab().endpoint.kind === "aisse" ? "Prompt Var" : "Query",
+                      })),
+                    ]}
+                    key="index"
+                  >
+                    {(p) => (
+                      <View class="px-3 py-2 border-b border-border/50 gap-1">
+                        <View class="flex-row items-center justify-between gap-2 min-w-0">
+                          <Text class="text-xs font-mono font-semibold text-foreground flex-1 min-w-0 line-clamp-1">
+                            {p().key}
+                          </Text>
+                          <View class="flex-row items-center gap-1.5 shrink-0">
+                            <View class="px-1.5 py-0.5 rounded bg-muted border border-border">
+                              <Text class="text-[10px] font-mono text-muted-foreground">
+                                {p().loc}
+                              </Text>
+                            </View>
+                            <Text class="text-[11px] font-mono text-foreground">
+                              {p().paramType || "string"}
+                              {p().required ? " *" : ""}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text class="text-xs text-muted-foreground">
+                          {p().description || "-"}
+                          {(p().enumValues ?? []).length > 0
+                            ? ` [${(p().enumValues ?? []).join(" | ")}]`
+                            : ""}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
             </View>
           </View>
         </If>
@@ -244,7 +293,7 @@ export function DocStudioView(props: DocStudioViewProps) {
               {(ev) => (
                 <View class="p-2.5 rounded-md bg-background border border-border gap-1">
                   <View class="flex-row items-center gap-2">
-                    <Text class="text-xs font-bold font-mono text-sky-400">
+                    <Text class="text-xs font-bold font-mono text-sky-600 dark:text-sky-400">
                       {ev().direction === "receive" ? "↙ 服务端推送" : "↗ 客户端发送"}
                     </Text>
                     <Text class="text-xs font-semibold text-foreground">{ev().name}</Text>
@@ -275,7 +324,7 @@ export function DocStudioView(props: DocStudioViewProps) {
             <Each of={props.tab().endpoint.mcpToolsSnapshot ?? []} key={(t) => t.name ?? ""}>
               {(tool) => (
                 <View class="p-2.5 rounded-md bg-background border border-border gap-1">
-                  <Text class="text-xs font-bold font-mono text-pink-400">{tool().name}</Text>
+                  <Text class="text-xs font-bold font-mono text-pink-600 dark:text-pink-400">{tool().name}</Text>
                   <Text class="text-xs text-muted-foreground">{tool().description}</Text>
                   <Text class="text-[11px] font-mono text-foreground bg-muted/40 p-2 rounded">
                     {tool().inputSchemaJson}
@@ -295,7 +344,7 @@ export function DocStudioView(props: DocStudioViewProps) {
             <Each of={props.tab().grpcServices} key={(s) => s.fullName ?? ""}>
               {(svc) => (
                 <View class="p-2.5 rounded-md bg-background border border-border gap-1.5">
-                  <Text class="text-xs font-bold font-mono text-cyan-400">{svc().fullName}</Text>
+                  <Text class="text-xs font-bold font-mono text-cyan-600 dark:text-cyan-400">{svc().fullName}</Text>
                   <If when={Boolean(svc().docComment)}>
                     <Text class="text-xs text-muted-foreground">{svc().docComment}</Text>
                   </If>

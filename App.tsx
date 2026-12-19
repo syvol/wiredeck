@@ -95,7 +95,7 @@ function WiredeckApp() {
           },
           {
             label: "重新扫描磁盘 YAML (Git 同步)",
-            shortcut: "mod+r",
+            shortcut: "mod+shift+r",
             onSelect: () => void checkExternalProjectChanges(true),
           },
           { type: "separator" },
@@ -213,7 +213,7 @@ function WiredeckApp() {
     "mod+shift+n": () => newEndpointModalOpen.set(true),
     "mod+e": () => envModalOpen.update((v) => !v),
     "mod+d": () => openResponseDiffWithHistory(),
-    "mod+r": () => void checkExternalProjectChanges(true),
+    "mod+shift+r": () => void checkExternalProjectChanges(true),
     "mod+j": () => bottomDrawerOpen.update((v) => !v),
     "mod+\\": () => toggleSplitRightTab(),
   });
@@ -226,13 +226,19 @@ function WiredeckApp() {
       {/* Main Split Workspace: Left Explorer + Right Multi-Tab Workbench */}
       <ResizablePanelGroup
         axis="horizontal"
-        class="flex-1 overflow-hidden"
+        class="flex-1 min-h-0 overflow-hidden"
         handleClass="bg-border group-hover:bg-primary"
       >
-        <ResizablePanel size={272} minSize={200} maxSize={420} fixed={true} class="flex-col">
+        <ResizablePanel
+          size={272}
+          minSize={210}
+          maxSize={420}
+          fixed={true}
+          class="flex-col min-w-0 min-h-0 overflow-hidden"
+        >
           <AppSidebar />
         </ResizablePanel>
-        <ResizablePanel minSize={480} class="flex-1 flex-col overflow-hidden">
+        <ResizablePanel minSize={480} class="flex-col min-w-0 min-h-0 overflow-hidden">
           <MainWorkbench />
         </ResizablePanel>
       </ResizablePanelGroup>
@@ -248,26 +254,30 @@ function WiredeckApp() {
       <ImportExportModal />
       <NewEndpointModal />
 
-      {/* Floating Toast Stack */}
+      {/* Floating Toast Stack (anchored bottom-right above status bar, never at origin) */}
       <If when={toasts().length > 0}>
-        <Overlay class="pointer-events-none justify-end items-end p-4">
-          <View class="gap-1.5 w-80">
+        <Overlay class="inset-0 pointer-events-none justify-end items-end px-4 pb-10">
+          <View testID="toast-stack-box" class="gap-2 w-80">
             <Each of={toasts()} key={(t) => t.id}>
               {(toast) => (
                 <View
                   class={
                     toast().kind === "error"
-                      ? "px-3 py-2 rounded-md bg-destructive border border-destructive shadow-lg"
+                      ? "px-3 py-2.5 rounded-lg bg-destructive border border-destructive shadow-xl flex-row items-center gap-2"
                       : toast().kind === "warn"
-                        ? "px-3 py-2 rounded-md bg-amber-600 border border-amber-500 shadow-lg"
-                        : "px-3 py-2 rounded-md bg-popover border border-border shadow-lg"
+                        ? "px-3 py-2.5 rounded-lg bg-amber-600 border border-amber-500 shadow-xl flex-row items-center gap-2"
+                        : toast().kind === "success"
+                          ? "px-3 py-2.5 rounded-lg bg-popover border border-emerald-500/60 shadow-xl flex-row items-center gap-2"
+                          : "px-3 py-2.5 rounded-lg bg-popover border border-primary/50 shadow-xl flex-row items-center gap-2"
                   }
                 >
                   <Text
                     class={
                       toast().kind === "error" || toast().kind === "warn"
-                        ? "text-xs font-medium text-white"
-                        : "text-xs font-medium text-popover-foreground"
+                        ? "text-xs font-medium text-white flex-1"
+                        : toast().kind === "success"
+                          ? "text-xs font-medium text-emerald-600 dark:text-emerald-400 flex-1"
+                          : "text-xs font-medium text-popover-foreground flex-1"
                     }
                   >
                     {toast().title}

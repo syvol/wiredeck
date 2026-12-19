@@ -398,7 +398,7 @@ pub fn resolve_effective_headers_and_auth(
                 );
             }
         }
-        "apiKey" => {
+        "apiKey" | "apikey" | "api_key" => {
             let k = interpolate(&auth.api_key_name, vars);
             let v = interpolate(&auth.api_key_value, vars);
             if !k.is_empty() {

@@ -10,25 +10,31 @@ export function DiffModal() {
 
   return (
     <Dialog
-      testID="diff-modal-dialog"
       open={diffModal().open}
+      animation="fade"
       onOpenChange={(e) => {
         if (!e.open) diffModal.update((m) => ({ ...m, open: false }));
       }}
-      backdropClass="bg-black/60 items-center justify-center p-6"
-      class="w-[960px] max-w-[95%] h-[640px] max-h-[90%] bg-card border border-border rounded-lg shadow-2xl flex-col overflow-hidden"
+      backdropClass="bg-black/60"
+      class="w-full h-full items-center justify-center p-12"
+      style={{ pointerEvents: "box-none" }}
     >
-      <View class="px-4 py-2.5 border-b border-border bg-sidebar flex-row items-center justify-between">
-        <View class="gap-0.5">
-          <Text class="text-sm font-bold text-foreground">{diffModal().title}</Text>
-          <Text class="text-[11px] font-mono text-muted-foreground">
+      <View
+        testID="diff-modal-dialog"
+        style={{ pointerEvents: "auto" }}
+        class="w-[960px] max-w-[92%] h-[620px] max-h-[82%] bg-card border border-border rounded-xl shadow-2xl flex-col overflow-hidden"
+      >
+      <View class="px-4 py-2.5 border-b border-border bg-sidebar flex-row items-center justify-between gap-3">
+        <View class="flex-1 min-w-0 gap-0.5">
+          <Text class="text-sm font-bold text-foreground line-clamp-1">{diffModal().title}</Text>
+          <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1">
             {diffModal().oldLabel}  ⇄  {diffModal().newLabel}
           </Text>
         </View>
-        <View class="flex-row items-center gap-2">
+        <View class="flex-row items-center gap-2 shrink-0">
           <Button
             onPress={() => layout.update((l) => (l === "split" ? "unified" : "split"))}
-            class="h-7 px-2.5 rounded bg-secondary border border-border items-center justify-center"
+            class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
           >
             <Text class="text-xs text-secondary-foreground">
               {layout() === "split" ? "切换 Unified" : "切换 Split"}
@@ -38,7 +44,7 @@ export function DiffModal() {
             <Button
               testID="diff-confirm-btn"
               onPress={() => diffModal().onConfirm?.()}
-              class="h-7 px-3 rounded bg-primary items-center justify-center"
+              class="h-7 px-3 rounded bg-primary items-center justify-center shrink-0"
             >
               <Text class="text-xs font-semibold text-primary-foreground">
                 {diffModal().confirmLabel || "确认应用"}
@@ -46,8 +52,9 @@ export function DiffModal() {
             </Button>
           </If>
           <Button
+            testID="diff-close-btn"
             onPress={() => diffModal.update((m) => ({ ...m, open: false }))}
-            class="h-7 px-2.5 rounded bg-secondary border border-border items-center justify-center"
+            class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
           >
             <Text class="text-xs text-secondary-foreground">关闭</Text>
           </Button>
@@ -64,6 +71,7 @@ export function DiffModal() {
         lineHeight={19}
         class="flex-1 bg-card"
       />
+      </View>
     </Dialog>
   );
 }

@@ -2,9 +2,9 @@
 //! - Switch among recently opened YAML project directories
 //! - Open any local Git/YAML project folder by path
 //! - Initialize a brand-new YAML project directory
-//! - Promote/archive any temporary Scratchpad tab into a chosen project folder
+//! - Promote/archive any temporary Scratchpad tab into a chosen project folder with custom name & slug
 
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Tab, Tabs } from "nsh/base";
 import {
   archiveModalTabId,
@@ -32,6 +32,8 @@ export function ProjectHubModal() {
     return openTabs().find((t) => t.id === id) ?? null;
   });
 
+  const archiveName = linkedSignal<string>(() => archivingTab()?.endpoint.name ?? "");
+
   const closeModal = () => {
     archiveModalTabId.set(null);
     projectHubOpen.set(false);
@@ -39,31 +41,37 @@ export function ProjectHubModal() {
 
   return (
     <Dialog
-      testID="project-hub-dialog"
       open={projectHubOpen()}
+      animation="fade"
       onOpenChange={(e) => {
         if (!e.open) closeModal();
       }}
-      backdropClass="bg-black/55 items-center justify-center p-6"
-      class="w-[660px] max-w-[94%] h-[480px] max-h-[86%] bg-card border border-border rounded-lg shadow-2xl flex-col overflow-hidden"
+      backdropClass="bg-black/60"
+      class="w-full h-full items-center justify-center p-12"
+      style={{ pointerEvents: "box-none" }}
     >
+      <View
+        testID="project-hub-dialog"
+        style={{ pointerEvents: "auto" }}
+        class="w-[660px] max-w-[92%] h-[480px] max-h-[82%] bg-card border border-border rounded-xl shadow-2xl flex-col overflow-hidden"
+      >
       {/* Header */}
-      <View class="px-4 py-3 border-b border-border bg-sidebar flex-row items-center justify-between">
-        <View class="gap-0.5">
-          <Text class="text-sm font-bold text-foreground">
+      <View class="px-4 py-3 border-b border-border bg-sidebar flex-row items-center justify-between gap-3">
+        <View class="flex-1 min-w-0 gap-0.5">
+          <Text class="text-sm font-bold text-foreground line-clamp-1">
             {archivingTab()
               ? `归档速调请求至项目 YAML · ${archivingTab()?.endpoint.name}`
               : "本地 YAML 项目中心 (Local-First Project Hub)"}
           </Text>
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="text-[11px] text-muted-foreground line-clamp-1">
             {archivingTab()
-              ? "选择目标业务目录与文件名，将 Scratchpad 草稿固化为团队 Git 协作的 YAML 文件"
+              ? "设置接口名称、目标业务目录与文件名，将 Scratchpad 草稿固化为团队 Git 协作的 YAML 文件"
               : "一个磁盘目录即一个项目，支持直接打开业务仓库中的 api-docs/ 目录并热重载 Git 变更"}
           </Text>
         </View>
         <Button
           onPress={closeModal}
-          class="px-2.5 py-1 rounded bg-secondary border border-border"
+          class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
         >
           <Text class="text-xs text-secondary-foreground">关闭</Text>
         </Button>
@@ -71,7 +79,18 @@ export function ProjectHubModal() {
 
       {/* Mode A: Scratchpad Archive */}
       <If when={Boolean(archivingTab())}>
-        <View class="flex-1 p-4 gap-3">
+        <View class="flex-1 p-4 gap-3 min-h-0 overflow-hidden">
+          <View class="gap-1">
+            <Text class="text-xs font-semibold text-foreground">接口名称</Text>
+            <Input
+              testID="archive-name-input"
+              value={archiveName()}
+              placeholder="例如：查询订单详情 / 退款接口"
+              onChange={(e) => archiveName.set(e.value)}
+              class="h-8 px-2.5 text-xs bg-background text-foreground border border-input rounded"
+            />
+          </View>
+
           <View class="gap-1">
             <Text class="text-xs font-semibold text-foreground">目标项目目录 (collections/...)</Text>
             <View class="flex-row gap-1.5 flex-wrap">
@@ -81,7 +100,7 @@ export function ProjectHubModal() {
                   class={
                     archiveFolder() === f.relPath
                       ? "px-2.5 py-1 rounded bg-primary/15 border border-primary/50"
-                      : "px-2.5 py-1 rounded bg-secondary border border-border"
+                      : "px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border"
                   }
                 >
                   <Text class="text-xs text-foreground">{f.name || f.relPath}</Text>
@@ -93,7 +112,7 @@ export function ProjectHubModal() {
               value={archiveFolder()}
               placeholder="collections/order"
               onChange={(e) => archiveFolder.set(e.value)}
-              class="h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded mt-1"
+              class="h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded mt-1"
             />
           </View>
 
@@ -104,14 +123,14 @@ export function ProjectHubModal() {
               value={archiveSlug()}
               placeholder="例如：create_refund"
               onChange={(e) => archiveSlug.set(e.value)}
-              class="h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
+              class="h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
             />
           </View>
 
           <View class="flex-row justify-end gap-2 pt-2">
             <Button
               onPress={closeModal}
-              class="h-8 px-3 rounded bg-secondary border border-border items-center justify-center"
+              class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
             >
               <Text class="text-xs text-secondary-foreground">取消</Text>
             </Button>
@@ -120,7 +139,12 @@ export function ProjectHubModal() {
               onPress={() => {
                 const tab = archivingTab();
                 if (tab) {
-                  void archiveScratchpadToProject(tab.id, archiveFolder(), archiveSlug());
+                  void archiveScratchpadToProject(
+                    tab.id,
+                    archiveFolder(),
+                    archiveSlug(),
+                    archiveName(),
+                  );
                   archiveSlug.set("");
                 }
               }}
@@ -134,34 +158,50 @@ export function ProjectHubModal() {
 
       {/* Mode B: Project Hub (Open / Switch / Create) */}
       <If when={!archivingTab()}>
-        <View class="px-4 py-2 border-b border-border flex-row items-center justify-between">
-          <Tabs orientation="horizontal" class="flex-row gap-1.5">
+        <View class="px-4 py-2 border-b border-border bg-muted/30 flex-row items-center justify-between gap-2">
+          <Tabs orientation="horizontal" class="flex-row gap-1">
             <Tab
               selected={hubTab() === "open"}
               onPress={() => hubTab.set("open")}
-              class="px-3 py-1 rounded selected:bg-primary/15"
+              class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
             >
-              <Text class="text-xs font-medium text-foreground">打开 / 切换项目</Text>
+              <Text
+                class={
+                  hubTab() === "open"
+                    ? "text-xs font-semibold text-primary"
+                    : "text-xs font-medium text-muted-foreground"
+                }
+              >
+                打开 / 切换项目
+              </Text>
             </Tab>
             <Tab
               selected={hubTab() === "create"}
               onPress={() => hubTab.set("create")}
-              class="px-3 py-1 rounded selected:bg-primary/15"
+              class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
             >
-              <Text class="text-xs font-medium text-foreground">新建 YAML 项目</Text>
+              <Text
+                class={
+                  hubTab() === "create"
+                    ? "text-xs font-semibold text-primary"
+                    : "text-xs font-medium text-muted-foreground"
+                }
+              >
+                新建 YAML 项目
+              </Text>
             </Tab>
           </Tabs>
 
           <Button
             onPress={() => void checkExternalProjectChanges(true)}
-            class="px-2.5 py-1 rounded bg-secondary border border-border"
+            class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
           >
             <Text class="text-xs text-secondary-foreground">↻ 扫描磁盘 Git 变更</Text>
           </Button>
         </View>
 
         <If when={hubTab() === "open"}>
-          <View class="flex-1 p-4 gap-3 overflow-hidden">
+          <View class="flex-1 p-4 gap-3 min-h-0 overflow-hidden">
             <View class="gap-1.5">
               <Text class="text-xs font-semibold text-foreground">打开本地项目目录（包含 project.yaml）</Text>
               <View class="flex-row gap-2">
@@ -170,7 +210,7 @@ export function ProjectHubModal() {
                   value={openDirPath()}
                   placeholder="/path/to/your-repo/api-docs"
                   onChange={(e) => openDirPath.set(e.value)}
-                  class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
+                  class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
                 />
                 <Button
                   testID="open-project-submit-btn"
@@ -182,14 +222,14 @@ export function ProjectHubModal() {
                       closeModal();
                     }
                   }}
-                  class="h-8 px-3.5 rounded bg-primary items-center justify-center"
+                  class="h-8 px-3.5 rounded bg-primary items-center justify-center shrink-0"
                 >
                   <Text class="text-xs font-semibold text-primary-foreground">加载目录</Text>
                 </Button>
               </View>
             </View>
 
-            <View class="flex-1 gap-1.5 overflow-hidden">
+            <View class="flex-1 gap-1.5 min-h-0 overflow-hidden">
               <Text class="text-xs font-semibold text-foreground">
                 最近打开的项目 ({recentProjects().length})
               </Text>
@@ -206,16 +246,16 @@ export function ProjectHubModal() {
                         }}
                         class={
                           rp().rootPath === project()?.rootPath
-                            ? "p-2.5 rounded bg-primary/10 border border-primary/50 items-start gap-0.5"
-                            : "p-2.5 rounded bg-background border border-border hover:border-primary/40 items-start gap-0.5"
+                            ? "p-2.5 rounded-md bg-primary/10 border border-primary/50 items-start gap-0.5"
+                            : "p-2.5 rounded-md bg-background border border-border hover:bg-accent/50 hover:border-primary/40 items-start gap-0.5"
                         }
                       >
-                        <View class="w-full flex-row items-center justify-between">
-                          <Text class="text-xs font-semibold text-foreground">
+                        <View class="w-full flex-row items-center justify-between gap-2">
+                          <Text class="text-xs font-semibold text-foreground line-clamp-1">
                             {rp().name}
                           </Text>
                           <If when={rp().rootPath === project()?.rootPath}>
-                            <Text class="text-[10px] font-semibold text-primary">当前已打开</Text>
+                            <Text class="text-[10px] font-semibold text-primary shrink-0">当前已打开</Text>
                           </If>
                         </View>
                         <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1">
@@ -239,7 +279,7 @@ export function ProjectHubModal() {
                 value={newProjName()}
                 placeholder="例如：E-Commerce Gateway API"
                 onChange={(e) => newProjName.set(e.value)}
-                class="h-8 px-2.5 text-xs bg-background text-foreground border border-border rounded"
+                class="h-8 px-2.5 text-xs bg-background text-foreground border border-input rounded"
               />
             </View>
             <View class="gap-1">
@@ -249,7 +289,7 @@ export function ProjectHubModal() {
                 value={newProjPath()}
                 placeholder="/Users/you/Projects/my-api-wiredeck"
                 onChange={(e) => newProjPath.set(e.value)}
-                class="h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
+                class="h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
               />
               <Text class="text-[11px] text-muted-foreground">
                 将自动生成 project.yaml、environments/local.yaml、.gitignore、collections/、schemas/、mcp/ 与 protos/。
@@ -276,6 +316,7 @@ export function ProjectHubModal() {
           </View>
         </If>
       </If>
+      </View>
     </Dialog>
   );
 }

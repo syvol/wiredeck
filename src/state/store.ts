@@ -694,7 +694,10 @@ export async function saveCurrentCase(tabId: string, customName?: string) {
       ? `case_${Date.now()}`
       : tab.activeCaseId || ep.cases?.[0]?.id || "default_case";
   const existingCase = (ep.cases ?? []).find((c) => c.id === caseId);
-  const caseName = customName || existingCase?.name || "默认用例";
+  const caseName =
+    customName ||
+    existingCase?.name ||
+    `用例 ${(ep.cases?.length ?? 0) + 1}`;
 
   const savedCase: SavedCase = {
     id: caseId,
@@ -791,11 +794,15 @@ export async function archiveScratchpadToProject(
   tabId: string,
   folderPath = "collections/general",
   slug = "",
+  customName = "",
 ) {
   const p = project();
   const tab = openTabs().find((t) => t.id === tabId);
   if (!p?.rootPath || !tab) return;
   const ep = deepClone(tab.endpoint);
+  if (customName.trim()) {
+    ep.name = customName.trim();
+  }
   const targetFolder = ep.kind === "mcp" ? "mcp" : folderPath || "collections/general";
   try {
     const updated = await WorkspaceApi.archiveScratchpad(

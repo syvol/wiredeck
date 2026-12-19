@@ -4,17 +4,17 @@
 //! - Auto-discovers `tools/list`, renders interactive tool arguments editor & caller,
 //!   supports snapshotting discovered tools into YAML for offline docs, and records full JSON-RPC frames
 
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import {
   Button,
   Input,
   ResizablePanel,
   ResizablePanelGroup,
-  Select,
   Tab,
   Tabs,
 } from "nsh/base";
 import type { McpToolSnapshot } from "wiredeck-native";
+import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { FrameTimeline } from "../inspectors/FrameTimeline";
 import {
@@ -36,13 +36,23 @@ export interface McpPanelProps {
   showDocMeta: () => boolean;
 }
 
+function buildSampleArgsForTool(tool: McpToolSnapshot | null): string {
+  if (!tool) return "{}";
+  try {
+    const schema = JSON.parse(tool.inputSchemaJson || "{}");
+    const sample: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(schema.properties ?? {})) {
+      const prop = v as Record<string, unknown>;
+      sample[k] = prop.example ?? (prop.type === "integer" || prop.type === "number" ? 1 : "");
+    }
+    return JSON.stringify(sample, null, 2);
+  } catch {
+    return "{}";
+  }
+}
+
 export function McpPanel(props: McpPanelProps) {
   const activeView = signal<"tools" | "wire">("tools");
-  const selectedToolName = signal<string>("");
-  const toolArgsJson = signal<string>("{\n  \n}");
-  const toolResult = signal<string>("");
-  const callingTool = signal<boolean>(false);
-
   const st = computed(() => streamStates()[props.tab().id]);
   const isConnected = computed(
     () => st()?.status === "active" || st()?.status === "connecting",
@@ -55,6 +65,11 @@ export function McpPanel(props: McpPanelProps) {
     return props.tab().endpoint.mcpToolsSnapshot ?? [];
   });
 
+  const selectedToolName = linkedSignal<string>(() => {
+    const _tabId = props.tab().id;
+    return effectiveTools()[0]?.name ?? "";
+  });
+
   const selectedTool = computed<McpToolSnapshot | null>(() => {
     const list = effectiveTools();
     if (list.length === 0) return null;
@@ -62,20 +77,16 @@ export function McpPanel(props: McpPanelProps) {
     return list.find((t) => t.name === name) ?? list[0] ?? null;
   });
 
+  const toolArgsJson = linkedSignal<string>(() => buildSampleArgsForTool(selectedTool()));
+  const toolResult = linkedSignal<string>(() => {
+    const _tabId = props.tab().id;
+    return "";
+  });
+  const callingTool = signal<boolean>(false);
+
   const selectTool = (tool: McpToolSnapshot) => {
     selectedToolName.set(tool.name ?? "");
-    // Build sample JSON args from inputSchema
-    try {
-      const schema = JSON.parse(tool.inputSchemaJson || "{}");
-      const sample: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(schema.properties ?? {})) {
-        const prop = v as Record<string, unknown>;
-        sample[k] = prop.example ?? (prop.type === "integer" || prop.type === "number" ? 1 : "");
-      }
-      toolArgsJson.set(JSON.stringify(sample, null, 2));
-    } catch {
-      toolArgsJson.set("{}");
-    }
+    toolArgsJson.set(buildSampleArgsForTool(tool));
   };
 
   const runSelectedTool = async () => {
@@ -108,35 +119,35 @@ export function McpPanel(props: McpPanelProps) {
   return (
     <View class="flex-1 flex-col gap-2 overflow-hidden">
       {/* Transport Configuration Bar */}
-      <View class="flex-row items-center gap-1.5">
-        <View class="h-8 px-2.5 rounded bg-pink-500/15 border border-pink-500/40 items-center justify-center">
-          <Text class="text-xs font-bold font-mono text-pink-400">MCP</Text>
+      <View class="flex-row items-center gap-1.5 min-w-0">
+        <View class="h-8 px-2.5 rounded bg-pink-500/15 border border-pink-500/40 items-center justify-center shrink-0">
+          <Text class="text-xs font-bold font-mono text-pink-600 dark:text-pink-400">MCP</Text>
         </View>
 
-        <Select
+        <AppSelect
           value={props.tab().endpoint.mcpTransportType || "streamable_http"}
-          items={[
-            { value: "streamable_http", title: "Streamable HTTP" },
-            { value: "stdio", title: "stdio (本地子进程)" },
-            { value: "sse", title: "HTTP + SSE (Legacy)" },
+          options={[
+            { value: "streamable_http", title: "Streamable HTTP", subtitle: "新版标准单端点" },
+            { value: "stdio", title: "stdio", subtitle: "本地子进程" },
+            { value: "sse", title: "HTTP + SSE", subtitle: "Legacy 兼容模式" },
           ]}
-          onChange={(e) => {
-            if (e.value) {
+          onChange={(val) => {
+            if (val) {
               updateTabDraft(props.tab().id, (ep) => ({
                 ...ep,
-                mcpTransportType: e.value ?? "streamable_http",
+                mcpTransportType: val,
               }));
             }
           }}
+          popupClass="min-w-60"
           trigger={
-            <View class="h-8 px-2.5 flex-row items-center gap-1 rounded bg-card border border-border">
+            <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-card hover:bg-accent border border-input shrink-0">
               <Text class="text-xs font-mono text-foreground">
-                {props.tab().endpoint.mcpTransportType || "streamable_http"} ▾
+                {props.tab().endpoint.mcpTransportType || "streamable_http"}
               </Text>
+              <Text class="text-xs text-muted-foreground">▾</Text>
             </View>
           }
-          popupClass="bg-popover border border-border rounded-md shadow-md py-1"
-          itemClass="px-3 py-1.5 text-xs font-mono text-popover-foreground focus:bg-accent"
         />
 
         <If
@@ -201,7 +212,7 @@ export function McpPanel(props: McpPanelProps) {
       </View>
 
       {/* Status + Quick RPC Actions */}
-      <View class="flex-row items-center justify-between px-2 py-1 rounded bg-muted/40 border border-border/60">
+      <View class="flex-row items-center justify-between gap-2 flex-wrap px-2 py-1 rounded bg-muted/40 border border-border/60">
         <View class="flex-row items-center gap-2">
           <Text class="text-[11px] font-mono text-foreground">
             状态: {st()?.status ?? "offline (展示 YAML 离线文档快照)"}
@@ -258,10 +269,10 @@ export function McpPanel(props: McpPanelProps) {
       <If when={activeView() === "tools"}>
         <ResizablePanelGroup
           axis="horizontal"
-          class="flex-1 border border-border rounded-md overflow-hidden"
+          class="flex-1 min-h-0 border border-border rounded-md overflow-hidden"
           handleClass="bg-border group-hover:bg-primary"
         >
-          <ResizablePanel size={260} minSize={180} class="bg-sidebar p-2 flex-col gap-1.5">
+          <ResizablePanel size={250} minSize={180} class="bg-sidebar p-2 flex-col min-w-0 min-h-0 overflow-hidden gap-1.5">
             <Text class="text-[11px] font-semibold text-muted-foreground">
               {(st()?.mcpTools ?? []).length > 0 ? "在线探测 Tools" : "YAML 离线 Tools 快照"}
             </Text>
@@ -288,7 +299,7 @@ export function McpPanel(props: McpPanelProps) {
             </Scroll>
           </ResizablePanel>
 
-          <ResizablePanel size={560} minSize={300} class="flex-1 bg-card p-2.5 flex-col gap-2">
+          <ResizablePanel minSize={300} class="bg-card p-2.5 flex-col min-w-0 min-h-0 overflow-hidden gap-2">
             <If
               when={selectedTool()}
               else={

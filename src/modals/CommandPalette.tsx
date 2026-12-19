@@ -123,14 +123,20 @@ export function CommandPalette() {
 
   return (
     <Dialog
-      testID="command-palette-dialog"
       open={commandOpen()}
+      animation="fade"
       onOpenChange={(e) => {
         if (!e.open) commandOpen.set(false);
       }}
-      backdropClass="bg-black/50 items-center justify-start pt-20"
-      class="w-[620px] max-w-[92%] bg-popover border border-border rounded-lg shadow-2xl overflow-hidden"
+      backdropClass="bg-black/55"
+      class="w-full h-full items-center justify-start pt-16 px-6"
+      style={{ pointerEvents: "box-none" }}
     >
+      <View
+        testID="command-palette-dialog"
+        style={{ pointerEvents: "auto" }}
+        class="w-[620px] max-w-[92%] bg-popover border border-border rounded-xl shadow-2xl overflow-hidden"
+      >
       <Command
         items={commandItems()}
         query={query()}
@@ -174,6 +180,7 @@ export function CommandPalette() {
           </View>
         }
       />
+      </View>
     </Dialog>
   );
 }

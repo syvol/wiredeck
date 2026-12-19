@@ -5,6 +5,7 @@ import { Clipboard, computed, Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Input, Tree, type TreeEntry, type TreeItem } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { InteropApi, type EndpointDoc, type ProtocolKind, type SchemaDoc } from "wiredeck-native";
+import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import {
   activeEnvId,
   activeTab,
@@ -44,6 +45,7 @@ export function protocolBadgeStyle(kind?: ProtocolKind, method?: string): {
 
 export function AppSidebar() {
   const selectedSchema = signal<SchemaDoc | null>(null);
+  const schemaEditName = signal<string>("");
   const schemaEditJson = signal<string>("");
   const userExpandedIds = signal<string[] | null>(null);
 
@@ -212,7 +214,7 @@ export function AppSidebar() {
       <View class="flex-1 flex-col overflow-hidden">
         {/* Collections Section */}
         <If when={sidebarSection() === "collections"}>
-          <View class="flex-1 flex-col">
+          <View class="flex-1 flex-col min-h-0 overflow-hidden">
             <View class="p-2 border-b border-border gap-1.5">
               <View class="flex-row items-center justify-between">
                 <Text class="text-xs font-semibold text-foreground">接口集合 (YAML)</Text>
@@ -259,7 +261,7 @@ export function AppSidebar() {
                   <View
                     testID={`tree-item-${entry.id}`}
                     style={{ paddingLeft: entry.depth * 12 }}
-                    class="flex-row items-center gap-1.5"
+                    class="flex-row items-center gap-1.5 w-full min-w-0"
                     onContextMenu={(ev) => {
                       if (!meta) return;
                       if (meta.type === "folder" && meta.folderPath) {
@@ -335,8 +337,17 @@ export function AppSidebar() {
                       }
                     }}
                   >
-                    <If when={entry.folder}>
-                      <Text class="text-[10px] text-muted-foreground">▸</Text>
+                    <If
+                      when={entry.folder}
+                      else={
+                        <If when={meta?.type === "endpoint"}>
+                          <View class="w-2.5 shrink-0" />
+                        </If>
+                      }
+                    >
+                      <Text class="w-2.5 text-[10px] text-muted-foreground shrink-0">
+                        {(userExpandedIds() ?? defaultExpandedIds()).includes(entry.id) ? "▾" : "▸"}
+                      </Text>
                     </If>
                     <If when={meta?.type === "endpoint" && Boolean(meta.badge)}>
                       <View
@@ -345,7 +356,7 @@ export function AppSidebar() {
                           borderColor: `${meta?.badge?.color ?? "#3b82f6"}66`,
                           borderWidth: 1,
                         }}
-                        class="px-1 py-0.5 rounded min-w-9 items-center"
+                        class="px-1 py-0.5 rounded min-w-9 items-center shrink-0"
                       >
                         <Text
                           style={{ color: meta?.badge?.color ?? "#3b82f6" }}
@@ -356,15 +367,15 @@ export function AppSidebar() {
                       </View>
                     </If>
                     <If when={meta?.type === "case"}>
-                      <Text class="text-[10px] text-muted-foreground">↳</Text>
+                      <Text class="text-[10px] text-muted-foreground shrink-0">↳</Text>
                     </If>
                     <Text
                       class={
                         meta?.type === "folder"
-                          ? "text-xs font-semibold text-foreground flex-1 line-clamp-1"
+                          ? "text-xs font-semibold text-foreground flex-1 min-w-0 line-clamp-1"
                           : meta?.type === "case"
-                            ? "text-[11px] text-muted-foreground flex-1 line-clamp-1"
-                            : "text-xs text-foreground flex-1 line-clamp-1"
+                            ? "text-[11px] text-muted-foreground flex-1 min-w-0 line-clamp-1"
+                            : "text-xs text-foreground flex-1 min-w-0 line-clamp-1"
                       }
                     >
                       {entry.label}
@@ -378,7 +389,7 @@ export function AppSidebar() {
 
         {/* Shared Schemas Section */}
         <If when={sidebarSection() === "schemas"}>
-          <View class="flex-1 flex-col p-2 gap-2">
+          <View class="flex-1 flex-col p-2 gap-2 min-h-0 overflow-hidden">
             <View class="flex-row items-center justify-between">
               <Text class="text-xs font-semibold text-foreground">公共数据模型 ($ref)</Text>
               <Button
@@ -398,6 +409,7 @@ export function AppSidebar() {
                     ),
                   };
                   selectedSchema.set(newSchema);
+                  schemaEditName.set(newSchema.name ?? "");
                   schemaEditJson.set(newSchema.schemaJson ?? "{}");
                 }}
                 class="px-2 py-0.5 rounded bg-primary"
@@ -412,9 +424,10 @@ export function AppSidebar() {
                     <Button
                       onPress={() => {
                         selectedSchema.set(s());
+                        schemaEditName.set(s().name ?? "");
                         schemaEditJson.set(s().schemaJson ?? "{}");
                       }}
-                      class="p-2 rounded bg-card border border-border hover:border-primary/50 items-start gap-0.5"
+                      class="p-2 rounded bg-card border border-border hover:bg-accent/50 hover:border-primary/50 items-start gap-0.5"
                     >
                       <Text class="text-xs font-semibold font-mono text-foreground">
                         {s().name}
@@ -430,26 +443,34 @@ export function AppSidebar() {
             <If when={selectedSchema()}>
               {(sel) => (
                 <View class="p-2 rounded bg-card border border-border gap-1.5">
-                  <View class="flex-row items-center justify-between">
-                    <Text class="text-xs font-semibold text-foreground">{sel().name}</Text>
+                  <View class="flex-row items-center justify-between gap-1.5">
+                    <Input
+                      value={schemaEditName()}
+                      placeholder="模型名"
+                      onChange={(e) => schemaEditName.set(e.value)}
+                      class="flex-1 h-6 px-1.5 text-xs font-semibold font-mono bg-background text-foreground border border-input rounded"
+                    />
                     <Button
                       onPress={() => {
                         void saveSchemaModel({
                           ...sel(),
+                          name: schemaEditName().trim() || sel().name,
                           schemaJson: schemaEditJson(),
                         });
                       }}
-                      class="px-2 py-0.5 rounded bg-primary"
+                      class="px-2 py-0.5 rounded bg-primary shrink-0"
                     >
                       <Text class="text-[10px] text-primary-foreground">保存 YAML</Text>
                     </Button>
                   </View>
-                  <Input
-                    multiline={true}
-                    value={schemaEditJson()}
-                    onChange={(e) => schemaEditJson.set(e.value)}
-                    class="h-36 p-1.5 text-[11px] font-mono bg-background text-foreground border border-border rounded"
-                  />
+                  <View class="h-48">
+                    <SmartCodeEditor
+                      value={schemaEditJson}
+                      language={() => "json"}
+                      toolbarLabel="JSON Schema"
+                      onChange={(val) => schemaEditJson.set(val)}
+                    />
+                  </View>
                 </View>
               )}
             </If>

@@ -232,7 +232,10 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
         value={props.value()}
         language={props.language ? props.language() : "json"}
         readOnly={props.readOnly ?? false}
-        placeholder={props.placeholder ?? "输入内容，键入 {{ 触发环境变量与函数自动补全..."}
+        placeholder={
+          props.placeholder ??
+          (props.readOnly ? "暂无内容" : "输入内容，键入 {{ 触发环境变量与函数自动补全...")
+        }
         lineNumbers={true}
         folding={true}
         softWrap={true}

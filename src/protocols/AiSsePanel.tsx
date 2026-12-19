@@ -11,11 +11,11 @@ import {
   Input,
   ResizablePanel,
   ResizablePanelGroup,
-  Select,
   Tab,
   Tabs,
   TextView,
 } from "nsh/base";
+import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
 import { FrameTimeline } from "../inspectors/FrameTimeline";
@@ -37,12 +37,12 @@ export interface AiSsePanelProps {
 }
 
 const ADAPTERS = [
-  { value: "openai-chat", title: "OpenAI Chat Completions" },
-  { value: "openai-responses", title: "OpenAI Responses API" },
-  { value: "anthropic", title: "Anthropic Messages" },
-  { value: "gemini", title: "Google Gemini" },
-  { value: "ollama", title: "Ollama NDJSON" },
-  { value: "generic", title: "Generic SSE" },
+  { value: "openai-chat", title: "OpenAI Chat Completions", subtitle: "openai-chat" },
+  { value: "openai-responses", title: "OpenAI Responses API", subtitle: "openai-responses" },
+  { value: "anthropic", title: "Anthropic Messages", subtitle: "anthropic" },
+  { value: "gemini", title: "Google Gemini", subtitle: "gemini" },
+  { value: "ollama", title: "Ollama NDJSON", subtitle: "ollama" },
+  { value: "generic", title: "Generic SSE", subtitle: "generic" },
 ];
 
 export function AiSsePanel(props: AiSsePanelProps) {
@@ -83,7 +83,8 @@ export function AiSsePanel(props: AiSsePanelProps) {
   const serviceOptions = computed(() =>
     Object.entries(activeEnvironment()?.services ?? {}).map(([k, u]) => ({
       value: k,
-      title: `${k} (${u})`,
+      title: k,
+      subtitle: u,
     })),
   );
 
@@ -102,46 +103,46 @@ export function AiSsePanel(props: AiSsePanelProps) {
   return (
     <View class="flex-1 flex-col gap-2 overflow-hidden">
       {/* Top Endpoint + Adapter + Stream Button */}
-      <View class="flex-row items-center gap-1.5">
-        <View class="h-8 px-2.5 rounded bg-purple-500/15 border border-purple-500/40 items-center justify-center">
-          <Text class="text-xs font-bold font-mono text-purple-400">AI SSE</Text>
+      <View class="flex-row items-center gap-1.5 min-w-0">
+        <View class="h-8 px-2.5 rounded bg-purple-500/15 border border-purple-500/40 items-center justify-center shrink-0">
+          <Text class="text-xs font-bold font-mono text-purple-600 dark:text-purple-400">AI SSE</Text>
         </View>
 
-        <Select
+        <AppSelect
           value={props.tab().endpoint.aiAdapter || "openai-chat"}
-          items={ADAPTERS}
-          onChange={(e) => {
-            if (e.value) {
-              updateTabDraft(props.tab().id, (ep) => ({ ...ep, aiAdapter: e.value ?? "openai-chat" }));
+          options={ADAPTERS}
+          onChange={(val) => {
+            if (val) {
+              updateTabDraft(props.tab().id, (ep) => ({ ...ep, aiAdapter: val }));
             }
           }}
+          popupClass="min-w-64"
           trigger={
-            <View class="h-8 px-2 flex-row items-center gap-1 rounded bg-card border border-border">
+            <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-card hover:bg-accent border border-input shrink-0">
               <Text class="text-[11px] font-mono text-foreground">
-                {props.tab().endpoint.aiAdapter || "openai-chat"} ▾
+                {props.tab().endpoint.aiAdapter || "openai-chat"}
               </Text>
+              <Text class="text-xs text-muted-foreground">▾</Text>
             </View>
           }
-          popupClass="bg-popover border border-border rounded-md shadow-md py-1 min-w-48"
-          itemClass="px-2.5 py-1.5 text-xs text-popover-foreground focus:bg-accent"
         />
 
         <If when={serviceOptions().length > 0}>
-          <Select
+          <AppSelect
             value={props.tab().endpoint.service || "ai_gateway"}
-            items={serviceOptions()}
-            onChange={(e) => {
-              if (e.value) updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: e.value ?? "" }));
+            options={serviceOptions()}
+            onChange={(val) => {
+              if (val) updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: val }));
             }}
+            popupClass="min-w-80"
             trigger={
-              <View class="h-8 px-2 flex-row items-center gap-1 rounded bg-secondary border border-border">
+              <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-secondary hover:bg-accent border border-border shrink-0">
                 <Text class="text-[11px] font-mono text-secondary-foreground">
-                  {props.tab().endpoint.service || "ai_gateway"} ▾
+                  {props.tab().endpoint.service || "ai_gateway"}
                 </Text>
+                <Text class="text-xs text-muted-foreground">▾</Text>
               </View>
             }
-            popupClass="bg-popover border border-border rounded-md shadow-md py-1 min-w-60"
-            itemClass="px-2.5 py-1.5 text-xs font-mono text-popover-foreground focus:bg-accent"
           />
         </If>
 
@@ -173,22 +174,22 @@ export function AiSsePanel(props: AiSsePanelProps) {
         </Button>
       </View>
 
-      <View class="flex-row items-center justify-between px-2 py-0.5 rounded bg-muted/40 border border-border/60">
-        <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1">
+      <View class="flex-row items-center justify-between gap-2 px-2 py-0.5 rounded bg-muted/40 border border-border/60 min-w-0">
+        <Text class="text-[11px] font-mono text-muted-foreground flex-1 min-w-0 line-clamp-1">
           → {props.tab().resolvedUrl}
         </Text>
-        <Text class="text-[10px] font-mono text-purple-400">
+        <Text class="text-[10px] font-mono text-purple-600 dark:text-purple-400 shrink-0">
           已挂载 MCP Server: {(props.tab().endpoint.aiMcpMounts ?? []).length} 个
         </Text>
       </View>
 
       <ResizablePanelGroup
         axis="vertical"
-        class="flex-1"
+        class="flex-1 min-h-0"
         handleClass="bg-border group-hover:bg-primary"
       >
         {/* Top: Request / Prompt Variables / MCP Mounts */}
-        <ResizablePanel size={270} minSize={140} class="flex-1 flex-col gap-1.5 pb-1.5">
+        <ResizablePanel size={270} minSize={140} class="flex-col min-h-0 overflow-hidden gap-1.5 pb-1.5">
           <Tabs orientation="horizontal" class="flex-row items-center gap-1 border-b border-border pb-1">
             {(
               [
@@ -288,11 +289,11 @@ export function AiSsePanel(props: AiSsePanelProps) {
         </ResizablePanel>
 
         {/* Bottom: Live AI Streaming Renderer + Telemetry + Raw SSE Stream */}
-        <ResizablePanel size={340} minSize={160} class="flex-1 flex-col gap-1.5 pt-1.5">
+        <ResizablePanel minSize={160} class="flex-col min-h-0 overflow-hidden gap-1.5 pt-1.5">
           {/* Telemetry Bar */}
-          <View class="flex-row items-center justify-between px-2.5 py-1.5 rounded bg-card border border-border">
-            <View class="flex-row items-center gap-3">
-              <Text class="text-xs font-bold font-mono text-purple-400">
+          <View class="flex-row items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded bg-card border border-border">
+            <View class="flex-row items-center gap-3 flex-wrap">
+              <Text class="text-xs font-bold font-mono text-purple-600 dark:text-purple-400">
                 {st()?.status ?? "idle"}
               </Text>
               <Text class="text-xs font-mono text-foreground">

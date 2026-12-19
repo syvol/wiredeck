@@ -81,42 +81,72 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
 
   return (
     <View class="flex-1 flex-col p-2.5 gap-2 overflow-hidden bg-background">
-      {/* Top Workbench Header: Saved Cases + 3-Layer Actions + 4-Mode Switcher */}
-      <View class="flex-row items-center justify-between gap-2 flex-wrap">
-        {/* Left: Saved Cases Selector + 3-Layer Controls */}
-        <View class="flex-row items-center gap-1.5 flex-wrap flex-1">
-          <Text class="text-[11px] font-semibold text-muted-foreground">用例:</Text>
-          <Button
-            onPress={() => selectTabCase(props.tab().id, "")}
-            class={
-              props.tab().activeCaseId === ""
-                ? "px-2 py-0.5 rounded bg-primary/15 border border-primary/50"
-                : "px-2 py-0.5 rounded bg-card border border-border hover:bg-accent"
-            }
-          >
-            <Text class="text-[11px] text-foreground">
-              {props.tab().hasDraft ? "● " : ""}默认
-            </Text>
-          </Button>
-          <Each of={props.tab().endpoint.cases ?? []} key={(c) => c.id ?? ""}>
-            {(c) => (
+      {/* Top Workbench Header: Saved Cases (Horizontal Scroll) + 3-Layer Actions + 4-Mode Switcher */}
+      <View class="flex-row items-center justify-between gap-2 min-w-0">
+        {/* Left: Saved Cases Selector */}
+        <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
+          <Text class="text-[11px] font-semibold text-muted-foreground shrink-0">用例:</Text>
+          <Scroll horizontal={true} scrollbar={false} class="shrink min-w-0">
+            <View class="flex-row items-center gap-1">
               <Button
-                onPress={() => selectTabCase(props.tab().id, c().id ?? "")}
+                onPress={() => selectTabCase(props.tab().id, "")}
                 class={
-                  props.tab().activeCaseId === c().id
-                    ? "px-2 py-0.5 rounded bg-primary/15 border border-primary/50"
-                    : "px-2 py-0.5 rounded bg-card border border-border hover:bg-accent"
+                  props.tab().activeCaseId === ""
+                    ? "px-2 py-0.5 rounded bg-primary/15 border border-primary/50 shrink-0"
+                    : "px-2 py-0.5 rounded bg-card border border-border hover:bg-accent shrink-0"
                 }
               >
-                <Text class="text-[11px] text-foreground">{c().name}</Text>
+                <Text
+                  class={
+                    props.tab().activeCaseId === ""
+                      ? "text-[11px] font-medium text-primary"
+                      : "text-[11px] text-foreground"
+                  }
+                >
+                  {props.tab().hasDraft ? "● " : ""}默认
+                </Text>
               </Button>
-            )}
-          </Each>
+              <Each of={props.tab().endpoint.cases ?? []} key={(c) => c.id ?? ""}>
+                {(c) => (
+                  <Button
+                    onPress={() => selectTabCase(props.tab().id, c().id ?? "")}
+                    class={
+                      props.tab().activeCaseId === c().id
+                        ? "px-2 py-0.5 rounded bg-primary/15 border border-primary/50 shrink-0"
+                        : "px-2 py-0.5 rounded bg-card border border-border hover:bg-accent shrink-0"
+                    }
+                  >
+                    <Text
+                      class={
+                        props.tab().activeCaseId === c().id
+                          ? "text-[11px] font-medium text-primary"
+                          : "text-[11px] text-foreground"
+                      }
+                    >
+                      {c().name}
+                    </Text>
+                  </Button>
+                )}
+              </Each>
+            </View>
+          </Scroll>
 
+          <If when={!props.tab().isScratchpad}>
+            <Button
+              onPress={() => saveAsOpen.update((v) => !v)}
+              class="px-1.5 py-0.5 rounded bg-secondary hover:bg-accent border border-border shrink-0"
+            >
+              <Text class="text-[11px] text-secondary-foreground">+ 另存用例</Text>
+            </Button>
+          </If>
+        </View>
+
+        {/* Right: 3-Layer Save Controls + 4-Mode View Switcher (`🔀 融合` | `◫ 分屏` | `⚡ 纯调试` | `📖 纯文档`) */}
+        <View class="flex-row items-center gap-1.5 shrink-0">
           <If when={props.tab().hasDraft && !props.tab().isScratchpad}>
             <Button
               onPress={() => resetTabDraft(props.tab().id)}
-              class="px-2 py-0.5 rounded bg-muted border border-border"
+              class="px-2 py-0.5 rounded bg-muted hover:bg-accent border border-border shrink-0"
             >
               <Text class="text-[10px] text-muted-foreground">重置草稿</Text>
             </Button>
@@ -125,7 +155,7 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
           <Button
             testID="save-case-btn"
             onPress={() => void saveCurrentCase(props.tab().id)}
-            class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
+            class="px-2 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
           >
             <Text class="text-[11px] font-medium text-secondary-foreground">
               {props.tab().isScratchpad ? "归档至项目" : "保存用例 ⌘S"}
@@ -134,24 +164,18 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
 
           <If when={!props.tab().isScratchpad}>
             <Button
-              onPress={() => saveAsOpen.update((v) => !v)}
-              class="px-1.5 py-0.5 rounded bg-secondary border border-border"
-            >
-              <Text class="text-[11px] text-secondary-foreground">+ 另存用例</Text>
-            </Button>
-            <Button
               testID="sync-spec-btn"
               onPress={() => openSpecSyncPreview(props.tab().id)}
               class={
                 props.tab().hasSpecEdits
-                  ? "px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/60"
-                  : "px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
+                  ? "px-2 py-1 rounded bg-amber-500/20 border border-amber-500/60 shrink-0"
+                  : "px-2 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
               }
             >
               <Text
                 class={
                   props.tab().hasSpecEdits
-                    ? "text-[11px] font-semibold text-amber-500"
+                    ? "text-[11px] font-semibold text-amber-600 dark:text-amber-400"
                     : "text-[11px] font-medium text-secondary-foreground"
                 }
               >
@@ -159,32 +183,33 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
               </Text>
             </Button>
           </If>
-        </View>
 
-        {/* Right: 4-Mode View Switcher (`🔀 融合` | `◫ 分屏` | `⚡ 纯调试` | `📖 纯文档`) */}
-        <ToggleGroup
-          axis="horizontal"
-          class="flex-row items-center bg-muted p-0.5 rounded-md border border-border gap-0.5"
-        >
-          {WORKBENCH_MODES.map((m) => (
-            <Toggle
-              testID={m.testId}
-              pressed={props.tab().mode === m.id}
-              onChange={() => setTabMode(props.tab().id, m.id)}
-              class="px-2.5 py-1 rounded aria-pressed:bg-card aria-pressed:border aria-pressed:border-border"
-            >
-              <Text
-                class={
-                  props.tab().mode === m.id
-                    ? "text-[11px] font-semibold text-primary"
-                    : "text-[11px] text-muted-foreground"
-                }
+          <View class="w-px h-4 bg-border mx-0.5 shrink-0" />
+
+          <ToggleGroup
+            axis="horizontal"
+            class="flex-row items-center bg-muted p-0.5 rounded-lg border border-border gap-0.5 shrink-0"
+          >
+            {WORKBENCH_MODES.map((m) => (
+              <Toggle
+                testID={m.testId}
+                pressed={props.tab().mode === m.id}
+                onChange={() => setTabMode(props.tab().id, m.id)}
+                class="px-2.5 py-1 rounded-md hover:bg-accent/60 aria-pressed:bg-card aria-pressed:border aria-pressed:border-primary/40"
               >
-                {m.label}
-              </Text>
-            </Toggle>
-          ))}
-        </ToggleGroup>
+                <Text
+                  class={
+                    props.tab().mode === m.id
+                      ? "text-[11px] font-semibold text-primary"
+                      : "text-[11px] text-muted-foreground"
+                  }
+                >
+                  {m.label}
+                </Text>
+              </Toggle>
+            ))}
+          </ToggleGroup>
+        </View>
       </View>
 
       {/* Optional inline "Save As New Case" bar */}
@@ -227,23 +252,23 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
               </View>
             }
           >
-            <View class="flex-row items-center justify-between gap-2">
-              <View class="flex-row items-center gap-2 flex-1">
-                <Text class="text-xs font-semibold text-foreground">
+            <View class="flex-row items-center justify-between gap-2 min-w-0">
+              <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                <Text class="text-xs font-semibold text-foreground shrink-0">
                   📝 {props.tab().endpoint.name}
                 </Text>
-                <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
+                <View class="px-1.5 py-0.5 rounded bg-secondary border border-border shrink-0">
                   <Text class="text-[10px] font-mono text-secondary-foreground">
                     {props.tab().endpoint.status || "developing"}
                   </Text>
                 </View>
-                <Text class="text-xs text-muted-foreground flex-1 line-clamp-1">
+                <Text class="text-xs text-muted-foreground flex-1 min-w-0 line-clamp-1">
                   {firstSummaryLine()}
                 </Text>
               </View>
               <Button
                 onPress={() => docBannerOpen.update((v) => !v)}
-                class="px-2 py-0.5 rounded bg-muted border border-border"
+                class="px-2 py-0.5 rounded bg-muted hover:bg-accent border border-border shrink-0"
               >
                 <Text class="text-[10px] text-muted-foreground">
                   {docBannerOpen() ? "收起完整说明 ▴" : "展开完整说明 ▾"}
@@ -261,13 +286,13 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
         <ResizablePanelGroup
           testID="workbench-mode-split"
           axis="horizontal"
-          class="flex-1"
+          class="flex-1 min-h-0"
           handleClass="bg-border group-hover:bg-primary"
         >
-          <ResizablePanel size={430} minSize={260} class="flex-1 pr-1.5">
+          <ResizablePanel size={430} minSize={260} class="flex-col min-w-0 min-h-0 overflow-hidden pr-1.5">
             <DocStudioView tab={props.tab} />
           </ResizablePanel>
-          <ResizablePanel size={540} minSize={300} class="flex-1 pl-1.5 flex-col">
+          <ResizablePanel minSize={320} class="flex-col min-w-0 min-h-0 overflow-hidden pl-1.5">
             <ProtocolBody tab={props.tab} showDocMeta={() => false} />
           </ResizablePanel>
         </ResizablePanelGroup>
@@ -394,13 +419,13 @@ export function MainWorkbench() {
             {(rightTab) => (
               <ResizablePanelGroup
                 axis="horizontal"
-                class="flex-1"
+                class="flex-1 min-h-0"
                 handleClass="bg-border group-hover:bg-primary"
               >
-                <ResizablePanel size={500} minSize={320} class="flex-1">
+                <ResizablePanel size={500} minSize={320} class="flex-col min-w-0 min-h-0 overflow-hidden">
                   <EndpointWorkbenchPane tab={mainTab} />
                 </ResizablePanel>
-                <ResizablePanel size={500} minSize={320} class="flex-1 border-l border-border">
+                <ResizablePanel minSize={320} class="flex-col min-w-0 min-h-0 overflow-hidden border-l border-border">
                   <EndpointWorkbenchPane tab={rightTab} />
                 </ResizablePanel>
               </ResizablePanelGroup>

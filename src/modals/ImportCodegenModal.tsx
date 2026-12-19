@@ -3,8 +3,9 @@
 //! + New Endpoint Creator Dialog.
 
 import { Clipboard, computed, linkedSignal, signal, Text, View } from "nsh";
-import { Button, Dialog, Input, Select, Tab, Tabs } from "nsh/base";
+import { Button, Dialog, Input, Tab, Tabs } from "nsh/base";
 import { InteropApi, type ProtocolKind } from "wiredeck-native";
+import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import {
   createEndpointInProject,
@@ -96,26 +97,32 @@ export function ImportExportModal() {
 
   return (
     <Dialog
-      testID="import-export-dialog"
       open={importModalOpen()}
+      animation="fade"
       onOpenChange={(e) => {
         if (!e.open) importModalOpen.set(false);
       }}
-      backdropClass="bg-black/55 items-center justify-center p-6"
-      class="w-[780px] max-w-[94%] h-[540px] bg-card border border-border rounded-lg shadow-2xl flex-col overflow-hidden"
+      backdropClass="bg-black/60"
+      class="w-full h-full items-center justify-center p-12"
+      style={{ pointerEvents: "box-none" }}
     >
+      <View
+        testID="import-export-dialog"
+        style={{ pointerEvents: "auto" }}
+        class="w-[780px] max-w-[92%] h-[540px] max-h-[82%] bg-card border border-border rounded-xl shadow-2xl flex-col overflow-hidden"
+      >
       <View class="px-4 py-2.5 border-b border-border bg-sidebar flex-row items-center justify-between">
         <Text class="text-sm font-bold text-foreground">导入协议资产 & 导出项目文档</Text>
         <Button
           onPress={() => importModalOpen.set(false)}
-          class="px-2.5 py-1 rounded bg-secondary border border-border"
+          class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border"
         >
           <Text class="text-xs text-secondary-foreground">关闭</Text>
         </Button>
       </View>
 
-      <View class="px-4 py-2 border-b border-border">
-        <Tabs orientation="horizontal" class="flex-row gap-1.5 flex-wrap">
+      <View class="px-4 py-2 border-b border-border bg-muted/30">
+        <Tabs orientation="horizontal" class="flex-row gap-1 flex-wrap">
           {(
             [
               ["curl", "粘贴 cURL", "import-tab-curl"],
@@ -133,9 +140,17 @@ export function ImportExportModal() {
                   : importModalTab() === id
               }
               onPress={() => importModalTab.set(id)}
-              class="px-3 py-1 rounded selected:bg-primary/15"
+              class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
             >
-              <Text class="text-xs font-medium text-foreground">{label}</Text>
+              <Text
+                class={
+                  (id === "export" ? isExportTab() : importModalTab() === id)
+                    ? "text-xs font-semibold text-primary"
+                    : "text-xs font-medium text-muted-foreground"
+                }
+              >
+                {label}
+              </Text>
             </Tab>
           ))}
         </Tabs>
@@ -233,6 +248,7 @@ export function ImportExportModal() {
           </View>
         </If>
       </View>
+      </View>
     </Dialog>
   );
 }
@@ -244,38 +260,43 @@ export function NewEndpointModal() {
 
   return (
     <Dialog
-      testID="new-endpoint-dialog"
       open={newEndpointModalOpen()}
+      animation="fade"
       onOpenChange={(e) => {
         if (!e.open) newEndpointModalOpen.set(false);
       }}
-      backdropClass="bg-black/55 items-center justify-center p-6"
-      class="w-[460px] max-w-[92%] bg-card border border-border rounded-lg shadow-2xl p-4 gap-3"
+      backdropClass="bg-black/60"
+      class="w-full h-full items-center justify-center p-12"
+      style={{ pointerEvents: "box-none" }}
     >
+      <View
+        testID="new-endpoint-dialog"
+        style={{ pointerEvents: "auto" }}
+        class="w-[460px] max-w-[92%] bg-card border border-border rounded-xl shadow-2xl p-4 gap-3"
+      >
       <Text class="text-sm font-bold text-foreground">新建多协议接口 (YAML 落盘)</Text>
 
       <View class="gap-1">
         <Text class="text-xs text-muted-foreground">协议类型</Text>
-        <Select
+        <AppSelect
           value={kind()}
-          items={[
-            { value: "http", title: "HTTP / REST / GraphQL (.http.yaml)" },
-            { value: "ws", title: "WebSocket (.ws.yaml)" },
-            { value: "aisse", title: "AI SSE 流式推理 (.aisse.yaml)" },
-            { value: "mcp", title: "MCP Server (.mcp.yaml)" },
-            { value: "grpc", title: "gRPC (.grpc.yaml)" },
+          options={[
+            { value: "http", title: "HTTP / REST / GraphQL", subtitle: ".http.yaml" },
+            { value: "ws", title: "WebSocket", subtitle: ".ws.yaml" },
+            { value: "aisse", title: "AI SSE 流式推理", subtitle: ".aisse.yaml" },
+            { value: "mcp", title: "MCP Server", subtitle: ".mcp.yaml" },
+            { value: "grpc", title: "gRPC", subtitle: ".grpc.yaml" },
           ]}
-          onChange={(e) => {
-            if (e.value) kind.set(e.value as ProtocolKind);
+          onChange={(val) => {
+            if (val) kind.set(val as ProtocolKind);
           }}
+          popupClass="min-w-72"
           trigger={
-            <View class="h-8 px-2.5 flex-row items-center justify-between bg-background border border-border rounded">
+            <View class="h-8 px-2.5 flex-row items-center justify-between bg-background border border-input hover:border-primary/60 rounded">
               <Text class="text-xs font-mono text-foreground">{kind().toUpperCase()}</Text>
-              <Text class="text-[10px] text-muted-foreground">▾</Text>
+              <Text class="text-xs text-muted-foreground">▾</Text>
             </View>
           }
-          popupClass="bg-popover border border-border rounded-md shadow-md py-1"
-          itemClass="px-3 py-1.5 text-xs text-popover-foreground focus:bg-accent"
         />
       </View>
 
@@ -316,6 +337,7 @@ export function NewEndpointModal() {
         >
           <Text class="text-xs font-semibold text-primary-foreground">创建接口</Text>
         </Button>
+      </View>
       </View>
     </Dialog>
   );

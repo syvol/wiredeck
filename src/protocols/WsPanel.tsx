@@ -3,8 +3,9 @@
 //! - One-click Message Presets driven directly by YAML `spec.events.send`
 //! - Virtualized `FrameTimeline` with automatic `events.receive` matching
 
-import { computed, signal, Text, View } from "nsh";
-import { Button, Input, Select } from "nsh/base";
+import { computed, linkedSignal, signal, Text, View } from "nsh";
+import { Button, Input } from "nsh/base";
+import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
 import { FrameTimeline } from "../inspectors/FrameTimeline";
@@ -24,10 +25,13 @@ export interface WsPanelProps {
 }
 
 export function WsPanel(props: WsPanelProps) {
-  const composerText = signal<string>(
-    props.tab().endpoint.wsEvents?.find((e) => e.direction === "send")?.example ??
-      '{\n  "op": "ping"\n}',
-  );
+  const composerText = linkedSignal<string>(() => {
+    const _tabId = props.tab().id;
+    return (
+      props.tab().endpoint.wsEvents?.find((e) => e.direction === "send")?.example ??
+      '{\n  "op": "ping"\n}'
+    );
+  });
   const showHandshake = signal<boolean>(false);
 
   const st = computed(() => streamStates()[props.tab().id]);
@@ -40,33 +44,34 @@ export function WsPanel(props: WsPanelProps) {
   const serviceOptions = computed(() =>
     Object.entries(activeEnvironment()?.services ?? {}).map(([k, u]) => ({
       value: k,
-      title: `${k} (${u})`,
+      title: k,
+      subtitle: u,
     })),
   );
 
   return (
     <View class="flex-1 flex-col gap-2 overflow-hidden">
       {/* Connection Bar */}
-      <View class="flex-row items-center gap-1.5">
-        <View class="h-8 px-2.5 rounded bg-sky-500/15 border border-sky-500/40 items-center justify-center">
-          <Text class="text-xs font-bold font-mono text-sky-400">WS</Text>
+      <View class="flex-row items-center gap-1.5 min-w-0">
+        <View class="h-8 px-2.5 rounded bg-sky-500/15 border border-sky-500/40 items-center justify-center shrink-0">
+          <Text class="text-xs font-bold font-mono text-sky-600 dark:text-sky-400">WS</Text>
         </View>
         <If when={serviceOptions().length > 0}>
-          <Select
+          <AppSelect
             value={props.tab().endpoint.service || "quote_ws"}
-            items={serviceOptions()}
-            onChange={(e) => {
-              if (e.value) updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: e.value ?? "" }));
+            options={serviceOptions()}
+            onChange={(val) => {
+              if (val) updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: val }));
             }}
+            popupClass="min-w-80"
             trigger={
-              <View class="h-8 px-2 flex-row items-center gap-1 rounded bg-secondary border border-border">
+              <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-secondary hover:bg-accent border border-border shrink-0">
                 <Text class="text-[11px] font-mono text-secondary-foreground">
-                  {props.tab().endpoint.service || "quote_ws"} ▾
+                  {props.tab().endpoint.service || "quote_ws"}
                 </Text>
+                <Text class="text-xs text-muted-foreground">▾</Text>
               </View>
             }
-            popupClass="bg-popover border border-border rounded-md shadow-md py-1"
-            itemClass="px-2.5 py-1 text-xs font-mono text-popover-foreground focus:bg-accent"
           />
         </If>
         <Input
@@ -102,11 +107,11 @@ export function WsPanel(props: WsPanelProps) {
         </Button>
       </View>
 
-      <View class="flex-row items-center justify-between px-2 py-0.5 rounded bg-muted/40 border border-border/60">
-        <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1">
+      <View class="flex-row items-center justify-between gap-2 px-2 py-0.5 rounded bg-muted/40 border border-border/60 min-w-0">
+        <Text class="text-[11px] font-mono text-muted-foreground flex-1 min-w-0 line-clamp-1">
           → {props.tab().resolvedUrl}
         </Text>
-        <Text class="text-[11px] font-mono text-foreground">
+        <Text class="text-[11px] font-mono text-foreground shrink-0">
           状态: {st()?.status ?? "idle"} {st()?.error ? `· ${st()?.error}` : ""}
         </Text>
       </View>

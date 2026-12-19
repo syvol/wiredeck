@@ -18,6 +18,8 @@ import {
 export function EnvManagerModal() {
   const modalTab = signal<"services" | "secrets" | "runtime">("services");
   const selectedEnvId = linkedSignal<string>(() => activeEnvId());
+  const creatingEnv = signal(false);
+  const newEnvName = signal("");
 
   const selectedEnv = computed(() => {
     const p = project();
@@ -73,6 +75,34 @@ export function EnvManagerModal() {
     await saveEnvironmentDoc(doc);
   };
 
+  const createNewEnvironment = async () => {
+    const label = newEnvName().trim();
+    if (!label) return;
+    const slug =
+      label
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "") || `env_${Date.now()}`;
+    const doc: EnvironmentDoc = {
+      id: slug,
+      name: label,
+      color: "#06b6d4",
+      network: {
+        proxy: "direct",
+        insecureTls: true,
+        timeoutMs: 30000,
+      },
+      services: {
+        default: "http://127.0.0.1:8080",
+      },
+      variables: {},
+    };
+    await saveEnvironmentDoc(doc);
+    selectedEnvId.set(slug);
+    newEnvName.set("");
+    creatingEnv.set(false);
+  };
+
   const saveSecrets = async () => {
     const map: Record<string, string> = {};
     for (const [k, v] of editSecrets()) {
@@ -83,102 +113,182 @@ export function EnvManagerModal() {
 
   return (
     <Dialog
-      testID="env-manager-dialog"
       open={envModalOpen()}
+      animation="fade"
       onOpenChange={(e) => {
         if (!e.open) envModalOpen.set(false);
       }}
-      backdropClass="bg-black/55 items-center justify-center p-6"
-      class="w-[820px] max-w-[94%] h-[600px] max-h-[88%] bg-card border border-border rounded-lg shadow-2xl flex-col overflow-hidden"
+      backdropClass="bg-black/60"
+      class="w-full h-full items-center justify-center p-12"
+      style={{ pointerEvents: "box-none" }}
     >
+      <View
+        testID="env-manager-dialog"
+        style={{ pointerEvents: "auto" }}
+        class="w-[840px] max-w-[92%] h-[580px] max-h-[82%] bg-card border border-border rounded-xl shadow-2xl flex-col overflow-hidden"
+      >
       {/* Header */}
-      <View class="px-4 py-3 border-b border-border bg-sidebar flex-row items-center justify-between">
-        <View class="gap-0.5">
+      <View class="px-4 py-3 border-b border-border bg-sidebar flex-row items-center justify-between gap-3">
+        <View class="flex-1 min-w-0 gap-0.5">
           <Text class="text-sm font-bold text-foreground">
             环境、多前置服务与四层变量管理
           </Text>
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="text-[11px] text-muted-foreground line-clamp-1">
             优先级：Runtime (SQLite) &gt; .env.local 密钥 (Git 忽略) &gt; 当前环境 YAML &gt; 全局变量
           </Text>
         </View>
         <Button
           onPress={() => envModalOpen.set(false)}
-          class="px-2.5 py-1 rounded bg-secondary border border-border"
+          class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
         >
           <Text class="text-xs text-secondary-foreground">关闭</Text>
         </Button>
       </View>
 
       {/* Top Tabs */}
-      <View class="px-4 py-2 border-b border-border flex-row items-center justify-between">
-        <Tabs orientation="horizontal" class="flex-row gap-1.5">
+      <View class="px-4 py-2 border-b border-border bg-muted/30 flex-row items-center justify-between">
+        <Tabs orientation="horizontal" class="flex-row gap-1">
           <Tab
             selected={modalTab() === "services"}
             onPress={() => modalTab.set("services")}
-            class="px-3 py-1 rounded selected:bg-primary/15"
+            class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
           >
-            <Text class="text-xs font-medium text-foreground">环境与多服务 (YAML)</Text>
+            <Text
+              class={
+                modalTab() === "services"
+                  ? "text-xs font-semibold text-primary"
+                  : "text-xs font-medium text-muted-foreground"
+              }
+            >
+              环境与多服务 (YAML)
+            </Text>
           </Tab>
           <Tab
             selected={modalTab() === "secrets"}
             onPress={() => modalTab.set("secrets")}
-            class="px-3 py-1 rounded selected:bg-primary/15"
+            class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
           >
-            <Text class="text-xs font-medium text-foreground">🔒 本地私有密钥 (.env.local)</Text>
+            <Text
+              class={
+                modalTab() === "secrets"
+                  ? "text-xs font-semibold text-primary"
+                  : "text-xs font-medium text-muted-foreground"
+              }
+            >
+              🔒 本地私有密钥 (.env.local)
+            </Text>
           </Tab>
           <Tab
             selected={modalTab() === "runtime"}
             onPress={() => modalTab.set("runtime")}
-            class="px-3 py-1 rounded selected:bg-primary/15"
+            class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
           >
-            <Text class="text-xs font-medium text-foreground">⚡ Runtime 运行态变量 (SQLite)</Text>
+            <Text
+              class={
+                modalTab() === "runtime"
+                  ? "text-xs font-semibold text-primary"
+                  : "text-xs font-medium text-muted-foreground"
+              }
+            >
+              ⚡ Runtime 运行态变量 (SQLite)
+            </Text>
           </Tab>
         </Tabs>
       </View>
 
       {/* Tab 1: Multi-Service Environments */}
       <If when={modalTab() === "services"}>
-        <View class="flex-1 flex-row overflow-hidden">
-          <View class="w-48 bg-sidebar border-r border-border p-2 gap-1.5">
-            <Each of={project()?.environments ?? []} key={(e) => e.id ?? ""}>
-              {(env) => (
+        <View class="flex-1 flex-row min-h-0 overflow-hidden">
+          <View class="w-52 bg-sidebar border-r border-border p-2.5 flex-col gap-1.5 min-h-0 overflow-hidden">
+            <Scroll class="flex-1">
+              <View class="gap-1.5">
+                <Each of={project()?.environments ?? []} key={(e) => e.id ?? ""}>
+                  {(env) => (
+                    <Button
+                      testID={`env-item-${env().id}`}
+                      onPress={() => selectedEnvId.set(env().id ?? "")}
+                      class={
+                        selectedEnvId() === env().id
+                          ? "p-2 rounded-md bg-primary/15 border border-primary/50 flex-row items-center gap-2"
+                          : "p-2 rounded-md bg-card border border-border hover:bg-accent flex-row items-center gap-2"
+                      }
+                    >
+                      <View
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: 4,
+                          backgroundColor: env().color || "#3b82f6",
+                        }}
+                        class="shrink-0"
+                      />
+                      <Text class="text-xs font-medium text-foreground flex-1 min-w-0 line-clamp-1">
+                        {env().name}
+                      </Text>
+                      <If when={activeEnvId() === env().id}>
+                        <View class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 shrink-0">
+                          <Text class="text-[9px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            生效中
+                          </Text>
+                        </View>
+                      </If>
+                    </Button>
+                  )}
+                </Each>
+              </View>
+            </Scroll>
+
+            <If
+              when={creatingEnv()}
+              else={
                 <Button
-                  testID={`env-item-${env().id}`}
-                  onPress={() => selectedEnvId.set(env().id ?? "")}
-                  class={
-                    selectedEnvId() === env().id
-                      ? "p-2 rounded bg-primary/15 border border-primary/50 flex-row items-center gap-2"
-                      : "p-2 rounded bg-card border border-border hover:bg-accent flex-row items-center gap-2"
-                  }
+                  onPress={() => creatingEnv.set(true)}
+                  class="h-7 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                 >
-                  <View
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 4,
-                      backgroundColor: env().color || "#3b82f6",
-                    }}
-                  />
-                  <Text class="text-xs font-medium text-foreground flex-1 line-clamp-1">
-                    {env().name}
-                  </Text>
+                  <Text class="text-[11px] font-medium text-secondary-foreground">+ 新建环境</Text>
                 </Button>
-              )}
-            </Each>
+              }
+            >
+              <View class="p-2 rounded bg-card border border-primary/40 gap-1.5">
+                <Input
+                  value={newEnvName()}
+                  placeholder="环境名称 (如 QA)"
+                  onChange={(e) => newEnvName.set(e.value)}
+                  class="h-7 px-2 text-xs bg-background text-foreground border border-input rounded"
+                />
+                <View class="flex-row gap-1">
+                  <Button
+                    onPress={() => void createNewEnvironment()}
+                    class="flex-1 h-6 rounded bg-primary items-center justify-center"
+                  >
+                    <Text class="text-[10px] font-semibold text-primary-foreground">创建</Text>
+                  </Button>
+                  <Button
+                    onPress={() => {
+                      creatingEnv.set(false);
+                      newEnvName.set("");
+                    }}
+                    class="h-6 px-2 rounded bg-secondary border border-border items-center justify-center"
+                  >
+                    <Text class="text-[10px] text-secondary-foreground">取消</Text>
+                  </Button>
+                </View>
+              </View>
+            </If>
           </View>
 
-          <Scroll class="flex-1 p-3.5">
-            <View class="gap-3">
-              <View class="flex-row items-center justify-between">
+          <Scroll class="flex-1 p-4">
+            <View class="gap-3.5">
+              <View class="flex-row items-center justify-between gap-2">
                 <Input
                   value={editName()}
                   onChange={(e) => editName.set(e.value)}
-                  class="w-60 h-8 px-2.5 text-xs font-semibold bg-background text-foreground border border-border rounded"
+                  class="w-60 h-8 px-2.5 text-xs font-semibold bg-background text-foreground border border-input rounded"
                 />
-                <View class="flex-row gap-2">
+                <View class="flex-row gap-2 shrink-0">
                   <Button
                     onPress={() => void switchEnvironment(selectedEnvId())}
-                    class="h-8 px-3 rounded bg-secondary border border-border items-center justify-center"
+                    class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                   >
                     <Text class="text-xs text-secondary-foreground">设为激活环境</Text>
                   </Button>
@@ -192,20 +302,20 @@ export function EnvManagerModal() {
               </View>
 
               {/* Network Policy */}
-              <View class="p-2.5 rounded bg-muted/40 border border-border gap-2">
+              <View class="p-2.5 rounded-md bg-muted/40 border border-border gap-2">
                 <Text class="text-xs font-semibold text-foreground">网络代理与 TLS 策略</Text>
                 <View class="flex-row items-center gap-3">
-                  <Text class="text-xs text-muted-foreground">代理:</Text>
+                  <Text class="text-xs text-muted-foreground shrink-0">代理:</Text>
                   <Input
                     value={editProxy()}
                     placeholder="direct | system | http://127.0.0.1:7890 | socks5://127.0.0.1:1080"
                     onChange={(e) => editProxy.set(e.value)}
-                    class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                    class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                   />
                   <Checkbox
                     checked={editInsecureTls()}
                     onChange={(e) => editInsecureTls.set(e.checked)}
-                    class="flex-row items-center gap-1.5"
+                    class="flex-row items-center gap-1.5 shrink-0"
                     indicatorClass="size-4 rounded border border-input bg-background checked:bg-primary items-center justify-center"
                     indicator={
                       <If when={editInsecureTls()}>
@@ -225,8 +335,13 @@ export function EnvManagerModal() {
                     多前置服务地址 (Services — HTTP / AI SSE / WS / gRPC 一键联动)
                   </Text>
                   <Button
-                    onPress={() => editServices.update((prev) => [...prev, ["new_service", "http://127.0.0.1:8080"]])}
-                    class="px-2 py-0.5 rounded bg-secondary border border-border"
+                    onPress={() =>
+                      editServices.update((prev) => [
+                        ...prev,
+                        [`service_${prev.length + 1}`, "http://127.0.0.1:8080"],
+                      ])
+                    }
+                    class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
                   >
                     <Text class="text-[10px] text-secondary-foreground">+ 添加服务</Text>
                   </Button>
@@ -236,22 +351,32 @@ export function EnvManagerModal() {
                     <View class="flex-row items-center gap-2">
                       <Input
                         value={pair()[0]}
+                        placeholder="service_key"
                         onChange={(e) =>
                           editServices.update((prev) =>
                             prev.map((row, i) => (i === idx() ? [e.value, row[1]] : row)),
                           )
                         }
-                        class="w-36 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                        class="w-36 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                       />
                       <Input
                         value={pair()[1]}
+                        placeholder="https://api.example.com"
                         onChange={(e) =>
                           editServices.update((prev) =>
                             prev.map((row, i) => (i === idx() ? [row[0], e.value] : row)),
                           )
                         }
-                        class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                        class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                       />
+                      <Button
+                        onPress={() =>
+                          editServices.update((prev) => prev.filter((_, i) => i !== idx()))
+                        }
+                        class="size-7 rounded hover:bg-destructive/15 items-center justify-center shrink-0"
+                      >
+                        <Text class="text-xs text-muted-foreground">×</Text>
+                      </Button>
                     </View>
                   )}
                 </Each>
@@ -263,7 +388,7 @@ export function EnvManagerModal() {
                   <Text class="text-xs font-semibold text-foreground">团队共享变量 (Git 跟踪)</Text>
                   <Button
                     onPress={() => editVars.update((prev) => [...prev, ["new_var", ""]])}
-                    class="px-2 py-0.5 rounded bg-secondary border border-border"
+                    class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
                   >
                     <Text class="text-[10px] text-secondary-foreground">+ 添加变量</Text>
                   </Button>
@@ -273,22 +398,32 @@ export function EnvManagerModal() {
                     <View class="flex-row items-center gap-2">
                       <Input
                         value={pair()[0]}
+                        placeholder="var_name"
                         onChange={(e) =>
                           editVars.update((prev) =>
                             prev.map((row, i) => (i === idx() ? [e.value, row[1]] : row)),
                           )
                         }
-                        class="w-40 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                        class="w-40 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                       />
                       <Input
                         value={pair()[1]}
+                        placeholder="value"
                         onChange={(e) =>
                           editVars.update((prev) =>
                             prev.map((row, i) => (i === idx() ? [row[0], e.value] : row)),
                           )
                         }
-                        class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+                        class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                       />
+                      <Button
+                        onPress={() =>
+                          editVars.update((prev) => prev.filter((_, i) => i !== idx()))
+                        }
+                        class="size-7 rounded hover:bg-destructive/15 items-center justify-center shrink-0"
+                      >
+                        <Text class="text-xs text-muted-foreground">×</Text>
+                      </Button>
                     </View>
                   )}
                 </Each>
@@ -300,15 +435,15 @@ export function EnvManagerModal() {
 
       {/* Tab 2: Private Local Secrets (.env.local) */}
       <If when={modalTab() === "secrets"}>
-        <View class="flex-1 p-4 gap-3 overflow-hidden">
-          <View class="flex-row items-center justify-between">
-            <Text class="text-xs text-muted-foreground">
-              存放个人 API Key / 数据库密码等机密，落盘于 `environments/.env.local` 并自动写入 `.gitignore`。
+        <View class="flex-1 p-4 gap-3 min-h-0 overflow-hidden">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-xs text-muted-foreground flex-1 min-w-0">
+              存放个人 API Key / 数据库密码等机密，落盘于 environments/.env.local 并自动写入 .gitignore。
             </Text>
-            <View class="flex-row gap-2">
+            <View class="flex-row gap-2 shrink-0">
               <Button
                 onPress={() => editSecrets.update((prev) => [...prev, ["NEW_SECRET", ""]])}
-                class="h-7 px-2.5 rounded bg-secondary border border-border items-center justify-center"
+                class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
               >
                 <Text class="text-xs text-secondary-foreground">+ 密钥</Text>
               </Button>
@@ -321,52 +456,73 @@ export function EnvManagerModal() {
             </View>
           </View>
           <Scroll class="flex-1">
-            <View class="gap-1.5">
-              <Each of={editSecrets()} key="index">
-                {(pair, idx) => (
-                  <View class="flex-row items-center gap-2">
-                    <Input
-                      value={pair()[0]}
-                      onChange={(e) =>
-                        editSecrets.update((prev) =>
-                          prev.map((row, i) => (i === idx() ? [e.value, row[1]] : row)),
-                        )
-                      }
-                      class="w-48 h-8 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
-                    />
-                    <Input
-                      value={pair()[1]}
-                      masked={true}
-                      onChange={(e) =>
-                        editSecrets.update((prev) =>
-                          prev.map((row, i) => (i === idx() ? [row[0], e.value] : row)),
-                        )
-                      }
-                      class="flex-1 h-8 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
-                    />
-                  </View>
-                )}
-              </Each>
-            </View>
+            <If
+              when={editSecrets().length > 0}
+              else={
+                <View class="py-10 items-center justify-center">
+                  <Text class="text-xs text-muted-foreground">
+                    尚无本地私有密钥，点击右上角「+ 密钥」添加（绝不会提交至 Git）
+                  </Text>
+                </View>
+              }
+            >
+              <View class="gap-1.5">
+                <Each of={editSecrets()} key="index">
+                  {(pair, idx) => (
+                    <View class="flex-row items-center gap-2">
+                      <Input
+                        value={pair()[0]}
+                        placeholder="SECRET_KEY"
+                        onChange={(e) =>
+                          editSecrets.update((prev) =>
+                            prev.map((row, i) => (i === idx() ? [e.value, row[1]] : row)),
+                          )
+                        }
+                        class="w-48 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
+                      />
+                      <Input
+                        value={pair()[1]}
+                        masked={true}
+                        placeholder="secret value"
+                        onChange={(e) =>
+                          editSecrets.update((prev) =>
+                            prev.map((row, i) => (i === idx() ? [row[0], e.value] : row)),
+                          )
+                        }
+                        class="flex-1 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
+                      />
+                      <Button
+                        onPress={() =>
+                          editSecrets.update((prev) => prev.filter((_, i) => i !== idx()))
+                        }
+                        class="size-7 rounded hover:bg-destructive/15 items-center justify-center shrink-0"
+                      >
+                        <Text class="text-xs text-muted-foreground">×</Text>
+                      </Button>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
           </Scroll>
         </View>
       </If>
 
       {/* Tab 3: Runtime Ephemeral Variables (SQLite) */}
       <If when={modalTab() === "runtime"}>
-        <View class="flex-1 p-4 gap-3 overflow-hidden">
+        <View class="flex-1 p-4 gap-3 min-h-0 overflow-hidden">
           <View class="flex-row items-center gap-2">
             <Input
               value={newRtKey()}
               placeholder="变量名 (e.g. access_token)"
               onChange={(e) => newRtKey.set(e.value)}
-              class="w-44 h-8 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+              class="w-44 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
             />
             <Input
               value={newRtVal()}
               placeholder="临时覆盖值（存 SQLite，不弄脏 Git）"
               onChange={(e) => newRtVal.set(e.value)}
-              class="flex-1 h-8 px-2 text-xs font-mono bg-background text-foreground border border-border rounded"
+              class="flex-1 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
             />
             <Button
               onPress={() => {
@@ -376,36 +532,48 @@ export function EnvManagerModal() {
                   newRtVal.set("");
                 }
               }}
-              class="h-8 px-3 rounded bg-primary items-center justify-center"
+              class="h-8 px-3 rounded bg-primary items-center justify-center shrink-0"
             >
               <Text class="text-xs font-semibold text-primary-foreground">写入 Runtime</Text>
             </Button>
           </View>
 
           <Scroll class="flex-1">
-            <View class="gap-1.5">
-              <Each of={Object.entries(project()?.runtimeVars ?? {})} key={(e) => e[0]}>
-                {(entry) => (
-                  <View class="p-2 rounded bg-background border border-border flex-row items-center justify-between gap-2">
-                    <Text class="w-44 text-xs font-mono font-semibold text-primary">
-                      {entry()[0]}
-                    </Text>
-                    <Text class="flex-1 text-xs font-mono text-foreground line-clamp-1">
-                      {entry()[1]}
-                    </Text>
-                    <Button
-                      onPress={() => void deleteRuntimeVariable(entry()[0])}
-                      class="px-2 py-0.5 rounded bg-destructive/15 border border-destructive/40"
-                    >
-                      <Text class="text-[10px] text-destructive">删除</Text>
-                    </Button>
-                  </View>
-                )}
-              </Each>
-            </View>
+            <If
+              when={Object.keys(project()?.runtimeVars ?? {}).length > 0}
+              else={
+                <View class="py-10 items-center justify-center">
+                  <Text class="text-xs text-muted-foreground">
+                    尚无运行态临时变量（请求后置提取器或脚本写入的变量会自动出现在此处）
+                  </Text>
+                </View>
+              }
+            >
+              <View class="gap-1.5">
+                <Each of={Object.entries(project()?.runtimeVars ?? {})} key={(e) => e[0]}>
+                  {(entry) => (
+                    <View class="p-2 rounded bg-background border border-border flex-row items-center justify-between gap-2">
+                      <Text class="w-44 text-xs font-mono font-semibold text-primary shrink-0">
+                        {entry()[0]}
+                      </Text>
+                      <Text class="flex-1 min-w-0 text-xs font-mono text-foreground line-clamp-1">
+                        {entry()[1]}
+                      </Text>
+                      <Button
+                        onPress={() => void deleteRuntimeVariable(entry()[0])}
+                        class="px-2 py-0.5 rounded bg-destructive/15 border border-destructive/40 shrink-0"
+                      >
+                        <Text class="text-[10px] text-destructive">删除</Text>
+                      </Button>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
           </Scroll>
         </View>
       </If>
+      </View>
     </Dialog>
   );
 }

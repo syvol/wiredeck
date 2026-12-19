@@ -4,8 +4,9 @@
 //! - Zen Debug / Split-Right mode (`showDocMeta = false`): compact Key/Value editor only.
 
 import { Scroll, Text, View } from "nsh";
-import { Button, Checkbox, Input, Select } from "nsh/base";
+import { Button, Checkbox, Input } from "nsh/base";
 import type { KvParam } from "wiredeck-native";
+import { AppSelect } from "./AppSelect";
 
 export interface UnifiedKvTableProps {
   rows: () => KvParam[];
@@ -123,50 +124,48 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                       />
                     }
                   >
-                    <Select
+                    <AppSelect
                       value={row().value || null}
-                      items={(row().enumValues ?? []).map((v) => ({ value: v, title: v }))}
-                      onChange={(e) => {
-                        if (e.value !== null) updateRow(idx(), { value: e.value }, false);
+                      options={(row().enumValues ?? []).map((v) => ({ value: v, title: v }))}
+                      onChange={(val) => {
+                        if (val !== null) updateRow(idx(), { value: val }, false);
                       }}
+                      popupClass="min-w-40"
                       trigger={
-                        <View class="h-7 px-2 flex-row items-center justify-between bg-background border border-primary/50 rounded">
-                          <Text class="text-xs font-mono text-foreground">
+                        <View class="h-7 px-2 flex-row items-center justify-between bg-background border border-primary/50 hover:bg-accent/50 rounded">
+                          <Text class="text-xs font-mono text-foreground line-clamp-1">
                             {row().value || row().enumValues?.[0] || "选择枚举"}
                           </Text>
-                          <Text class="text-[10px] text-muted-foreground">▾</Text>
+                          <Text class="text-xs text-muted-foreground shrink-0">▾</Text>
                         </View>
                       }
-                      popupClass="bg-popover border border-border rounded-md shadow-md py-1"
-                      listClass="max-h-48"
-                      itemClass="px-2.5 py-1 text-xs font-mono text-popover-foreground focus:bg-accent selected:text-primary"
                     />
                   </If>
                 </View>
 
                 <If when={props.showDocMeta()}>
                   <View class="w-28 flex-row items-center gap-1">
-                    <Select
+                    <AppSelect
                       value={row().paramType || "string"}
-                      items={[
+                      options={[
                         { value: "string", title: "string" },
                         { value: "integer", title: "integer" },
                         { value: "number", title: "number" },
                         { value: "boolean", title: "boolean" },
                         { value: "enum", title: "enum" },
                       ]}
-                      onChange={(e) => {
-                        if (e.value) updateRow(idx(), { paramType: e.value }, true);
+                      onChange={(val) => {
+                        if (val) updateRow(idx(), { paramType: val }, true);
                       }}
+                      popupClass="min-w-32"
                       trigger={
-                        <View class="h-7 px-1.5 flex-row items-center bg-muted/50 border border-border rounded">
+                        <View class="h-7 px-1.5 flex-row items-center gap-1 bg-muted/60 hover:bg-accent border border-border rounded">
                           <Text class="text-[11px] font-mono text-foreground">
                             {row().paramType || "string"}
                           </Text>
+                          <Text class="text-[10px] text-muted-foreground">▾</Text>
                         </View>
                       }
-                      popupClass="bg-popover border border-border rounded-md shadow-md py-1"
-                      itemClass="px-2 py-1 text-xs font-mono text-popover-foreground focus:bg-accent"
                     />
                     <Button
                       onPress={() => updateRow(idx(), { required: !(row().required ?? false) }, true)}

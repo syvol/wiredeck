@@ -9,10 +9,10 @@ import {
   Input,
   ResizablePanel,
   ResizablePanelGroup,
-  Select,
   Tab,
   Tabs,
 } from "nsh/base";
+import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
 import { FrameTimeline } from "../inspectors/FrameTimeline";
@@ -64,59 +64,60 @@ export function GrpcPanel(props: GrpcPanelProps) {
   const serviceOptions = computed(() =>
     Object.entries(activeEnvironment()?.services ?? {}).map(([k, u]) => ({
       value: k,
-      title: `${k} (${u})`,
+      title: k,
+      subtitle: u,
     })),
   );
 
   return (
     <View class="flex-1 flex-col gap-2 overflow-hidden">
       {/* Top gRPC Target & Discovery Bar */}
-      <View class="flex-row items-center gap-1.5">
-        <View class="h-8 px-2.5 rounded bg-cyan-500/15 border border-cyan-500/40 items-center justify-center">
-          <Text class="text-xs font-bold font-mono text-cyan-400">gRPC</Text>
+      <View class="flex-row items-center gap-1.5 min-w-0">
+        <View class="h-8 px-2.5 rounded bg-cyan-500/15 border border-cyan-500/40 items-center justify-center shrink-0">
+          <Text class="text-xs font-bold font-mono text-cyan-600 dark:text-cyan-400">gRPC</Text>
         </View>
 
-        <Select
+        <AppSelect
           value={props.tab().endpoint.grpcSchemaMode || "proto_file"}
-          items={[
-            { value: "proto_file", title: "Proto 文件 (protox)" },
-            { value: "reflection", title: "Server Reflection" },
+          options={[
+            { value: "proto_file", title: "Proto 文件", subtitle: "protox 纯 Rust 解析" },
+            { value: "reflection", title: "Server Reflection", subtitle: "v1 / v1alpha" },
           ]}
-          onChange={(e) => {
-            if (e.value) {
+          onChange={(val) => {
+            if (val) {
               updateTabDraft(props.tab().id, (ep) => ({
                 ...ep,
-                grpcSchemaMode: e.value ?? "proto_file",
+                grpcSchemaMode: val,
               }));
             }
           }}
+          popupClass="min-w-60"
           trigger={
-            <View class="h-8 px-2 flex-row items-center gap-1 rounded bg-card border border-border">
+            <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-card hover:bg-accent border border-input shrink-0">
               <Text class="text-[11px] font-mono text-foreground">
-                {props.tab().endpoint.grpcSchemaMode === "reflection" ? "Reflection" : ".proto"} ▾
+                {props.tab().endpoint.grpcSchemaMode === "reflection" ? "Reflection" : ".proto"}
               </Text>
+              <Text class="text-xs text-muted-foreground">▾</Text>
             </View>
           }
-          popupClass="bg-popover border border-border rounded-md shadow-md py-1"
-          itemClass="px-2.5 py-1.5 text-xs text-popover-foreground focus:bg-accent"
         />
 
         <If when={serviceOptions().length > 0}>
-          <Select
+          <AppSelect
             value={props.tab().endpoint.service || "order_grpc"}
-            items={serviceOptions()}
-            onChange={(e) => {
-              if (e.value) updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: e.value ?? "" }));
+            options={serviceOptions()}
+            onChange={(val) => {
+              if (val) updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: val }));
             }}
+            popupClass="min-w-80"
             trigger={
-              <View class="h-8 px-2 flex-row items-center gap-1 rounded bg-secondary border border-border">
+              <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-secondary hover:bg-accent border border-border shrink-0">
                 <Text class="text-[11px] font-mono text-secondary-foreground">
-                  {props.tab().endpoint.service || "order_grpc"} ▾
+                  {props.tab().endpoint.service || "order_grpc"}
                 </Text>
+                <Text class="text-xs text-muted-foreground">▾</Text>
               </View>
             }
-            popupClass="bg-popover border border-border rounded-md shadow-md py-1"
-            itemClass="px-2.5 py-1.5 text-xs font-mono text-popover-foreground focus:bg-accent"
           />
         </If>
 
@@ -160,68 +161,69 @@ export function GrpcPanel(props: GrpcPanelProps) {
       </View>
 
       {/* Discovered Service & Method Picker */}
-      <View class="flex-row items-center gap-2 px-2 py-1 rounded bg-muted/40 border border-border/60">
-        <Select
+      <View class="flex-row items-center gap-2 flex-wrap px-2 py-1 rounded bg-muted/40 border border-border/60">
+        <AppSelect
           value={props.tab().endpoint.grpcService || null}
           placeholder="选择 Service"
-          items={props.tab().grpcServices.map((s) => ({
+          options={props.tab().grpcServices.map((s) => ({
             value: s.fullName ?? "",
             title: s.fullName ?? "",
           }))}
-          onChange={(e) => {
-            if (!e.value) return;
-            const svc = props.tab().grpcServices.find((s) => s.fullName === e.value);
+          onChange={(val) => {
+            if (!val) return;
+            const svc = props.tab().grpcServices.find((s) => s.fullName === val);
             const firstM = svc?.methods?.[0];
             updateTabDraft(props.tab().id, (ep) => ({
               ...ep,
-              grpcService: e.value ?? "",
+              grpcService: val,
               grpcMethod: firstM?.name ?? ep.grpcMethod,
               grpcCallType: firstM?.callType ?? ep.grpcCallType,
             }));
           }}
+          popupClass="min-w-64"
           trigger={
-            <View class="h-7 px-2 flex-row items-center gap-1 rounded bg-card border border-border">
+            <View class="h-7 px-2 flex-row items-center gap-1.5 rounded bg-card hover:bg-accent border border-input">
               <Text class="text-[11px] font-mono text-foreground">
-                {props.tab().endpoint.grpcService || "未选择 Service"} ▾
+                {props.tab().endpoint.grpcService || "未选择 Service"}
               </Text>
+              <Text class="text-xs text-muted-foreground">▾</Text>
             </View>
           }
-          popupClass="bg-popover border border-border rounded-md shadow-md py-1 min-w-56"
-          itemClass="px-2.5 py-1 text-xs font-mono text-popover-foreground focus:bg-accent"
         />
 
         <Text class="text-xs text-muted-foreground">/</Text>
 
-        <Select
+        <AppSelect
           value={props.tab().endpoint.grpcMethod || null}
           placeholder="选择 Method"
-          items={(selectedService()?.methods ?? []).map((m) => ({
+          options={(selectedService()?.methods ?? []).map((m) => ({
             value: m.name ?? "",
-            title: `${m.name} (${m.callType})`,
+            title: m.name ?? "",
+            subtitle: m.callType ?? "unary",
           }))}
-          onChange={(e) => {
-            if (!e.value) return;
-            const m = (selectedService()?.methods ?? []).find((x) => x.name === e.value);
+          onChange={(val) => {
+            if (!val) return;
+            const m = (selectedService()?.methods ?? []).find((x) => x.name === val);
             updateTabDraft(props.tab().id, (ep) => ({
               ...ep,
-              grpcMethod: e.value ?? "",
+              grpcMethod: val,
               grpcCallType: m?.callType ?? "unary",
               body: m?.sampleJson && !ep.body?.trim() ? m.sampleJson : ep.body,
             }));
           }}
+          popupClass="min-w-64"
           trigger={
-            <View class="h-7 px-2 flex-row items-center gap-1 rounded bg-card border border-border">
+            <View class="h-7 px-2 flex-row items-center gap-1.5 rounded bg-card hover:bg-accent border border-input">
               <Text class="text-[11px] font-mono text-primary font-semibold">
-                {props.tab().endpoint.grpcMethod || "未选择 Method"} ▾
+                {props.tab().endpoint.grpcMethod || "未选择 Method"}
               </Text>
+              <Text class="text-xs text-muted-foreground">▾</Text>
             </View>
           }
-          popupClass="bg-popover border border-border rounded-md shadow-md py-1 min-w-56"
-          itemClass="px-2.5 py-1 text-xs font-mono text-popover-foreground focus:bg-accent"
         />
 
         <View class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30">
-          <Text class="text-[10px] font-mono text-cyan-400">
+          <Text class="text-[10px] font-mono text-cyan-600 dark:text-cyan-400">
             {props.tab().endpoint.grpcCallType || "unary"}
           </Text>
         </View>
@@ -250,10 +252,10 @@ export function GrpcPanel(props: GrpcPanelProps) {
       {/* Request Message / Metadata + Response */}
       <ResizablePanelGroup
         axis="vertical"
-        class="flex-1"
+        class="flex-1 min-h-0"
         handleClass="bg-border group-hover:bg-primary"
       >
-        <ResizablePanel size={250} minSize={130} class="flex-1 flex-col gap-1.5 pb-1.5">
+        <ResizablePanel size={250} minSize={130} class="flex-col min-h-0 overflow-hidden gap-1.5 pb-1.5">
           <View class="flex-row items-center justify-between border-b border-border pb-1">
             <Tabs orientation="horizontal" class="flex-row gap-1">
               <Tab
@@ -319,7 +321,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
           </If>
         </ResizablePanel>
 
-        <ResizablePanel size={310} minSize={150} class="flex-1 flex-col gap-1.5 pt-1.5">
+        <ResizablePanel minSize={150} class="flex-col min-h-0 overflow-hidden gap-1.5 pt-1.5">
           <If
             when={isUnary()}
             else={
