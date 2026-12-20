@@ -7,6 +7,8 @@ import { effect, Scroll, Text, View } from "nsh";
 import { Button, Tab, Tabs, Terminal, type TerminalRef } from "nsh/base";
 import {
   activeStreamCount,
+  activeTab,
+  activeWorkbenchTab,
   bottomDrawerOpen,
   bottomDrawerTab,
   consoleLogs,
@@ -54,7 +56,9 @@ export function BottomDrawer() {
           </Text>
         </View>
         <Text class="text-[10px] font-mono text-muted-foreground">
-          ⌘K 命令 · ⌘1-4 切视图 · ⌘↩ 执行 · ⌘S 保存用例 · ⌘⇧S 同步文档 · ⌘J 抽屉
+          {activeWorkbenchTab() && !activeTab()
+            ? "⌘K 命令 · ⌘S 保存模型 · ⌘W 关闭标签页 · ⌘J 抽屉"
+            : "⌘K 命令 · ⌘1-4 切视图 · ⌘↩ 执行 · ⌘S 保存用例 · ⌘⇧S 同步文档 · ⌘J 抽屉"}
         </Text>
       </View>
 

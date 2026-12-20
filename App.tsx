@@ -20,6 +20,7 @@ import { AppSidebar } from "./src/shell/Sidebar";
 import { AppTitleBar } from "./src/shell/TitleBar";
 import {
   activeTab,
+  activeWorkbenchTab,
   appAppearance,
   bootstrapWorkspace,
   bottomDrawerOpen,
@@ -37,7 +38,7 @@ import {
   openResponseDiffWithHistory,
   openSpecSyncPreview,
   project,
-  saveCurrentCase,
+  saveActiveTab,
   scratchpadModalOpen,
   setTabMode,
   showHome,
@@ -116,7 +117,7 @@ function WiredeckApp() {
             onSelect: () => project() ? newEndpointModalOpen.set(true) : openProjectHub("open"),
           },
           {
-            label: activeTab()
+            label: activeWorkbenchTab()
               ? "关闭当前标签页"
               : project()
                 ? "关闭当前项目..."
@@ -126,12 +127,9 @@ function WiredeckApp() {
           },
           { type: "separator" },
           {
-            label: "保存当前调试用例",
+            label: activeWorkbenchTab() && !activeTab() ? "保存数据模型" : "保存当前调试用例",
             shortcut: "mod+s",
-            onSelect: () => {
-              const cur = activeTab();
-              if (cur) void saveCurrentCase(cur.id);
-            },
+            onSelect: saveActiveTab,
           },
           {
             label: "同步至接口文档 Spec",
@@ -259,10 +257,7 @@ function WiredeckApp() {
       const cur = activeTab();
       if (cur) setTabMode(cur.id, "doc");
     },
-    "mod+s": () => {
-      const cur = activeTab();
-      if (cur) void saveCurrentCase(cur.id);
-    },
+    "mod+s": saveActiveTab,
     "mod+shift+s": () => {
       const cur = activeTab();
       if (cur) openSpecSyncPreview(cur.id);

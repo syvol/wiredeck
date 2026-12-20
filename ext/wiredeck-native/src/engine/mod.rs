@@ -4,6 +4,7 @@
 use std::sync::OnceLock;
 
 pub mod aisse;
+pub mod body;
 pub mod grpc;
 pub mod http;
 pub mod mcp;

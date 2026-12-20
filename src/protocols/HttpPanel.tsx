@@ -15,6 +15,8 @@ import {
   Tabs,
 } from "nsh/base";
 import { WorkspaceApi, type KvParam, type UnaryResult } from "wiredeck-native";
+import { BodyTypeSelector, RequestBodyEditor } from "./RequestBodyEditor";
+import { bodyType } from "./bodyTypes";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
@@ -107,7 +109,7 @@ export function HttpPanel(props: HttpPanelProps) {
   const schemaFields = computed<KvParam[]>(() => {
     const ep = props.tab().endpoint;
     const p = project();
-    if (!ep.bodySchemaJson) return [];
+    if (!ep.bodySchemaJson || bodyType(ep.bodyType) !== "json") return [];
     try {
       return WorkspaceApi.extractSchemaFields(p?.rootPath ?? "", ep.bodySchemaJson);
     } catch {
@@ -380,95 +382,69 @@ export function HttpPanel(props: HttpPanelProps) {
           </If>
 
           <If when={reqSubTab() === "body"}>
-            <View class="flex-1 flex-row gap-2 overflow-hidden">
-              <View class="flex-1 flex-col gap-1 overflow-hidden">
-                <View class="flex-row items-center justify-between">
-                  <View class="flex-row gap-1">
-                    {(["json", "text", "graphql", "form"] as const).map((bt) => (
-                      <Button
-                        onPress={() =>
-                          updateTabDraft(props.tab().id, (ep) => ({ ...ep, bodyType: bt }))
-                        }
-                        class={
-                          (props.tab().endpoint.bodyType || "json") === bt
-                            ? "px-2 py-0.5 rounded bg-primary/15 border border-primary/40"
-                            : "px-2 py-0.5 rounded bg-muted border border-border"
-                        }
-                      >
-                        <Text class="text-[10px] font-mono text-foreground">{bt.toUpperCase()}</Text>
-                      </Button>
-                    ))}
+            <View class="flex-1 min-w-0 min-h-0 gap-1 overflow-hidden">
+              <View class="flex-row items-center gap-1.5 min-w-0">
+                <BodyTypeSelector tab={props.tab} />
+                <If when={props.showDocMeta() && schemaFields().length > 0}>
+                  <View class="flex-row gap-1.5">
+                    <Button
+                      onPress={applySampleFromSchema}
+                      class="px-2 py-0.5 rounded bg-secondary border border-border"
+                    >
+                      <Text class="text-[10px] text-secondary-foreground">填入文档示例</Text>
+                    </Button>
+                    <Button
+                      onPress={() => showSchemaSidebar.update((v) => !v)}
+                      class="px-2 py-0.5 rounded bg-secondary border border-border"
+                    >
+                      <Text class="text-[10px] text-secondary-foreground">
+                        {showSchemaSidebar() ? "收起约束侧栏" : "展开约束侧栏"}
+                      </Text>
+                    </Button>
                   </View>
-                  <If when={props.showDocMeta() && schemaFields().length > 0}>
-                    <View class="flex-row gap-1.5">
-                      <Button
-                        onPress={applySampleFromSchema}
-                        class="px-2 py-0.5 rounded bg-secondary border border-border"
-                      >
-                        <Text class="text-[10px] text-secondary-foreground">填入文档示例</Text>
-                      </Button>
-                      <Button
-                        onPress={() => showSchemaSidebar.update((v) => !v)}
-                        class="px-2 py-0.5 rounded bg-secondary border border-border"
-                      >
-                        <Text class="text-[10px] text-secondary-foreground">
-                          {showSchemaSidebar() ? "收起约束侧栏" : "展开约束侧栏"}
-                        </Text>
-                      </Button>
-                    </View>
-                  </If>
-                </View>
-                <SmartCodeEditor
-                  value={() => props.tab().endpoint.body ?? ""}
-                  language={() =>
-                    (props.tab().endpoint.bodyType || "json") === "json" ? "json" : "text"
-                  }
-                  diagnostics={() => props.tab().diagnostics}
-                  schemaFields={schemaFields}
-                  onChange={(val) =>
-                    updateTabDraft(props.tab().id, (ep) => ({ ...ep, body: val }))
-                  }
-                />
+                </If>
               </View>
-
-              {/* Blended Mode Inline Body Schema Constraints Sidebar */}
-              <If when={props.showDocMeta() && showSchemaSidebar() && schemaFields().length > 0}>
-                <View class="w-64 bg-sidebar border border-border rounded-md p-2 flex-col gap-1.5">
-                  <Text class="text-[11px] font-semibold text-foreground">
-                    📖 Body 字段约束 ({props.tab().endpoint.bodySchemaRef || "Inline Schema"})
-                  </Text>
-                  <Scroll class="flex-1">
-                    <View class="gap-1.5">
-                      <Each of={schemaFields()} key={(f) => f.key ?? ""}>
-                        {(f) => (
-                          <View class="p-1.5 rounded bg-card border border-border/70 gap-0.5">
-                            <View class="flex-row items-center justify-between">
-                              <Text class="text-[11px] font-mono font-semibold text-foreground">
-                                {f().key}
-                              </Text>
-                              <Text
-                                class={
-                                  f().required
-                                    ? "text-[10px] font-mono text-destructive"
-                                    : "text-[10px] font-mono text-muted-foreground"
-                                }
-                              >
-                                {f().paramType}
-                                {f().required ? "*" : ""}
-                              </Text>
+              <View class="flex-1 min-h-0 flex-row gap-2 overflow-hidden">
+                <RequestBodyEditor tab={props.tab} schemaFields={schemaFields} />
+                {/* Blended Mode Inline Body Schema Constraints Sidebar */}
+                <If when={props.showDocMeta() && showSchemaSidebar() && schemaFields().length > 0}>
+                  <View class="w-64 bg-sidebar border border-border rounded-md p-2 flex-col gap-1.5">
+                    <Text class="text-[11px] font-semibold text-foreground">
+                      📖 Body 字段约束 ({props.tab().endpoint.bodySchemaRef || "Inline Schema"})
+                    </Text>
+                    <Scroll class="flex-1">
+                      <View class="gap-1.5">
+                        <Each of={schemaFields()} key={(f) => f.key ?? ""}>
+                          {(f) => (
+                            <View class="p-1.5 rounded bg-card border border-border/70 gap-0.5">
+                              <View class="flex-row items-center justify-between">
+                                <Text class="text-[11px] font-mono font-semibold text-foreground">
+                                  {f().key}
+                                </Text>
+                                <Text
+                                  class={
+                                    f().required
+                                      ? "text-[10px] font-mono text-destructive"
+                                      : "text-[10px] font-mono text-muted-foreground"
+                                  }
+                                >
+                                  {f().paramType}
+                                  {f().required ? "*" : ""}
+                                </Text>
+                              </View>
+                              <If when={Boolean(f().description)}>
+                                <Text class="text-[10px] text-muted-foreground">
+                                  {f().description}
+                                </Text>
+                              </If>
                             </View>
-                            <If when={Boolean(f().description)}>
-                              <Text class="text-[10px] text-muted-foreground">
-                                {f().description}
-                              </Text>
-                            </If>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </Scroll>
-                </View>
-              </If>
+                          )}
+                        </Each>
+                      </View>
+                    </Scroll>
+                  </View>
+                </If>
+              </View>
             </View>
           </If>
 

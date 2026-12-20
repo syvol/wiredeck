@@ -9,6 +9,8 @@ import { Application, isAvailable } from "nsh/desktop";
 import {
   closeConfirmKind,
   closingProject,
+  closingSchema,
+  discardSchemaTab,
   confirmCloseProject,
   dismissClose,
   hasScratchpads,
@@ -32,6 +34,19 @@ export function CloseConfirmModal() {
         style={{ pointerEvents: "auto" }}
         class="w-[440px] max-w-[90%] bg-card border border-border rounded-xl shadow-2xl p-4 gap-3"
       >
+        <If when={closeConfirmKind() === "schema"}>
+          <Text class="text-sm font-semibold text-foreground">放弃对「{closingSchema()?.schema.name}」的修改？</Text>
+          <Text class="text-xs text-muted-foreground">模型尚未保存。取消后可以继续编辑或按 ⌘S 保存。</Text>
+          <View class="flex-row items-center justify-end gap-2 pt-1">
+            <Button testID="close-confirm-cancel-btn" onPress={dismissClose} class="h-8 px-3 rounded bg-secondary items-center justify-center">
+              <Text class="text-xs text-foreground">取消</Text>
+            </Button>
+            <Button testID="discard-schema-btn" onPress={discardSchemaTab} class="h-8 px-3 rounded bg-destructive items-center justify-center">
+              <Text class="text-xs text-white">放弃并关闭</Text>
+            </Button>
+          </View>
+        </If>
+
         <If when={closeConfirmKind() === "project"}>
           <View class="gap-1.5">
             <Text class="text-sm font-bold text-foreground">确认关闭项目？</Text>

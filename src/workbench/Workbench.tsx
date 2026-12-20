@@ -14,6 +14,7 @@ import {
   Toggle,
   ToggleGroup,
 } from "nsh/base";
+import { AppSelect } from "../editors/AppSelect";
 import { AiSsePanel } from "../protocols/AiSsePanel";
 import { GrpcPanel } from "../protocols/GrpcPanel";
 import { HttpPanel } from "../protocols/HttpPanel";
@@ -21,13 +22,15 @@ import { McpPanel } from "../protocols/McpPanel";
 import { WsPanel } from "../protocols/WsPanel";
 import { protocolBadgeStyle } from "../shell/Sidebar";
 import {
-  activeTab,
+  activateTab,
+  activeWorkbenchTab,
   activeTabId,
   closeTab,
   createScratchpadTab,
   handleProgressiveClose,
   openSpecSyncPreview,
-  openTabs,
+  workbenchTabs,
+  type WorkbenchTab,
   type OpenTab,
   project,
   resetTabDraft,
@@ -40,6 +43,7 @@ import {
   toggleSplitRightTab,
   type WorkbenchMode,
 } from "../state/store";
+import { SchemaEditor } from "./SchemaEditor";
 import { DocStudioView } from "./DocStudioView";
 
 const WORKBENCH_MODES: { id: WorkbenchMode; label: string; testId: string }[] = [
@@ -72,6 +76,7 @@ function ProtocolBody(props: { tab: () => OpenTab; showDocMeta: () => boolean })
 }
 
 function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
+  const compact = signal(false);
   const docBannerOpen = signal(false);
   const saveAsOpen = signal(false);
   const newCaseName = signal("");
@@ -85,9 +90,12 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
   return (
     <View class="flex-1 flex-col p-2.5 gap-2 overflow-hidden bg-background">
       {/* Top Workbench Header: Saved Cases (Horizontal Scroll) + 3-Layer Actions + 4-Mode Switcher */}
-      <View class="flex-row items-center justify-between gap-2 min-w-0">
+      <View
+        class="flex-row items-center justify-between gap-2 min-w-0"
+        onLayout={(e) => compact.set(e.bounds.size.width < 650)}
+      >
         {/* Left: Saved Cases Selector */}
-        <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
+        <View class="flex-1 min-w-0 flex-row items-center gap-1.5 overflow-hidden">
           <Text class="text-[11px] font-semibold text-muted-foreground shrink-0">用例:</Text>
           <Scroll horizontal={true} scrollbar={false} class="shrink min-w-0">
             <View class="flex-row items-center gap-1">
@@ -139,7 +147,7 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
               onPress={() => saveAsOpen.update((v) => !v)}
               class="px-1.5 py-0.5 rounded bg-secondary hover:bg-accent border border-border shrink-0"
             >
-              <Text class="text-[11px] text-secondary-foreground">+ 另存用例</Text>
+              <Text class="text-[11px] text-secondary-foreground">{compact() ? "+ 另存" : "+ 另存用例"}</Text>
             </Button>
           </If>
         </View>
@@ -151,7 +159,7 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
               onPress={() => resetTabDraft(props.tab().id)}
               class="px-2 py-0.5 rounded bg-muted hover:bg-accent border border-border shrink-0"
             >
-              <Text class="text-[10px] text-muted-foreground">重置草稿</Text>
+              <Text class="text-[10px] text-muted-foreground">{compact() ? "重置" : "重置草稿"}</Text>
             </Button>
           </If>
 
@@ -161,7 +169,7 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
             class="px-2 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
           >
             <Text class="text-[11px] font-medium text-secondary-foreground">
-              {props.tab().isScratchpad ? "归档至项目" : "保存用例 ⌘S"}
+              {props.tab().isScratchpad ? "归档至项目" : compact() ? "保存" : "保存用例 ⌘S"}
             </Text>
           </Button>
 
@@ -182,36 +190,57 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
                     : "text-[11px] font-medium text-secondary-foreground"
                 }
               >
-                同步至文档 ⌘⇧S
+                {compact() ? "同步" : "同步至文档 ⌘⇧S"}
               </Text>
             </Button>
           </If>
 
           <View class="w-px h-4 bg-border mx-0.5 shrink-0" />
 
-          <ToggleGroup
-            axis="horizontal"
-            class="flex-row items-center bg-muted p-0.5 rounded-lg border border-border gap-0.5 shrink-0"
-          >
-            {WORKBENCH_MODES.map((m) => (
-              <Toggle
-                testID={m.testId}
-                pressed={props.tab().mode === m.id}
-                onChange={() => setTabMode(props.tab().id, m.id)}
-                class="px-2.5 py-1 rounded-md hover:bg-accent/60 aria-pressed:bg-card aria-pressed:border aria-pressed:border-primary/40"
-              >
-                <Text
-                  class={
-                    props.tab().mode === m.id
-                      ? "text-[11px] font-semibold text-primary"
-                      : "text-[11px] text-muted-foreground"
-                  }
+          <If when={compact()} else={
+            <ToggleGroup
+              axis="horizontal"
+              class="flex-row items-center bg-muted p-0.5 rounded-lg border border-border gap-0.5 shrink-0"
+            >
+              {WORKBENCH_MODES.map((m) => (
+                <Toggle
+                  testID={m.testId}
+                  pressed={props.tab().mode === m.id}
+                  onChange={() => setTabMode(props.tab().id, m.id)}
+                  class="px-2.5 py-1 rounded-md hover:bg-accent/60 aria-pressed:bg-card aria-pressed:border aria-pressed:border-primary/40"
                 >
-                  {m.label}
-                </Text>
-              </Toggle>
-            ))}
-          </ToggleGroup>
+                  <Text
+                    class={
+                      props.tab().mode === m.id
+                        ? "text-[11px] font-semibold text-primary"
+                        : "text-[11px] text-muted-foreground"
+                    }
+                  >
+                    {m.label}
+                  </Text>
+                </Toggle>
+              ))}
+            </ToggleGroup>
+          }>
+            <AppSelect
+              testID="compact-mode-picker"
+              value={props.tab().mode}
+              options={WORKBENCH_MODES.map((m) => ({ value: m.id, title: m.label }))}
+              align="end"
+              popupClass="min-w-28"
+              onChange={(value) => {
+                const mode = WORKBENCH_MODES.find((m) => m.id === value);
+                if (mode) setTabMode(props.tab().id, mode.id);
+              }}
+              trigger={
+                <View class="h-6 px-2 rounded bg-secondary border border-border justify-center">
+                  <Text class="text-[11px] font-medium text-foreground">
+                    {WORKBENCH_MODES.find((m) => m.id === props.tab().mode)?.label} ▾
+                  </Text>
+                </View>
+              }
+            />
+          </If>
         </View>
       </View>
 
@@ -318,6 +347,29 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
   );
 }
 
+function WorkbenchPane(props: { tab: () => WorkbenchTab }) {
+  const request = () => {
+    const tab = props.tab();
+    return "endpoint" in tab ? tab : null;
+  };
+  const model = () => {
+    const tab = props.tab();
+    return "schema" in tab ? tab : null;
+  };
+  return (
+    <View class="flex-1 min-h-0 min-w-0 overflow-hidden">
+      <If when={request()}>{(tab) => <EndpointWorkbenchPane tab={tab} />}</If>
+      <If when={model()}>
+        {(tab) => (
+          <Each of={[tab().id]} key={(id) => id}>
+            {() => <SchemaEditor tab={tab} />}
+          </Each>
+        )}
+      </If>
+    </View>
+  );
+}
+
 export function MainWorkbench() {
   return (
     <View class="flex-1 flex-col bg-background overflow-hidden">
@@ -325,10 +377,18 @@ export function MainWorkbench() {
       <View class="h-9 flex-row items-center bg-sidebar border-b border-border px-1.5 gap-1">
         <Scroll horizontal={true} scrollbar={false} class="flex-1">
           <View class="flex-row items-center gap-1 h-9">
-            <Each of={openTabs()} key={(t) => t.id}>
+            <Each of={workbenchTabs()} key={(t) => t.id}>
               {(tab) => {
-                const badge = () =>
-                  protocolBadgeStyle(tab().endpoint.kind, tab().endpoint.method);
+                const badge = () => {
+                  const item = tab();
+                  return "schema" in item
+                    ? { label: "模型", color: "#8b5cf6" }
+                    : protocolBadgeStyle(item.endpoint.kind, item.endpoint.method);
+                };
+                const title = () => {
+                  const item = tab();
+                  return "schema" in item ? item.schema.name : item.endpoint.name;
+                };
                 return (
                   <View
                     class={
@@ -338,7 +398,8 @@ export function MainWorkbench() {
                     }
                   >
                     <Button
-                      onPress={() => activeTabId.set(tab().id)}
+                      testID={`workbench-tab-${tab().id}`}
+                      onPress={() => activateTab(tab().id)}
                       class="flex-row items-center gap-1.5"
                     >
                       <Text
@@ -354,7 +415,7 @@ export function MainWorkbench() {
                             : "text-xs text-muted-foreground"
                         }
                       >
-                        {tab().endpoint.name || "Untitled"}
+                        {title() || "Untitled"}
                       </Text>
                       <If when={tab().hasDraft}>
                         <Text class="text-[10px] text-primary">●</Text>
@@ -396,13 +457,13 @@ export function MainWorkbench() {
 
       {/* Active Tab (or Side-by-Side Split Tabs) */}
       <If
-        when={activeTab()}
+        when={activeWorkbenchTab()}
         else={
           <View class="flex-1 items-center justify-center gap-3 p-6">
             <View class="items-center gap-3">
               <Text class="text-lg font-bold text-foreground">当前没有打开的标签页</Text>
               <Text class="text-xs text-muted-foreground">
-                从左侧目录选择接口，按 ⌘N 选择协议新建速调，或按 ⌘W 关闭当前项目「{project()?.name}」
+                从左侧选择接口或模型，按 ⌘N 新建速调，或按 ⌘W 关闭当前项目「{project()?.name}」
               </Text>
               <View class="flex-row items-center gap-2">
                 <Button
@@ -438,7 +499,7 @@ export function MainWorkbench() {
         {(mainTab) => (
           <If
             when={splitRightTab()}
-            else={<EndpointWorkbenchPane tab={mainTab} />}
+            else={<WorkbenchPane tab={mainTab} />}
           >
             {(rightTab) => (
               <ResizablePanelGroup
@@ -447,10 +508,10 @@ export function MainWorkbench() {
                 handleClass="bg-transparent hover:bg-primary/40"
               >
                 <ResizablePanel size={500} minSize={320} class="flex-col min-w-0 min-h-0 overflow-hidden">
-                  <EndpointWorkbenchPane tab={mainTab} />
+                  <WorkbenchPane tab={mainTab} />
                 </ResizablePanel>
                 <ResizablePanel minSize={320} class="flex-col min-w-0 min-h-0 overflow-hidden border-l border-border">
-                  <EndpointWorkbenchPane tab={rightTab} />
+                  <WorkbenchPane tab={rightTab} />
                 </ResizablePanel>
               </ResizablePanelGroup>
             )}

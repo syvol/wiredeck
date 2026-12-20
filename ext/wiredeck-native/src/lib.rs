@@ -571,6 +571,7 @@ mod tests {
         let new_case = SavedCase {
             id: "vip_order".to_owned(),
             name: "VIP Order".to_owned(),
+            body_type: "msgpack".to_owned(),
             body: r#"{"sku_id":"SKU_VIP","quantity":1}"#.to_owned(),
             ..SavedCase::default()
         };
@@ -581,7 +582,10 @@ mod tests {
             .iter()
             .find(|e| e.rel_path == http_ep.rel_path)
             .unwrap();
-        assert!(reloaded_ep.cases.iter().any(|c| c.id == "vip_order"));
+        let saved = reloaded_ep.cases.iter().find(|c| c.id == "vip_order").unwrap();
+        assert_eq!(saved.body_type, "msgpack");
+        assert_eq!(saved.body, new_case.body);
+        assert_eq!(reloaded_ep.body_type, http_ep.body_type);
         assert!(reloaded_ep.description.contains("Idempotency-Key"));
 
         let _ = std::fs::remove_dir_all(&root);
@@ -717,6 +721,154 @@ mod tests {
             assert!(c_py.contains(&format!("httpx.request(\"{custom_method}\"")));
             assert!(c_go.contains(&format!("http.NewRequest(\"{custom_method}\"")));
         }
+    }
+
+    #[test]
+    fn imported_bodies_keep_encoding_and_public_docs_omit_file_bytes() {
+        let binary =
+            interop::parse_curl("curl --data-binary @/tmp/example https://example.test").unwrap();
+        assert_eq!(binary.method, "POST");
+        assert_eq!(binary.body_type, "binary");
+        assert!(binary.body.is_empty());
+        let mut ep = interop::parse_curl(
+            r#"curl -F 'q=hello world' -F upload=@/tmp/local.bin https://example.test/upload"#,
+        )
+        .unwrap();
+        assert_eq!(ep.body_type, "form-data");
+        assert!(!ep.body.contains("local.bin"));
+        assert!(engine::body::encode(&ep, &BTreeMap::new(), &mut vec![]).is_err());
+        ep.body = r#"[{"key":"q","value":"hello world"},{"key":"upload","file":{"name":"x.bin","base64":"AP8BQQ=="}}]"#.into();
+        let project = ProjectData {
+            endpoints: vec![ep.clone()],
+            ..Default::default()
+        };
+        let curl = interop::generate_code(&ep, &project, "", "curl");
+        assert!(curl.contains("multipart/form-data; boundary="));
+        assert!(curl.contains("--data-binary @-"));
+        let openapi = interop::export_openapi_doc(&project);
+        assert!(openapi.contains("multipart/form-data"));
+        for output in [
+            openapi,
+            interop::export_markdown_doc(&project),
+            interop::export_html_doc(&project),
+        ] {
+            assert!(output.contains("hello world"));
+            assert!(!output.contains("AP8BQQ=="));
+            assert!(!output.contains("base64"));
+        }
+        let form = interop::parse_curl("curl -d 'q=a+b&x=%26' https://example.test").unwrap();
+        assert_eq!(form.body_type, "x-www-form-urlencoded");
+        let ts = interop::generate_code(&form, &project, "", "ts");
+        assert!(ts.contains("application/x-www-form-urlencoded"));
+        assert!(ts.contains(r#"body: "q=a+b&x=%26""#));
+    }
+
+    #[tokio::test]
+    async fn http_body_types_on_the_wire() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let server = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let service = service_fn(|req: http::Request<hyper::body::Incoming>| {
+                    let tx = tx.clone();
+                    async move {
+                        let (parts, body) = req.into_parts();
+                        let payload = body.collect().await.unwrap().to_bytes();
+                        tx.send((parts.headers, payload)).await.unwrap();
+                        Ok::<_, std::convert::Infallible>(Response::new(Full::new(Bytes::from(
+                            "ok",
+                        ))))
+                    }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .keep_alive(false)
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            }
+        });
+        let file = r#"{"name":"a.bin","base64":"AP8BQQ=="}"#;
+        let multipart =
+            format!(r#"[{{"key":"note","value":"hello"}},{{"key":"upload","file":{file}}}]"#);
+        for (kind, source, mime) in [
+            ("none", "stale draft", ""),
+            ("json", r#"{"name":"{{name}}"}"#, "application/json"),
+            ("text", "Hello {{name}}", "text/plain; charset=utf-8"),
+            ("xml", "<name>{{name}}</name>", "application/xml"),
+            ("binary", file, "application/octet-stream"),
+            ("form-data", &multipart, "multipart/form-data"),
+            (
+                "x-www-form-urlencoded",
+                r#"[{"key":"q","value":"{{name}}"},{"key":"q","value":"1+2"},{"key":"x","enabled":false}]"#,
+                "application/x-www-form-urlencoded",
+            ),
+            (
+                "graphql",
+                r#"{"query":"query Q { id }","variables":"{\"id\":42}","operationName":"Q"}"#,
+                "application/json",
+            ),
+            (
+                "msgpack",
+                r#"{"id":42,"items":[true,null]}"#,
+                "application/msgpack",
+            ),
+        ] {
+            let endpoint = EndpointDoc {
+                kind: ProtocolKind::Http,
+                method: "POST".into(),
+                path: format!("http://{addr}/"),
+                body_type: kind.into(),
+                body: source.into(),
+                ..Default::default()
+            };
+            let result = engine::http::execute_http(ExecuteRequestOptions {
+                endpoint,
+                extra_vars: BTreeMap::from([("name".to_owned(), "a & b".to_owned())]),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            assert_eq!(result.status_code, 200);
+            let (headers, data) = rx.recv().await.unwrap();
+            let ct = headers
+                .get("content-type")
+                .map(|v| v.to_str().unwrap())
+                .unwrap_or("");
+            if kind != "form-data" {
+                assert_eq!(ct, mime, "{kind}");
+            }
+            match kind {
+                "none" => assert!(data.is_empty()),
+                "json" => assert_eq!(data, r#"{"name":"a & b"}"#),
+                "text" => assert_eq!(data, "Hello a & b"),
+                "xml" => assert_eq!(data, "<name>a & b</name>"),
+                "binary" => assert_eq!(&data[..], &[0, 255, 1, 65]),
+                "x-www-form-urlencoded" => assert_eq!(data, "q=a+%26+b&q=1%2B2"),
+                "form-data" => {
+                    let boundary = ct.strip_prefix("multipart/form-data; boundary=").unwrap();
+                    let head = format!(
+                        "--{boundary}\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n\
+                         --{boundary}\r\nContent-Disposition: form-data; name=\"upload\"; filename=\"a.bin\"\r\n\
+                         Content-Type: application/octet-stream\r\n\r\n"
+                    );
+                    let tail = format!("\r\n--{boundary}--\r\n");
+                    assert_eq!(
+                        &data[..],
+                        [head.as_bytes(), &[0, 255, 1, 65], tail.as_bytes()].concat()
+                    );
+                }
+                "graphql" => assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&data).unwrap(),
+                    serde_json::json!({"query":"query Q { id }","variables":{"id":42},"operationName":"Q"})
+                ),
+                "msgpack" => assert_eq!(
+                    rmp_serde::from_slice::<serde_json::Value>(&data).unwrap(),
+                    serde_json::json!({"id":42,"items":[true,null]})
+                ),
+                _ => unreachable!(),
+            }
+        }
+        server.abort();
     }
 
     #[tokio::test]

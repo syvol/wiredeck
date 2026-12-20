@@ -272,6 +272,8 @@ struct CaseYaml {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     query: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    body_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     body: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     variables: BTreeMap<String, String>,
@@ -1287,11 +1289,9 @@ fn yaml_to_endpoint(
             )
         } else if let Some(b) = dto.spec.body {
             let btype = if !b.body_type.is_empty() {
-                b.body_type
-            } else if b.content_type.contains("json") || b.content_type.is_empty() {
-                "json".to_owned()
+                b.body_type.to_ascii_lowercase()
             } else {
-                "text".to_owned()
+                crate::engine::body::kind_for_media_type(&b.content_type).to_owned()
             };
             let (sref, sjson) = match b.schema {
                 Some(v) => {
@@ -1453,6 +1453,7 @@ fn yaml_to_endpoint(
                 .into_iter()
                 .map(|(k, v)| KvParam::simple(k, v))
                 .collect(),
+            body_type: c.body_type.to_ascii_lowercase(),
             body: c.body,
             variables: c.variables,
             assertions: c.assertions,
@@ -1531,6 +1532,7 @@ fn endpoint_to_yaml(doc: &EndpointDoc) -> EndpointFileYaml {
     } else {
         spec.query = doc.query.iter().map(kv_to_spec_param).collect();
         if !doc.body.is_empty()
+            || (doc.kind == ProtocolKind::Http && !matches!(doc.body_type.as_str(), "" | "json"))
             || !doc.body_schema_ref.is_empty()
             || !doc.body_schema_json.is_empty()
         {
@@ -1542,11 +1544,7 @@ fn endpoint_to_yaml(doc: &EndpointDoc) -> EndpointFileYaml {
                 None
             };
             spec.body = Some(SpecBodyYaml {
-                content_type: if doc.body_type == "text" {
-                    "text/plain".to_owned()
-                } else {
-                    "application/json".to_owned()
-                },
+                content_type: crate::engine::body::media_type(&doc.body_type).to_owned(),
                 body_type: doc.body_type.clone(),
                 schema: schema_val,
                 example: doc.body.clone(),
@@ -1683,6 +1681,7 @@ fn endpoint_to_yaml(doc: &EndpointDoc) -> EndpointFileYaml {
                 .iter()
                 .map(|q| (q.key.clone(), q.value.clone()))
                 .collect(),
+            body_type: c.body_type.clone(),
             body: c.body.clone(),
             variables: c.variables.clone(),
             assertions: c.assertions.clone(),
@@ -1777,6 +1776,7 @@ pub fn save_endpoint_case(
             .filter(|q| !q.key.trim().is_empty())
             .map(|q| (q.key.clone(), q.value.clone()))
             .collect(),
+        body_type: case.body_type.clone(),
         body: case.body.clone(),
         variables: case.variables.clone(),
         assertions: case.assertions.clone(),
@@ -2041,7 +2041,21 @@ pub fn save_schema(root: &Path, schema_doc: &SchemaDoc) -> Result<String, String
         schema: parsed,
     };
     let yaml = serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())?;
-    write_text(&root.join(&rel), &yaml)?;
+    if schema_doc.rel_path.is_empty() {
+        // Two distinct model names can normalize to the same filename.
+        use std::io::Write;
+        fs::create_dir_all(root.join("schemas")).map_err(|e| e.to_string())?;
+        let mut file = fs::File::create_new(root.join(&rel)).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("模型文件 {rel} 已存在，请更换名称")
+            } else {
+                e.to_string()
+            }
+        })?;
+        file.write_all(yaml.as_bytes()).map_err(|e| e.to_string())?;
+    } else {
+        write_text(&root.join(&rel), &yaml)?;
+    }
     Ok(rel)
 }
 

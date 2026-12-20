@@ -4,11 +4,11 @@
 import { Clipboard, computed, Scroll, Text, View } from "nsh";
 import { Button, Checkbox, Input, Tree, type TreeEntry, type TreeItem } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { InteropApi, type EndpointDoc, type ProtocolKind, type SchemaDoc } from "wiredeck-native";
-import { SmartCodeEditor } from "../editors/SmartCodeEditor";
+import { InteropApi, type EndpointDoc, type ProtocolKind } from "wiredeck-native";
 import {
   activeEnvId,
   activeTab,
+  activeWorkbenchTab,
   archiveModalTabId,
   clearProjectHistory,
   createScratchpadTab,
@@ -24,7 +24,7 @@ import {
   runCollectionAdvancedSuite,
   runnerBusy,
   runnerReport,
-  saveSchemaModel,
+  openSchemaTab,
   scratchpadModalOpen,
   sidebarFilter,
   sidebarSection,
@@ -55,10 +55,11 @@ export function protocolBadgeStyle(kind?: ProtocolKind, method?: string): {
 }
 
 export function AppSidebar() {
+  const activeSchemaPath = computed(() => {
+    const tab = activeWorkbenchTab();
+    return tab && "schema" in tab ? tab.schema.relPath : undefined;
+  });
   const {
-    selectedSchema,
-    schemaEditName,
-    schemaEditJson,
     userExpandedIds,
     runnerFolder,
     runnerConcurrency,
@@ -433,25 +434,8 @@ export function AppSidebar() {
             <View class="flex-row items-center justify-between">
               <Text class="text-xs font-semibold text-foreground">公共数据模型 ($ref)</Text>
               <Button
-                onPress={() => {
-                  const newSchema: SchemaDoc = {
-                    relPath: "",
-                    name: `Model${(project()?.schemas?.length ?? 0) + 1}`,
-                    description: "新建复用数据模型",
-                    schemaJson: JSON.stringify(
-                      {
-                        type: "object",
-                        required: ["id"],
-                        properties: { id: { type: "string", description: "唯一标识" } },
-                      },
-                      null,
-                      2,
-                    ),
-                  };
-                  selectedSchema.set(newSchema);
-                  schemaEditName.set(newSchema.name ?? "");
-                  schemaEditJson.set(newSchema.schemaJson ?? "{}");
-                }}
+                testID="new-schema-btn"
+                onPress={() => openSchemaTab()}
                 class="px-2 py-0.5 rounded bg-primary"
               >
                 <Text class="text-[10px] text-primary-foreground">+ 模型</Text>
@@ -462,12 +446,10 @@ export function AppSidebar() {
                 <Each of={project()?.schemas ?? []} key={(s) => s.relPath ?? s.name ?? ""}>
                   {(s) => (
                     <Button
-                      onPress={() => {
-                        selectedSchema.set(s());
-                        schemaEditName.set(s().name ?? "");
-                        schemaEditJson.set(s().schemaJson ?? "{}");
-                      }}
-                      class="p-2 rounded bg-card border border-border hover:bg-accent/50 hover:border-primary/50 items-start gap-0.5"
+                      testID={`schema-item-${s().relPath}`}
+                      onPress={() => openSchemaTab(s())}
+                      selected={activeSchemaPath() === s().relPath}
+                      class="p-2 rounded bg-card border border-border hover:bg-accent/50 hover:border-primary/50 selected:bg-primary/10 selected:border-primary/50 items-start gap-0.5"
                     >
                       <Text class="text-xs font-semibold font-mono text-foreground">
                         {s().name}
@@ -480,40 +462,6 @@ export function AppSidebar() {
                 </Each>
               </View>
             </Scroll>
-            <If when={selectedSchema()}>
-              {(sel) => (
-                <View class="p-2 rounded bg-card border border-border gap-1.5">
-                  <View class="flex-row items-center justify-between gap-1.5">
-                    <Input
-                      value={schemaEditName()}
-                      placeholder="模型名"
-                      onChange={(e) => schemaEditName.set(e.value)}
-                      class="flex-1 h-6 px-1.5 text-xs font-semibold font-mono bg-background text-foreground border border-input rounded"
-                    />
-                    <Button
-                      onPress={() => {
-                        void saveSchemaModel({
-                          ...sel(),
-                          name: schemaEditName().trim() || sel().name,
-                          schemaJson: schemaEditJson(),
-                        });
-                      }}
-                      class="px-2 py-0.5 rounded bg-primary shrink-0"
-                    >
-                      <Text class="text-[10px] text-primary-foreground">保存 YAML</Text>
-                    </Button>
-                  </View>
-                  <View class="h-48">
-                    <SmartCodeEditor
-                      value={schemaEditJson}
-                      language={() => "json"}
-                      toolbarLabel="JSON Schema"
-                      onChange={(val) => schemaEditJson.set(val)}
-                    />
-                  </View>
-                </View>
-              )}
-            </If>
           </View>
         </If>
 

@@ -18,7 +18,7 @@ use url::Url;
 use crate::{
     engine::transport::connect_timed,
     env::{
-        find_env, interpolate, resolve_effective_headers_and_auth, resolve_endpoint_url,
+        find_env, resolve_effective_headers_and_auth, resolve_endpoint_url,
         resolve_variables,
     },
     model::{
@@ -57,24 +57,11 @@ pub async fn execute_http(opts: ExecuteRequestOptions) -> Result<UnaryResult, St
     } else {
         opts.endpoint.method.trim().to_ascii_uppercase()
     };
-    let body_text = interpolate(&opts.endpoint.body, &vars);
-    if !body_text.trim().is_empty()
-        && !req_headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-    {
-        let ct = match opts.endpoint.body_type.as_str() {
-            "text" => "text/plain; charset=utf-8",
-            "form" => "application/x-www-form-urlencoded",
-            _ => "application/json",
-        };
-        req_headers.push(("Content-Type".to_owned(), ct.to_owned()));
-    }
-
+    let body = super::body::encode(&opts.endpoint, &vars, &mut req_headers)?;
     let overall_start = Instant::now();
     let mut current_url = url_str.clone();
     let mut current_method = method_str.clone();
-    let mut current_body = body_text.clone();
+    let mut current_body = body.clone();
     let mut final_resp = None;
 
     for hop in 0..=5 {
@@ -82,7 +69,7 @@ pub async fn execute_http(opts: ExecuteRequestOptions) -> Result<UnaryResult, St
             &current_method,
             &current_url,
             &req_headers,
-            &current_body,
+            current_body.clone(),
             &network,
         )
         .await?;
@@ -105,7 +92,8 @@ pub async fn execute_http(opts: ExecuteRequestOptions) -> Result<UnaryResult, St
                         && current_method == "POST")
                 {
                     current_method = "GET".to_owned();
-                    current_body.clear();
+                    current_body = Bytes::new();
+                    req_headers.retain(|(key, _)| !key.eq_ignore_ascii_case("content-type"));
                 }
                 current_url = next_url;
                 continue;
@@ -181,7 +169,10 @@ pub async fn execute_http(opts: ExecuteRequestOptions) -> Result<UnaryResult, St
         "method": method_str,
         "url": current_url,
         "headers": req_headers,
-        "body": body_text,
+        "body": match opts.endpoint.body_type.as_str() {
+            "binary" | "form-data" | "formdata" | "msgpack" => format!("[{} · {} bytes]", opts.endpoint.body_type, body.len()),
+            _ => String::from_utf8_lossy(&body).into_owned(),
+        },
     })
     .to_string();
     let resp_snap = serde_json::json!({
@@ -218,7 +209,7 @@ async fn send_single_http_hop(
     method_str: &str,
     url_str: &str,
     req_headers: &[(String, String)],
-    body_text: &str,
+    body_bytes: Bytes,
     network: &EnvNetworkConfig,
 ) -> Result<UnaryResult, String> {
     let parsed = Url::parse(url_str).map_err(|e| format!("Invalid URL `{url_str}`: {e}"))?;
@@ -296,13 +287,6 @@ async fn send_single_http_hop(
         builder = builder.header("User-Agent", "Wiredeck/1.0");
     }
 
-    let body_bytes = if matches!(method_str, "TRACE" | "CONNECT")
-        || (matches!(method_str, "GET" | "HEAD") && body_text.is_empty())
-    {
-        Bytes::new()
-    } else {
-        Bytes::from(body_text.as_bytes().to_vec())
-    };
     let req = builder
         .body(Full::new(body_bytes))
         .map_err(|e| format!("Failed to build HTTP request: {e}"))?;

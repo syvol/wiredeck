@@ -117,7 +117,10 @@ fn parse_csv_line(line: &str) -> Vec<String> {
 
 fn apply_saved_case(base: &EndpointDoc, case: &SavedCase) -> EndpointDoc {
     let mut ep = base.clone();
-    if !case.body.is_empty() {
+    if !case.body_type.is_empty() {
+        ep.body_type = case.body_type.clone();
+    }
+    if !case.body_type.is_empty() || !case.body.is_empty() {
         ep.body = case.body.clone();
     }
     if !case.headers.is_empty() {

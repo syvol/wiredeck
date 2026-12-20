@@ -208,6 +208,9 @@ pub struct SavedCase {
     /// Case-specific query overrides.
     #[prop(default)]
     pub query: Vec<KvParam>,
+    /// Empty for older cases that inherit the endpoint's encoding.
+    #[prop(default)]
+    pub body_type: String,
     /// Case-specific request payload.
     #[prop(default)]
     pub body: String,
@@ -322,7 +325,7 @@ pub struct EndpointDoc {
     /// Query parameters or prompt variables.
     #[prop(default)]
     pub query: Vec<KvParam>,
-    /// `"json"`, `"text"`, `"graphql"`, `"form"`, `"none"`.
+    /// HTTP body editor and encoding (legacy "form" means URL-encoded).
     #[prop(default)]
     pub body_type: String,
     /// Default request body / template / sample message.

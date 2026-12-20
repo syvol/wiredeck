@@ -5,7 +5,7 @@
 //! - Hover preview (`onHover`) showing resolved variable source/value and Schema/Proto field descriptions
 //! - Real-time JSON Schema validation diagnostics
 
-import { computed, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View } from "nsh";
 import {
   Button,
   Editor,
@@ -20,6 +20,7 @@ import type { KvParam, SchemaDiagnostic } from "wiredeck-native";
 import { project } from "../state/store";
 
 export interface SmartCodeEditorProps {
+  testID?: string;
   value: () => string;
   language?: () => string;
   readOnly?: boolean;
@@ -44,6 +45,17 @@ const BUILTIN_TEMPLATE_FUNCS: EditorCompletionItem[] = [
 
 export function SmartCodeEditor(props: SmartCodeEditorProps) {
   let editorRef: EditorRef | null = null;
+  // Let the native editor own typing and selection. Echoing a previous change
+  // through a controlled value can overwrite keystrokes queued in the same frame.
+  const initialValue = props.value();
+  let editorValue = initialValue;
+  effect(() => {
+    const next = props.value();
+    if (!props.readOnly && next !== editorValue && editorRef) {
+      editorValue = next;
+      editorRef.setValue(next);
+    }
+  });
   const hoverHint = signal<string>("");
 
   const editorDiagnostics = computed<EditorDiagnostic[]>(() => {
@@ -226,10 +238,12 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
       </If>
 
       <Editor
+        testID={props.testID}
         ref={(r) => {
           editorRef = r;
         }}
-        value={props.value()}
+        value={props.readOnly ? props.value() : undefined}
+        defaultValue={props.readOnly ? undefined : initialValue}
         language={props.language ? props.language() : "json"}
         readOnly={props.readOnly ?? false}
         placeholder={
@@ -249,6 +263,8 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
         onHoverEnd={() => hoverHint.set("")}
         onCompletionRequest={handleCompletionRequest}
         onChange={(e) => {
+          if (e.value === editorValue) return;
+          editorValue = e.value;
           if (!props.readOnly && props.onChange) {
             props.onChange(e.value);
           }

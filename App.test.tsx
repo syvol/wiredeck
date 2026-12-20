@@ -504,3 +504,116 @@ test("renders single-column Layout A home page with quick protocols, scratchpads
     timeout: 4000,
   });
 });
+
+test("HTTP body editors keep independent drafts and support multipart and binary files", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await app.press("new-scratchpad-btn");
+  await app.press("scratchpad-pick-http");
+  app.onPick(() => [{
+    name: "demo.bin", type: "application/octet-stream", data: new Uint8Array([0, 255, 1, 65]),
+  }]);
+
+  await app.press("body-type-none");
+  expect(app.shows("body-none")).toBe(true);
+  await app.press("body-type-form-data");
+  expect(app.shows("text:添加参数")).toBe(true);
+  expect(app.shows("body-field-value-0")).toBe(false);
+  await app.type("body-field-key-0", "upload");
+  expect(app.shows("body-field-key-1")).toBe(true);
+  expect(app.shows("body-field-key-2")).toBe(false);
+  await app.type("body-field-description-0", "附件");
+  await app.press("body-field-type-0");
+  await app.press("text:文件");
+  await app.press("body-field-file-0");
+  await app.waitUntil(() => app.texts().includes("demo.bin"));
+  expect(app.texts()).toContain("4 B");
+
+  await app.press("body-type-x-www-form-urlencoded");
+  expect(app.shows("text:添加参数")).toBe(true);
+  await app.type("body-field-key-0", "query");
+  await app.submit("body-field-key-0");
+  await app.keyboard.press("a");
+  expect(app.shows("text:a")).toBe(true);
+  await app.type("body-field-value-0", " & b");
+  await app.type("body-field-description-0", "搜索词");
+  await app.submit("body-field-value-0");
+  await app.keyboard.press("p");
+  await app.type("body-field-key-1", "age");
+  expect(app.shows("text:page")).toBe(true);
+  expect(app.shows("body-field-key-2")).toBe(true);
+  expect(app.shows("body-field-remove-2")).toBe(false);
+  await app.press("body-field-remove-1");
+  expect(app.shows("body-field-key-2")).toBe(false);
+  expect(app.shows("body-field-type-0")).toBe(false);
+  await app.press("body-type-xml");
+  await app.type("body-editor-xml", "<order/>");
+  await app.press("body-type-text");
+  expect(app.texts()).not.toContain("<order/>");
+  await app.press("body-type-xml");
+  expect(app.texts()).toContain("<order/>");
+
+  await app.press("body-type-binary");
+  await app.press("body-binary-file");
+  await app.waitUntil(() => app.texts().includes("demo.bin"));
+  await app.press("body-binary-remove");
+  expect(app.texts()).not.toContain("demo.bin");
+  await app.press("body-type-graphql");
+  await app.type("graphql-query-editor", "query Q { id }");
+  await app.press("graphql-variables");
+  expect(app.shows("graphql-variables-editor")).toBe(true);
+  await app.press("graphql-query");
+  expect(app.texts()).toContain("query Q { id }");
+  await app.press("body-type-msgpack");
+  expect(app.shows("body-editor-msgpack")).toBe(true);
+  await app.press("body-type-json");
+  expect(app.shows("body-editor-json")).toBe(true);
+  await app.press("body-type-form-data");
+  expect(app.texts()).toContain("demo.bin");
+  expect(app.shows("text:附件")).toBe(true);
+  await app.press("body-field-remove-0");
+  expect(app.texts()).not.toContain("demo.bin");
+  expect(app.shows("text:添加参数")).toBe(true);
+  expect(app.shows("body-field-key-1")).toBe(false);
+  await app.press("body-type-x-www-form-urlencoded");
+  expect(app.shows("text:搜索词")).toBe(true);
+  expect(app.shows("text:a & b")).toBe(true);
+});
+
+test("shared models open once per tab, preserve edits and guard unsaved changes", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await app.press("nav-schemas");
+  await app.press("schema-item-schemas/ApiError.schema.yaml");
+  expect(app.shows("schema-json-editor")).toBe(true);
+  await app.press("text:◫ 双页对比");
+  expect(app.shows("schema-json-editor")).toBe(true);
+  expect(app.shows("compact-mode-picker")).toBe(true);
+  expect(app.shows("send-http-btn")).toBe(true);
+  await app.press("text:◫ 双页对比");
+  await app.type("schema-name-input", "Draft");
+  await app.press("schema-item-schemas/CreateOrderReq.schema.yaml");
+  expect(app.shows("id:workbench-tab-schema:schemas/ApiError.schema.yaml")).toBe(true);
+  expect(app.texts()).toContain("已保存");
+  await app.press("schema-item-schemas/ApiError.schema.yaml");
+  expect(app.texts()).toContain("ApiErrorDraft");
+  expect(app.texts()).toContain("未保存");
+  await app.press("close-active-tab-btn");
+  await app.press("close-confirm-cancel-btn");
+  expect(app.shows("schema-editor")).toBe(true);
+  await app.press("close-active-tab-btn");
+  await app.press("discard-schema-btn");
+  expect(app.texts()).not.toContain("ApiErrorDraft");
+  await app.press("close-active-tab-btn");
+  expect(app.shows("send-http-btn")).toBe(true);
+
+  await app.press("new-schema-btn");
+  expect(app.shows("schema-name-input")).toBe(true);
+  expect(app.texts()).toContain("未保存");
+  await app.type("schema-json-editor", "!");
+  await app.keyboard.press("mod+s");
+  expect(app.texts().join("\n")).toContain("JSON Schema 格式错误");
+  await app.press("close-active-tab-btn");
+  await app.press("discard-schema-btn");
+  expect(app.shows("send-http-btn")).toBe(true);
+});

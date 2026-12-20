@@ -26,6 +26,7 @@ import {
   type UnaryResult,
   type WireFrame,
 } from "wiredeck-native";
+import { bodyType, type BodyType } from "../protocols/bodyTypes";
 import { runUserScript } from "../pipeline/scriptRunner";
 
 export type WorkbenchMode = "blended" | "split" | "debug" | "doc";
@@ -41,11 +42,26 @@ export interface OpenTab {
   hasDraft: boolean; // Layer 1 SQLite draft dirty marker (blue dot)
   hasSpecEdits: boolean; // Unsaved spec metadata edits
   endpoint: EndpointDoc;
+  bodyDrafts?: Partial<Record<BodyType, string>>;
   loading: boolean;
   error: string;
   resolvedUrl: string;
   diagnostics: SchemaDiagnostic[];
   grpcServices: GrpcServiceInfo[];
+}
+
+export interface SchemaTab {
+  id: string;
+  schema: SchemaDoc;
+  hasDraft: boolean;
+  saving: boolean;
+  error: string;
+}
+
+export type WorkbenchTab = OpenTab | SchemaTab;
+
+function isRequest(tab: WorkbenchTab): tab is OpenTab {
+  return "endpoint" in tab;
 }
 
 export interface StreamTabState {
@@ -93,9 +109,6 @@ function createWorkspace(key: string) {
     project: signal<ProjectData | null>(null),
     activeEnvId: signal<string>("staging"),
     sidebar: {
-      selectedSchema: signal<SchemaDoc | null>(null),
-      schemaEditName: signal<string>(""),
-      schemaEditJson: signal<string>(""),
       userExpandedIds: signal<string[] | null>(null),
       runnerFolder: signal<string>(""),
       runnerConcurrency: signal<number>(1),
@@ -106,7 +119,7 @@ function createWorkspace(key: string) {
     },
     sidebarSection: signal<SidebarSection>("collections"),
     sidebarFilter: signal<string>(""),
-    openTabs: signal<OpenTab[]>([]),
+    openTabs: signal<WorkbenchTab[]>([]),
     activeTabId: signal<string>(""),
     splitRightTabId: signal<string | null>(null),
     unaryResults: signal<Record<string, UnaryResult>>({}),
@@ -126,6 +139,15 @@ function createWorkspace(key: string) {
 }
 
 type Workspace = ReturnType<typeof createWorkspace>;
+function requestTab(owner: Workspace, id: string) {
+  const tab = owner.openTabs().find((t) => t.id === id);
+  return tab && isRequest(tab) ? tab : undefined;
+}
+
+function requestByPath(owner: Workspace, path?: string) {
+  return owner.openTabs().find((t): t is OpenTab => isRequest(t) && !t.isScratchpad && t.relPath === path);
+}
+
 const home = createWorkspace("home");
 const scratchpads = createWorkspace("scratchpads");
 const current = signal(home);
@@ -143,12 +165,12 @@ function scoped<T>(pick: (workspace: Workspace) => Signal<T>): Signal<T> {
 export const project = scoped((w) => w.project);
 export const activeEnvId = scoped((w) => w.activeEnvId);
 
-// The keyed sidebar view is recreated on a switch. Keep unsaved schema
-// edits, runner input and the expanded tree with the project.
+// Preserve runner input and the expanded tree when the sidebar remounts.
 export const sidebarState = () => current().sidebar;
 export const sidebarSection = scoped((w) => w.sidebarSection);
 export const sidebarFilter = scoped((w) => w.sidebarFilter);
-export const openTabs = scoped((w) => w.openTabs);
+export const workbenchTabs = scoped((w) => w.openTabs);
+export const openTabs = computed(() => workbenchTabs().filter(isRequest));
 export const activeTabId = scoped((w) => w.activeTabId);
 export const splitRightTabId = scoped((w) => w.splitRightTabId);
 export const unaryResults = scoped((w) => w.unaryResults);
@@ -185,7 +207,8 @@ export const importModalTab = signal<
 >("curl");
 export const newEndpointModalOpen = signal<boolean>(false);
 export const scratchpadModalOpen = signal<boolean>(false);
-export const closeConfirmKind = signal<"project" | "app" | null>(null);
+export const closeConfirmKind = signal<"project" | "app" | "schema" | null>(null);
+export const closingSchema = signal<SchemaTab | null>(null);
 export const diffModal = signal<DiffModalState>({
   open: false,
   title: "",
@@ -207,16 +230,26 @@ export const closingProject = computed(() => closingWorkspace()?.project());
 // Derived Selectors
 // ---------------------------------------------------------------------------
 
-export const activeTab = computed<OpenTab | null>(() => {
-  const id = activeTabId();
-  return openTabs().find((t) => t.id === id) ?? openTabs()[0] ?? null;
+export const activeWorkbenchTab = computed(() =>
+  workbenchTabs().find((tab) => tab.id === activeTabId()) ?? workbenchTabs()[0] ?? null,
+);
+
+// Request-only commands must never fall back to the first endpoint when a model is active.
+export const activeTab = computed(() => {
+  const tab = activeWorkbenchTab();
+  return tab && isRequest(tab) ? tab : null;
 });
 
-export const splitRightTab = computed<OpenTab | null>(() => {
+export const splitRightTab = computed(() => {
   const id = splitRightTabId();
-  if (!id) return null;
-  return openTabs().find((t) => t.id === id) ?? null;
+  if (!id || id === activeTabId()) return null;
+  return workbenchTabs().find((t) => t.id === id) ?? null;
 });
+
+export function activateTab(id: string) {
+  if (splitRightTabId() === id) splitRightTabId.set(activeTabId());
+  activeTabId.set(id);
+}
 
 export const activeEnvironment = computed<EnvironmentDoc | null>(() => {
   const p = project();
@@ -272,7 +305,7 @@ export const openWorkspaceItems = computed<HomeWorkspaceItem[]>(() => {
   return list;
 });
 
-export const scratchpadTabsSummary = computed<OpenTab[]>(() => scratchpads.openTabs());
+export const scratchpadTabsSummary = computed(() => scratchpads.openTabs().filter(isRequest));
 
 export const scratchpadStreamCount = computed<number>(() => {
   let count = 0;
@@ -425,10 +458,20 @@ function applyLoadedProject(owner: Workspace, p: ProjectData) {
     }
     owner.openTabs.update((tabs) =>
       tabs.map((t) => {
+        if (!isRequest(t)) {
+          const saved = p.schemas?.find((schema) => schema.relPath === t.schema.relPath);
+          return saved && !t.hasDraft ? { ...t, schema: saved } : t;
+        }
         const fresh = !t.isScratchpad
           ? p.endpoints?.find((e) => e.relPath === t.relPath)
           : undefined;
-        const ep = fresh && !t.hasDraft && !t.hasSpecEdits ? deepClone(fresh) : t.endpoint;
+        let ep = t.endpoint;
+        if (fresh && !t.hasDraft && !t.hasSpecEdits) {
+          const chosen = fresh.cases?.find((c) => c.id === t.activeCaseId);
+          ep = chosen ? applyCaseToEndpoint(fresh, chosen) : deepClone(fresh);
+        } else if (fresh?.bodySchemaRef && fresh.bodySchemaRef === ep.bodySchemaRef) {
+          ep = { ...ep, bodySchemaJson: fresh.bodySchemaJson };
+        }
         return {
           ...t,
           endpoint: ep,
@@ -495,6 +538,7 @@ export function requestCloseProject(rootPath: string) {
 export function dismissClose() {
   closeConfirmKind.set(null);
   closingWorkspace.set(null);
+  closingSchema.set(null);
 }
 
 export function confirmCloseProject() {
@@ -515,7 +559,7 @@ export function confirmCloseProject() {
 
 export function handleProgressiveClose() {
   if (closeConfirmKind() !== null) return;
-  const tab = activeTab();
+  const tab = activeWorkbenchTab();
   if (tab) closeTab(tab.id);
   else if (project()) requestCloseProject(current().key);
   else closeConfirmKind.set("app");
@@ -593,9 +637,10 @@ export async function deleteRuntimeVariable(key: string) {
 export function openEndpointTab(ep: EndpointDoc, caseId = "", owner = current()) {
   const { project, openTabs, activeTabId } = owner;
   const relPath = ep.relPath ?? "";
-  const existing = openTabs().find((t) => !t.isScratchpad && t.relPath === relPath);
+  const existing = requestByPath(owner, relPath);
   if (existing) {
-    activeTabId.set(existing.id);
+    if (owner === current()) activateTab(existing.id);
+    else activeTabId.set(existing.id);
     if (owner === current() && caseId && existing.activeCaseId !== caseId) {
       selectTabCase(existing.id, caseId);
     }
@@ -718,12 +763,31 @@ export function createScratchpadTab(kind: ProtocolKind = "http", initialDoc?: En
   };
 
   batch(() => {
-    openTabs.update((prev) => [...prev, tab]);
+    workbenchTabs.update((prev) => [...prev, tab]);
     activeTabId.set(id);
   });
 }
 
 export function closeTab(tabId: string, owner = current()) {
+  const tab = owner.openTabs().find((t) => t.id === tabId);
+  if (tab && !isRequest(tab)) {
+    if (tab.saving) return;
+    if (tab.hasDraft) {
+      closingSchema.set(tab);
+      closeConfirmKind.set("schema");
+      return;
+    }
+  }
+  removeTab(tabId, owner);
+}
+
+export function discardSchemaTab() {
+  const tab = closingSchema();
+  dismissClose();
+  if (tab) removeTab(tab.id, current());
+}
+
+function removeTab(tabId: string, owner: Workspace) {
   const { openTabs, activeTabId, splitRightTabId } = owner;
   stopStream(tabId, owner);
   openTabs.update((prev) => {
@@ -731,7 +795,7 @@ export function closeTab(tabId: string, owner = current()) {
     if (activeTabId() === tabId) {
       activeTabId.set(next[next.length - 1]?.id ?? "");
     }
-    if (splitRightTabId() === tabId) {
+    if (splitRightTabId() === tabId || splitRightTabId() === activeTabId()) {
       splitRightTabId.set(null);
     }
     return next;
@@ -744,7 +808,7 @@ export function toggleSplitRightTab() {
     splitRightTabId.set(null);
     return;
   }
-  const tabs = openTabs();
+  const tabs = workbenchTabs();
   const cur = activeTabId();
   const other = tabs.find((t) => t.id !== cur);
   if (other) {
@@ -755,15 +819,16 @@ export function toggleSplitRightTab() {
 }
 
 export function setTabMode(tabId: string, mode: WorkbenchMode) {
-  openTabs.update((tabs) =>
-    tabs.map((t) => (t.id === tabId ? { ...t, mode } : t)),
+  workbenchTabs.update((tabs) =>
+    tabs.map((t) => (isRequest(t) && t.id === tabId ? { ...t, mode } : t)),
   );
 }
 
 function applyCaseToEndpoint(base: EndpointDoc, chosen: SavedCase): EndpointDoc {
   const next = deepClone(base);
-  if (chosen.body) {
-    next.body = chosen.body;
+  if (chosen.bodyType) next.bodyType = chosen.bodyType;
+  if (chosen.bodyType || chosen.body) {
+    next.body = chosen.body ?? "";
   }
   // Merge case overrides into headers & query preserving spec docs
   for (const ch of chosen.headers ?? []) {
@@ -802,9 +867,9 @@ function applyCaseToEndpoint(base: EndpointDoc, chosen: SavedCase): EndpointDoc 
 
 export function selectTabCase(tabId: string, caseId: string) {
   const p = project();
-  openTabs.update((tabs) =>
+  workbenchTabs.update((tabs) =>
     tabs.map((t) => {
-      if (t.id !== tabId) return t;
+      if (!isRequest(t) || t.id !== tabId) return t;
       const diskEp = (p?.endpoints ?? []).find((e) => e.relPath === t.relPath) ?? t.endpoint;
       let nextEp = deepClone(diskEp);
       if (caseId) {
@@ -828,6 +893,7 @@ export function selectTabCase(tabId: string, caseId: string) {
       return {
         ...t,
         activeCaseId: caseId,
+        bodyDrafts: undefined,
         hasDraft,
         endpoint: nextEp,
         resolvedUrl: computeResolvedUrl(nextEp),
@@ -847,8 +913,15 @@ export function updateTabDraft(
   const p = owner.project();
   owner.openTabs.update((tabs) =>
     tabs.map((t) => {
-      if (t.id !== tabId) return t;
+      if (!isRequest(t) || t.id !== tabId) return t;
       const nextEp = mutator(deepClone(t.endpoint));
+      const oldType = bodyType(t.endpoint.bodyType);
+      const nextType = bodyType(nextEp.bodyType);
+      let bodyDrafts = t.bodyDrafts;
+      if (nextType !== oldType) {
+        bodyDrafts = { ...bodyDrafts, [oldType]: t.endpoint.body ?? "" };
+        nextEp.body = bodyDrafts[nextType] ?? "";
+      }
       if (p?.id && t.relPath && !marksSpecEdit) {
         try {
           const draftPayload = JSON.stringify({
@@ -881,6 +954,7 @@ export function updateTabDraft(
       return {
         ...t,
         endpoint: nextEp,
+        bodyDrafts,
         hasDraft: marksSpecEdit ? t.hasDraft : true,
         hasSpecEdits: marksSpecEdit ? true : t.hasSpecEdits,
         resolvedUrl: computeResolvedUrl(nextEp, owner),
@@ -908,7 +982,7 @@ export function resetTabDraft(tabId: string) {
 export async function saveCurrentCase(tabId: string, customName?: string) {
   const owner = current();
   const p = owner.project();
-  const tab = owner.openTabs().find((t) => t.id === tabId);
+  const tab = requestTab(owner, tabId);
   if (!tab) return;
   if (!p?.rootPath || tab.isScratchpad) {
     // Open archive dialog so user can pick target folder & slug in project
@@ -933,6 +1007,7 @@ export async function saveCurrentCase(tabId: string, customName?: string) {
     headers: (ep.headers ?? []).filter((h) => h.enabled && (h.key ?? "").trim()),
     query: (ep.query ?? []).filter((q) => q.enabled && (q.key ?? "").trim()),
     body: ep.body ?? "",
+    bodyType: ep.kind === "http" ? bodyType(ep.bodyType) : "",
     variables: {},
     assertions: ep.pipeline?.assertions ?? [],
   };
@@ -997,7 +1072,7 @@ export async function commitEndpointSpec(tabId: string, ep: EndpointDoc) {
   if (!p?.rootPath) return;
   try {
     const updated = await WorkspaceApi.saveEndpointSpec(p.rootPath, ep, owner.activeEnvId());
-    const tab = owner.openTabs().find((t) => t.id === tabId);
+    const tab = requestTab(owner, tabId);
     if (tab && p.id && tab.relPath) {
       WorkspaceApi.deleteWorkingDraft(p.id, tab.relPath, tab.activeCaseId);
     }
@@ -1034,7 +1109,7 @@ export async function archiveScratchpadToProject(
   const owner = current();
   const target = owner === scratchpads ? workspaces().find((w) => w.key === targetRoot) : owner;
   const p = target?.project();
-  const tab = owner.openTabs().find((t) => t.id === tabId);
+  const tab = requestTab(owner, tabId);
   if (!target || !p?.rootPath || !tab) return;
   const ep = deepClone(tab.endpoint);
   if (customName.trim()) {
@@ -1064,7 +1139,7 @@ export async function archiveScratchpadToProject(
     }
     owner.openTabs.update((tabs) =>
       tabs.map((t) =>
-        t.id === tabId
+        isRequest(t) && t.id === tabId
           ? {
               ...t,
               isScratchpad: false,
@@ -1093,7 +1168,7 @@ export async function deleteEndpointFromProject(relPath: string) {
   if (!p?.rootPath || !relPath) return;
   try {
     const updated = await WorkspaceApi.deleteEndpoint(p.rootPath, relPath, owner.activeEnvId());
-    const tabToClose = owner.openTabs().find((t) => t.relPath === relPath);
+    const tabToClose = requestByPath(owner, relPath);
     if (tabToClose) {
       closeTab(tabToClose.id, owner);
     }
@@ -1184,16 +1259,92 @@ export async function createEndpointInProject(name: string, kind: ProtocolKind, 
   }
 }
 
-export async function saveSchemaModel(schemaDoc: SchemaDoc) {
+let newSchemaSeq = 0;
+
+export function openSchemaTab(schema?: SchemaDoc) {
+  const p = project();
+  if (!p) return openProjectHub();
+  const models = workbenchTabs().filter((t): t is SchemaTab => !isRequest(t));
+  if (schema?.relPath) {
+    const existing = models.find((t) => t.schema.relPath === schema.relPath);
+    if (existing) return activateTab(existing.id);
+  }
+  const names = new Set([...(p.schemas ?? []), ...models.map((t) => t.schema)].map((s) => s.name));
+  let number = (p.schemas?.length ?? 0) + 1;
+  while (names.has(`Model${number}`)) number++;
+  const tab: SchemaTab = {
+    id: schema?.relPath ? `schema:${schema.relPath}` : `new-schema:${++newSchemaSeq}`,
+    schema: schema ?? {
+      relPath: "",
+      name: `Model${number}`,
+      description: "",
+      schemaJson: JSON.stringify({
+        type: "object",
+        required: ["id"],
+        properties: { id: { type: "string", description: "唯一标识" } },
+      }, null, 2),
+    },
+    hasDraft: !schema,
+    saving: false,
+    error: "",
+  };
+  batch(() => {
+    workbenchTabs.update((tabs) => [...tabs, tab]);
+    activateTab(tab.id);
+  });
+}
+
+export function editSchemaTab(id: string, patch: Partial<SchemaDoc>) {
+  workbenchTabs.update((tabs) => tabs.map((t) =>
+    !isRequest(t) && t.id === id
+      ? { ...t, schema: { ...t.schema, ...patch }, hasDraft: true, error: "" }
+      : t,
+  ));
+}
+
+export function saveActiveTab() {
+  const tab = activeWorkbenchTab();
+  if (!tab) return;
+  if (isRequest(tab)) void saveCurrentCase(tab.id);
+  else void saveSchemaTab(tab.id);
+}
+
+export async function saveSchemaTab(id: string) {
   const owner = current();
   const p = owner.project();
-  if (!p?.rootPath) return;
+  const tab = owner.openTabs().find((t): t is SchemaTab => !isRequest(t) && t.id === id);
+  if (!p?.rootPath || !tab?.hasDraft || tab.saving) return;
+  const patchTab = (update: (t: SchemaTab) => SchemaTab) =>
+    owner.openTabs.update((tabs) => tabs.map((t) => t.id === id && !isRequest(t) ? update(t) : t));
+  const name = tab.schema.name?.trim();
   try {
-    const updated = await WorkspaceApi.saveSchema(p.rootPath, schemaDoc, owner.activeEnvId());
-    applyLoadedProject(owner, updated);
-    notify(`已保存数据模型 ${schemaDoc.name}`, "success", owner);
+    if (!name) throw new Error("请填写模型名称");
+    if (p.schemas?.some((s) => s.name === name && s.relPath !== tab.schema.relPath)) {
+      throw new Error("已有同名模型，请更换名称");
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(tab.schema.schemaJson || "");
+    } catch (err) {
+      throw new Error(`JSON Schema 格式错误 · ${String(err)}`);
+    }
+    if (typeof parsed !== "boolean" && (!parsed || typeof parsed !== "object" || Array.isArray(parsed))) {
+      throw new Error("JSON Schema 必须是对象或布尔值");
+    }
+    patchTab((t) => ({ ...t, saving: true, error: "" }));
+    const updated = await WorkspaceApi.saveSchema(p.rootPath, { ...tab.schema, name }, owner.activeEnvId());
+    const saved = updated.schemas?.find((s) => tab.schema.relPath ? s.relPath === tab.schema.relPath : s.name === name);
+    if (!saved) throw new Error("未能重新加载模型文件");
+    batch(() => {
+      // Keep any keystrokes entered while the filesystem write was in flight.
+      patchTab((t) => t.schema === tab.schema
+        ? { ...t, saving: false, schema: saved, hasDraft: false }
+        : { ...t, saving: false, schema: { ...t.schema, relPath: saved.relPath } });
+      applyLoadedProject(owner, updated);
+    });
+    notify(`已保存数据模型 ${name}`, "success", owner);
   } catch (err) {
-    notify(`保存模型失败: ${String(err)}`, "error", owner);
+    patchTab((t) => ({ ...t, saving: false, error: String(err) }));
   }
 }
 
@@ -1231,7 +1382,7 @@ export async function executeActiveAction(tabId: string) {
 export async function sendHttpForTab(tabId: string) {
   const owner = current();
   const p = owner.project();
-  const tab = owner.openTabs().find((t) => t.id === tabId);
+  const tab = requestTab(owner, tabId);
   if (!tab) return;
 
   owner.openTabs.update((tabs) =>
@@ -1306,7 +1457,7 @@ export async function sendHttpForTab(tabId: string) {
 export async function sendGrpcUnaryForTab(tabId: string) {
   const owner = current();
   const p = owner.project();
-  const tab = owner.openTabs().find((t) => t.id === tabId);
+  const tab = requestTab(owner, tabId);
   if (!tab) return;
   owner.openTabs.update((tabs) =>
     tabs.map((t) => (t.id === tabId ? { ...t, loading: true, error: "" } : t)),
@@ -1336,7 +1487,7 @@ export async function sendGrpcUnaryForTab(tabId: string) {
 
 export async function discoverGrpcForTab(tabId: string, owner = current()) {
   const p = owner.project();
-  const tab = owner.openTabs().find((t) => t.id === tabId);
+  const tab = requestTab(owner, tabId);
   if (!tab) return;
   try {
     const services = await EngineApi.discoverGrpc(
@@ -1364,7 +1515,7 @@ function collectMountedMcpTools(ep: EndpointDoc, owner: Workspace): McpToolSnaps
   const tools: McpToolSnapshot[] = [];
   for (const mount of mounts) {
     const rel = mount.mcpRelPath ?? "";
-    const mcpTab = owner.openTabs().find((t) => t.relPath === rel);
+    const mcpTab = requestByPath(owner, rel);
     const liveTools = mcpTab ? owner.streamStates()[mcpTab.id]?.mcpTools ?? [] : [];
     const diskMcp = (p.endpoints ?? []).find((e) => e.relPath === rel);
     const sourceTools = liveTools.length > 0 ? liveTools : (diskMcp?.mcpToolsSnapshot ?? []);
@@ -1381,7 +1532,7 @@ function collectMountedMcpTools(ep: EndpointDoc, owner: Workspace): McpToolSnaps
 export async function startStreamForTab(tabId: string, bodyOverride?: string, owner = current()) {
   stopStream(tabId, owner);
   const p = owner.project();
-  const tab = owner.openTabs().find((t) => t.id === tabId);
+  const tab = requestTab(owner, tabId);
   if (!tab) return;
 
   const ep = deepClone(tab.endpoint);
@@ -1543,7 +1694,7 @@ export async function executeAiToolCallAndContinue(
   manualMockResult?: string,
 ) {
   const owner = current();
-  const tab = owner.openTabs().find((t) => t.id === aiTabId);
+  const tab = requestTab(owner, aiTabId);
   if (!tab) return;
 
   let toolOutput = manualMockResult;
@@ -1551,7 +1702,7 @@ export async function executeAiToolCallAndContinue(
     // Find a connected mounted MCP server exposing this tool
     let foundMcpTabId: string | null = null;
     for (const mount of tab.endpoint.aiMcpMounts ?? []) {
-      const candidateTab = owner.openTabs().find((t) => t.relPath === mount.mcpRelPath);
+      const candidateTab = requestByPath(owner, mount.mcpRelPath);
       if (candidateTab && owner.sessions.has(candidateTab.id)) {
         foundMcpTabId = candidateTab.id;
         break;
@@ -1596,7 +1747,7 @@ export async function executeAiToolCallAndContinue(
     });
     bodyObj.messages = messages;
     const nextBody = JSON.stringify(bodyObj, null, 2);
-    if (owner.closed || !owner.openTabs().some((t) => t.id === aiTabId && t.endpoint === tab.endpoint)) return;
+    if (owner.closed || requestTab(owner, aiTabId)?.endpoint !== tab.endpoint) return;
     updateTabDraft(aiTabId, (ep) => ({ ...ep, body: nextBody }), false, owner);
     await startStreamForTab(aiTabId, nextBody, owner);
     notify(`已携带 ${toolName} 结果发起下一轮 AI SSE 流式续写`, "success", owner);

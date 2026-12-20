@@ -4,10 +4,12 @@
 
 use std::{collections::BTreeMap, path::Path};
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map as JsonMap, Value, json};
 use url::Url;
 
 use crate::{
+    engine::body::{self, kind_for_media_type, media_type},
     env::{
         interpolate, merge_prompt_vars, resolve_effective_headers_and_auth, resolve_endpoint_url,
         resolve_variables,
@@ -38,6 +40,8 @@ pub fn parse_curl(raw: &str) -> Result<EndpointDoc, String> {
     let mut url_str = String::new();
     let mut headers: Vec<KvParam> = Vec::new();
     let mut body_parts: Vec<String> = Vec::new();
+    let mut fields = Vec::new();
+    let mut needs_file = false;
     let mut auth = AuthConfig {
         auth_type: "none".to_owned(),
         ..AuthConfig::default()
@@ -77,9 +81,21 @@ pub fn parse_curl(raw: &str) -> Result<EndpointDoc, String> {
                     continue;
                 }
             }
+            "-F" | "--form" | "--form-string" => {
+                if let Some((key, value)) = tokens.get(i + 1).and_then(|s| s.split_once('=')) {
+                    let is_file = tok != "--form-string" && value.starts_with(['@', '<']);
+                    fields.push(import_form_field(key, value, true, is_file));
+                    i += 2;
+                    continue;
+                }
+            }
             "-d" | "--data" | "--data-raw" | "--data-binary" | "--data-ascii" => {
                 if let Some(d) = tokens.get(i + 1) {
-                    body_parts.push(d.clone());
+                    if tok != "--data-raw" && d.starts_with('@') {
+                        needs_file = true;
+                    } else {
+                        body_parts.push(d.clone());
+                    }
                     i += 2;
                     continue;
                 }
@@ -132,9 +148,14 @@ pub fn parse_curl(raw: &str) -> Result<EndpointDoc, String> {
         url_str = format!("https://{url_str}");
     }
 
-    let body = body_parts.join("&");
+    let has_fields = !fields.is_empty();
+    let body = if has_fields {
+        Value::Array(fields).to_string()
+    } else {
+        body_parts.join("&")
+    };
     if method.is_empty() {
-        method = if body.is_empty() {
+        method = if body.is_empty() && !needs_file {
             "GET".to_owned()
         } else {
             "POST".to_owned()
@@ -168,9 +189,30 @@ pub fn parse_curl(raw: &str) -> Result<EndpointDoc, String> {
         .unwrap_or(false);
     let is_ai_sse = accept_sse || json_stream;
 
-    let pretty_body = serde_json::from_str::<Value>(&body)
-        .and_then(|v| serde_json::to_string_pretty(&v))
-        .unwrap_or(body);
+    let explicit_type = headers
+        .iter()
+        .find(|h| h.key.eq_ignore_ascii_case("content-type"))
+        .map(|h| kind_for_media_type(&h.value));
+    let body_type = match explicit_type {
+        _ if has_fields => "form-data",
+        _ if needs_file => "binary",
+        _ if body.is_empty() && !is_ai_sse => "none",
+        Some("binary" | "msgpack" | "form-data") => "text", // literal cURL data
+        Some(kind) => kind,
+        _ if body.trim_start().starts_with(['{', '[']) => "json",
+        _ if body.trim_start().starts_with('<') => "xml",
+        _ if body.contains('=') => "x-www-form-urlencoded",
+        _ => "text",
+    };
+    let pretty_body = if body_type == "binary" {
+        String::new()
+    } else if body_type == "json" {
+        serde_json::from_str::<Value>(&body)
+            .and_then(|v| serde_json::to_string_pretty(&v))
+            .unwrap_or(body)
+    } else {
+        body
+    };
 
     let ai_adapter = if clean_url.contains("anthropic") {
         "anthropic"
@@ -196,13 +238,7 @@ pub fn parse_curl(raw: &str) -> Result<EndpointDoc, String> {
         auth,
         headers,
         query,
-        body_type: if pretty_body.trim_start().starts_with('{')
-            || pretty_body.trim_start().starts_with('[')
-        {
-            "json".to_owned()
-        } else {
-            "text".to_owned()
-        },
+        body_type: body_type.to_owned(),
         body: pretty_body,
         ai_adapter: ai_adapter.to_owned(),
         ..EndpointDoc::default()
@@ -453,8 +489,15 @@ pub fn import_openapi(root: &Path, spec_text: &str) -> Result<Vec<String>, Strin
                     }
                 }
 
-                let body_schema_json = op
-                    .pointer("/requestBody/content/application~1json/schema")
+                let media = op
+                    .pointer("/requestBody/content")
+                    .and_then(Value::as_object)
+                    .and_then(|content| {
+                        content.iter().find(|(k, _)| *k == "application/json")
+                            .or_else(|| content.iter().next())
+                    });
+                let body_schema_json = media
+                    .and_then(|(_, value)| value.get("schema"))
                     .and_then(|s| serde_json::to_string_pretty(s).ok())
                     .unwrap_or_default();
 
@@ -491,7 +534,12 @@ pub fn import_openapi(root: &Path, spec_text: &str) -> Result<Vec<String>, Strin
                     },
                     headers,
                     query,
-                    body_type: "json".to_owned(),
+                    body_type: existing
+                        .filter(|ep| !ep.body.is_empty())
+                        .map(|ep| ep.body_type.clone())
+                        .unwrap_or_else(|| {
+                            media.map(|(mime, _)| kind_for_media_type(mime)).unwrap_or("none").into()
+                        }),
                     body: existing.map(|e| e.body.clone()).unwrap_or_default(),
                     body_schema_json,
                     response_schemas,
@@ -519,10 +567,10 @@ pub fn generate_code(
     let (base_vars, _) = resolve_variables(project, env_id, &BTreeMap::new());
     let vars = merge_prompt_vars(endpoint, &base_vars);
     let url = resolve_endpoint_url(endpoint, project, env_id, &vars);
-    let (headers, _) = resolve_effective_headers_and_auth(endpoint, project, &vars);
-    let body = interpolate(&endpoint.body, &vars);
+    let (mut headers, _) = resolve_effective_headers_and_auth(endpoint, project, &vars);
 
     if endpoint.kind == ProtocolKind::Grpc || lang == "grpcurl" {
+        let body = interpolate(&endpoint.body, &vars);
         let target = url
             .trim_start_matches("http://")
             .trim_start_matches("https://");
@@ -539,21 +587,39 @@ pub fn generate_code(
         return lines.join("\n");
     }
 
+    // Use the same bytes and headers as Send. In particular, never emit an
+    // editor's list of form rows or its attachment wrapper as JSON.
+    let data = match body::encode(endpoint, &vars, &mut headers) {
+        Ok(bytes) => bytes,
+        Err(err) => return format!("无法生成调用代码 · {err}"),
+    };
+    let binary = matches!(
+        endpoint.body_type.as_str(),
+        "binary" | "form-data" | "formdata" | "msgpack"
+    );
+    let body = if binary {
+        STANDARD.encode(&data)
+    } else {
+        String::from_utf8_lossy(&data).into_owned()
+    };
+    let quoted = Value::String(body.clone()).to_string();
+
     match lang.to_ascii_lowercase().as_str() {
         "curl" => {
-            let mut lines = vec![format!("curl -X {} '{url}' \\", endpoint.method)];
+            let prefix = if binary {
+                format!("printf '%s' '{body}' | base64 -d | ")
+            } else {
+                String::new()
+            };
+            let mut lines = vec![format!("{prefix}curl -X {} '{url}' \\", endpoint.method)];
             for (k, v) in &headers {
                 lines.push(format!("  -H '{k}: {v}' \\"));
             }
-            if !body.trim().is_empty() {
-                if !headers
-                    .iter()
-                    .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-                {
-                    lines.push("  -H 'Content-Type: application/json' \\".to_owned());
-                }
+            if binary {
+                lines.push("  --data-binary @-".to_owned());
+            } else if !body.is_empty() {
                 let escaped = body.replace('\'', "'\\''");
-                lines.push(format!("  -d '{escaped}'"));
+                lines.push(format!("  --data-raw '{escaped}'"));
             } else if let Some(last) = lines.last_mut() {
                 if last.ends_with(" \\") {
                     last.truncate(last.len() - 2);
@@ -582,8 +648,11 @@ pub fn generate_code(
             for (k, v) in &headers {
                 out.push_str(&format!("    .header(\"{k}\", \"{}\")\n", v.replace('"', "\\\"")));
             }
-            if !body.trim().is_empty() {
-                out.push_str(&format!("    .body(r#\"{body}\"#)\n"));
+            if binary {
+                out.insert_str(0, "use base64::{Engine, engine::general_purpose::STANDARD};\n");
+                out.push_str(&format!("    .body(STANDARD.decode({quoted})?)\n"));
+            } else if !body.is_empty() {
+                out.push_str(&format!("    .body({body:?})\n"));
             }
             out.push_str("    .send()\n    .await?;\nprintln!(\"{}\", res.text().await?);");
             out
@@ -593,13 +662,12 @@ pub fn generate_code(
             for (k, v) in &headers {
                 h_lines.push_str(&format!("    \"{k}\": \"{}\",\n", v.replace('"', "\\\"")));
             }
-            if !body.trim().is_empty() && !h_lines.to_ascii_lowercase().contains("content-type") {
-                h_lines.push_str("    \"Content-Type\": \"application/json\",\n");
-            }
-            let body_prop = if body.trim().is_empty() {
+            let body_prop = if binary {
+                format!("  body: Uint8Array.from(atob({quoted}), c => c.charCodeAt(0)),\n")
+            } else if body.is_empty() {
                 String::new()
             } else {
-                format!("  body: JSON.stringify({body}),\n")
+                format!("  body: {quoted},\n")
             };
             format!(
                 "const response = await fetch(\"{url}\", {{\n  method: \"{}\",\n  headers: {{\n{h_lines}  }},\n{body_prop}}});\nconsole.log(await response.text());",
@@ -611,32 +679,50 @@ pub fn generate_code(
             for (k, v) in &headers {
                 h_lines.push_str(&format!("    \"{k}\": \"{}\",\n", v.replace('"', "\\\"")));
             }
-            let data_arg = if body.trim().is_empty() {
+            let imports = if binary { "import base64\n" } else { "" };
+            let data_arg = if binary {
+                format!(",\n    content=base64.b64decode({quoted})")
+            } else if body.is_empty() {
                 String::new()
             } else {
-                format!(",\n    content=r'''{body}'''")
+                format!(",\n    content={quoted}")
             };
             format!(
-                "import httpx\n\nheaders = {{\n{h_lines}}}\nresp = httpx.request(\"{}\", \"{url}\", headers=headers{data_arg})\nprint(resp.status_code, resp.text)",
+                "{imports}import httpx\n\nheaders = {{\n{h_lines}}}\nresp = httpx.request(\"{}\", \"{url}\", headers=headers{data_arg})\nprint(resp.status_code, resp.text)",
                 endpoint.method
             )
         }
         "go" => {
-            let body_var = if body.trim().is_empty() {
-                "nil".to_owned()
+            let (setup, body_var) = if binary {
+                (format!("data, _ := base64.StdEncoding.DecodeString({quoted})\n"), "bytes.NewReader(data)".to_owned())
+            } else if body.is_empty() {
+                (String::new(), "nil".to_owned())
             } else {
-                format!("strings.NewReader(`{body}`)")
+                (String::new(), format!("strings.NewReader({quoted})"))
             };
             let mut hdrs = String::new();
             for (k, v) in &headers {
                 hdrs.push_str(&format!("req.Header.Set(\"{k}\", \"{}\")\n", v.replace('"', "\\\"")));
             }
             format!(
-                "req, _ := http.NewRequest(\"{}\", \"{url}\", {body_var})\n{hdrs}resp, err := http.DefaultClient.Do(req)",
+                "{setup}req, _ := http.NewRequest(\"{}\", \"{url}\", {body_var})\n{hdrs}resp, err := http.DefaultClient.Do(req)",
                 endpoint.method
             )
         }
         _ => generate_code(endpoint, project, env_id, "curl"),
+    }
+}
+
+fn display_example(ep: &EndpointDoc) -> Option<String> {
+    if ep.body.trim().is_empty() {
+        return None;
+    }
+    match ep.body_type.as_str() {
+        "binary" | "none" => None,
+        "form-data" | "formdata" | "form" | "urlencoded" | "x-www-form-urlencoded" | "graphql" => {
+            serde_json::to_string_pretty(&body::example(ep)?).ok()
+        }
+        _ => Some(ep.body.trim().to_owned()),
     }
 }
 
@@ -682,9 +768,14 @@ pub fn export_markdown_doc(project: &ProjectData) -> String {
             }
             md.push('\n');
         }
-        if !ep.body.trim().is_empty() {
-            md.push_str("#### 请求示例\n\n```json\n");
-            md.push_str(ep.body.trim());
+        if let Some(example) = display_example(ep) {
+            let language = match ep.body_type.as_str() {
+                "xml" => "xml",
+                "text" => "text",
+                _ => "json",
+            };
+            md.push_str(&format!("#### 请求示例\n\n```{language}\n"));
+            md.push_str(&example);
             md.push_str("\n```\n\n");
         }
         if ep.kind == ProtocolKind::Mcp && !ep.mcp_tools_snapshot.is_empty() {
@@ -975,19 +1066,17 @@ fn walk_postman_items(
                 let (_, case_query) = orig_req
                     .map(|o| parse_postman_url(o.get("url")))
                     .unwrap_or_default();
-                let (_, case_body) = orig_req
-                    .map(|o| parse_postman_body(o.get("body")))
-                    .unwrap_or_else(|| (String::new(), body.clone()));
+                let (case_type, case_body) = orig_req
+                    .and_then(|o| o.get("body"))
+                    .map(|b| parse_postman_body(Some(b)))
+                    .unwrap_or_else(|| (body_type.clone(), body.clone()));
                 imported_cases.push(SavedCase {
                     id: format!("pm_case_{}_{}", ridx + 1, workspace::sanitize_slug(&rname)),
                     name: rname,
                     headers: case_headers,
                     query: case_query,
-                    body: if case_body.is_empty() {
-                        body.clone()
-                    } else {
-                        case_body
-                    },
+                    body_type: case_type,
+                    body: case_body,
                     ..SavedCase::default()
                 });
             }
@@ -1565,65 +1654,59 @@ fn parse_postman_auth(v: Option<&Value>) -> AuthConfig {
     }
 }
 
+// Imported file paths are untrusted. Keep the field but require a fresh picker selection.
+fn import_form_field(key: &str, value: &str, enabled: bool, file: bool) -> Value {
+    if file {
+        json!({"key": key, "enabled": enabled, "value": "", "file": {"name":"","base64":"","size":0,"type":""}})
+    } else {
+        json!({"key": key, "enabled": enabled, "value": value})
+    }
+}
+
 fn parse_postman_body(v: Option<&Value>) -> (String, String) {
-    let Some(obj) = v.and_then(Value::as_object) else {
-        return ("json".to_owned(), String::new());
+    let Some(obj) = v else {
+        return ("none".into(), String::new());
     };
     let mode = obj.get("mode").and_then(Value::as_str).unwrap_or("raw");
     match mode {
         "raw" => {
-            let raw = obj.get("raw").and_then(Value::as_str).unwrap_or("");
-            let is_json = raw.trim_start().starts_with('{') || raw.trim_start().starts_with('[');
-            let pretty = if is_json {
+            let raw = obj["raw"].as_str().unwrap_or("");
+            let language = obj.pointer("/options/raw/language").and_then(Value::as_str);
+            let kind = match language {
+                Some("json") => "json",
+                Some("xml") => "xml",
+                Some(_) => "text",
+                None if raw.trim_start().starts_with(['{', '[']) => "json",
+                None if raw.trim_start().starts_with('<') => "xml",
+                _ => "text",
+            };
+            let body = if kind == "json" {
                 serde_json::from_str::<Value>(raw)
                     .and_then(|j| serde_json::to_string_pretty(&j))
                     .unwrap_or_else(|_| raw.to_owned())
             } else {
                 raw.to_owned()
             };
-            (
-                if is_json {
-                    "json".to_owned()
-                } else {
-                    "text".to_owned()
-                },
-                pretty,
-            )
+            (kind.into(), body)
         }
-        "graphql" => {
-            let query = obj
-                .get("graphql")
-                .and_then(|g| g.get("query"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let vars_raw = obj
-                .get("graphql")
-                .and_then(|g| g.get("variables"))
-                .and_then(Value::as_str)
-                .unwrap_or("{}");
-            let vars_val = serde_json::from_str::<Value>(vars_raw).unwrap_or_else(|_| json!({}));
-            let payload = serde_json::to_string_pretty(&json!({
-                "query": query,
-                "variables": vars_val
-            }))
-            .unwrap_or_default();
-            ("graphql".to_owned(), payload)
-        }
+        "graphql" => ("graphql".into(), obj["graphql"].to_string()),
+        "file" => ("binary".into(), String::new()),
         "urlencoded" | "formdata" => {
-            let mut pairs = Vec::new();
-            if let Some(arr) = obj.get(mode).and_then(Value::as_array) {
-                for item in arr {
-                    if item.get("disabled").and_then(Value::as_bool).unwrap_or(false) {
-                        continue;
-                    }
-                    if let Some(k) = item.get("key").and_then(Value::as_str) {
-                        pairs.push(format!("{k}={}", value_to_plain_string(item.get("value"))));
+            let kind = if mode == "formdata" { "form-data" } else { "x-www-form-urlencoded" };
+            let mut rows = Vec::new();
+            if let Some(items) = obj[mode].as_array() {
+                for item in items {
+                    if let Some(key) = item["key"].as_str() {
+                        rows.push(import_form_field(
+                            key, &value_to_plain_string(item.get("value")),
+                            item["disabled"] != true, mode == "formdata" && item["type"] == "file",
+                        ));
                     }
                 }
             }
-            ("form".to_owned(), pairs.join("&"))
+            (kind.into(), Value::Array(rows).to_string())
         }
-        _ => ("text".to_owned(), String::new()),
+        _ => ("none".into(), String::new()),
     }
 }
 
@@ -1740,26 +1823,25 @@ pub fn export_openapi_doc(project: &ProjectData) -> String {
             op.insert("parameters".to_owned(), Value::Array(parameters));
         }
 
-        if !ep.body.trim().is_empty() || !ep.body_schema_json.trim().is_empty() {
-            let body_schema = serde_json::from_str::<Value>(&ep.body_schema_json)
-                .ok()
-                .map(rewrite_local_schema_refs)
-                .or_else(|| {
-                    serde_json::from_str::<Value>(&ep.body)
-                        .ok()
-                        .map(|v| schema::infer_schema_from_json(&v))
-                })
-                .unwrap_or_else(|| json!({ "type": "object" }));
+        let content_type = media_type(&ep.body_type);
+        if !content_type.is_empty() && (!ep.body.is_empty() || !ep.body_schema_json.is_empty()
+            || !matches!(ep.body_type.as_str(), "" | "json"))
+        {
+            let example = body::example(ep);
+            let body_schema = match ep.body_type.as_str() {
+                "binary" => json!({"type": "string", "format": "binary"}),
+                "text" | "xml" => json!({"type": "string"}),
+                _ => serde_json::from_str::<Value>(&ep.body_schema_json)
+                    .ok()
+                    .map(rewrite_local_schema_refs)
+                    .or_else(|| example.as_ref().map(schema::infer_schema_from_json))
+                    .unwrap_or_else(|| json!({ "type": "object" })),
+            };
             let mut media = JsonMap::new();
             media.insert("schema".to_owned(), body_schema);
-            if let Ok(example_val) = serde_json::from_str::<Value>(&ep.body) {
+            if let Some(example_val) = example {
                 media.insert("example".to_owned(), example_val);
             }
-            let content_type = if ep.body_type == "form" {
-                "application/x-www-form-urlencoded"
-            } else {
-                "application/json"
-            };
             op.insert(
                 "requestBody".to_owned(),
                 json!({
@@ -2025,10 +2107,10 @@ pub fn export_html_doc(project: &ProjectData) -> String {
             card.push_str("</tbody></table>");
         }
 
-        if !ep.body.trim().is_empty() {
+        if let Some(example) = display_example(ep) {
             card.push_str(&format!(
                 "<h3>请求示例</h3><pre><code>{}</code></pre>",
-                escape_html(ep.body.trim())
+                escape_html(&example)
             ));
         }
 
@@ -2063,7 +2145,9 @@ pub fn export_html_doc(project: &ProjectData) -> String {
             card.push_str("</tbody></table>");
         }
 
-        if matches!(ep.kind, ProtocolKind::Http | ProtocolKind::Aisse | ProtocolKind::Grpc) {
+        if matches!(ep.kind, ProtocolKind::Http | ProtocolKind::Aisse | ProtocolKind::Grpc)
+            && !matches!(ep.body_type.as_str(), "binary" | "form-data" | "formdata")
+        {
             let lang = if ep.kind == ProtocolKind::Grpc {
                 "grpcurl"
             } else {
