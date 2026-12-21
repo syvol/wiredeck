@@ -937,14 +937,14 @@ function CertificatesPane() {
 }
 
 function AppearancePane() {
-  const theme = computed(() => globalSettings().theme || "dark");
+  const theme = computed(() => globalSettings().theme || "system");
   const fontScale = computed(() => String(globalSettings().fontScale ?? 1));
   const defaultMode = computed(() => globalSettings().defaultWorkbenchMode || "blended");
 
   const themeOptions: { id: "dark" | "light" | "system"; icon: TitleIconName; zh: string; en: string }[] = [
-    { id: "dark", icon: "moon", zh: "深色模式", en: "Dark" },
-    { id: "light", icon: "sun", zh: "浅色模式", en: "Light" },
     { id: "system", icon: "monitor", zh: "跟随系统", en: "System" },
+    { id: "light", icon: "sun", zh: "浅色模式", en: "Light" },
+    { id: "dark", icon: "moon", zh: "深色模式", en: "Dark" },
   ];
 
   const scaleOptions = computed<AppSelectOption[]>(() => [

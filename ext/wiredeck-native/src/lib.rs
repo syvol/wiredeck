@@ -21,9 +21,9 @@ use crate::{
     engine::session::StreamSession,
     model::{
         CollectionRunOptions, CollectionRunReport, EndpointDoc, EnvironmentDoc,
-        ExecuteRequestOptions, GlobalSettings, GrpcServiceInfo, HistoryEntry, KvParam, ProjectData,
-        ProtocolKind, RecentProject, SavedCase, SchemaDiagnostic, SchemaDoc, SpecDiffPreview,
-        UnaryResult,
+        ExecuteRequestOptions, FolderDoc, GlobalSettings, GrpcServiceInfo, HistoryEntry, KvParam,
+        ProjectData, ProjectSettingsDoc, ProtocolKind, RecentProject, SavedCase, SchemaDiagnostic,
+        SchemaDoc, SpecDiffPreview, UnaryResult,
     },
 };
 
@@ -240,6 +240,85 @@ impl WorkspaceApi {
             workspace::delete_endpoint(p, &rel_path)?;
             workspace::load_project(p, Some(&env_id))
         }))
+    }
+
+    /// Saves editable project settings (`project.yaml`) and reloads project.
+    pub fn save_project_settings(
+        root_path: String,
+        settings: ProjectSettingsDoc,
+        env_id: String,
+    ) -> Result<Later<ProjectData>, JsError> {
+        Ok(spawn_io(async move {
+            let p = Path::new(&root_path);
+            workspace::save_project_settings(p, &settings)?;
+            workspace::load_project(p, Some(&env_id))
+        }))
+    }
+
+    /// Saves a folder metadata document (`<rel_path>/_folder.yaml`) and reloads project.
+    pub fn save_folder(
+        root_path: String,
+        folder: FolderDoc,
+        env_id: String,
+    ) -> Result<Later<ProjectData>, JsError> {
+        Ok(spawn_io(async move {
+            let p = Path::new(&root_path);
+            workspace::save_folder_doc(p, &folder)?;
+            workspace::load_project(p, Some(&env_id))
+        }))
+    }
+
+    /// Creates a new root or nested folder under `collections/` and reloads project.
+    pub fn create_folder(
+        root_path: String,
+        parent_folder: String,
+        name: String,
+        slug: String,
+        env_id: String,
+    ) -> Result<Later<ProjectData>, JsError> {
+        Ok(spawn_io(async move {
+            let p = Path::new(&root_path);
+            workspace::create_folder(p, &parent_folder, &name, &slug)?;
+            workspace::load_project(p, Some(&env_id))
+        }))
+    }
+
+    /// Deletes a folder directory tree under `collections/` and reloads project.
+    pub fn delete_folder(
+        root_path: String,
+        folder_rel_path: String,
+        env_id: String,
+    ) -> Result<Later<ProjectData>, JsError> {
+        Ok(spawn_io(async move {
+            let p = Path::new(&root_path);
+            workspace::delete_folder(p, &folder_rel_path)?;
+            workspace::load_project(p, Some(&env_id))
+        }))
+    }
+
+    /// Renders a live `project.yaml` preview string from editable settings.
+    pub fn preview_project_yaml(settings: ProjectSettingsDoc) -> Result<String, JsError> {
+        workspace::project_settings_to_yaml_string(&settings).map_err(JsError::Error)
+    }
+
+    /// Renders a live `_folder.yaml` preview string from editable folder settings.
+    pub fn preview_folder_yaml(folder: FolderDoc) -> Result<String, JsError> {
+        workspace::folder_doc_to_yaml_string(&folder).map_err(JsError::Error)
+    }
+
+    /// Computes the live resolved base URL for a folder (`service_base` + stacked `path_prefix`).
+    pub fn preview_folder_url(
+        root_path: String,
+        env_id: String,
+        folder: FolderDoc,
+    ) -> Result<String, JsError> {
+        let project = if root_path.is_empty() {
+            ProjectData::default()
+        } else {
+            workspace::load_project(Path::new(&root_path), Some(&env_id)).unwrap_or_default()
+        };
+        let (vars, _) = env::resolve_variables(&project, &env_id, &BTreeMap::new());
+        Ok(env::resolve_folder_base_url(&folder, &project, &env_id, &vars))
     }
 
     /// Saves a shared schema YAML model (`schemas/*.schema.yaml`) and reloads project.
@@ -1667,6 +1746,7 @@ mod tests {
         let root = temp_dir("settings");
         let db = storage::Storage::open(&root.join("settings.db")).unwrap();
         let mut custom = GlobalSettings::default();
+        assert_eq!(custom.theme, "system");
         custom.language = "en-US".to_owned();
         custom.theme = "light".to_owned();
         custom.font_scale = 1.1;
@@ -1834,6 +1914,209 @@ mod tests {
         .unwrap();
         assert_eq!(res_proxied.status_code, 200);
         assert_eq!(proxy_hits.load(Ordering::SeqCst), 1);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn project_folder_settings_persistence_and_three_tier_inheritance() {
+        let root = std::env::temp_dir().join(format!(
+            "wiredeck_proj_folder_settings_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let created = workspace::create_new_project(&root, "Commerce Platform").unwrap();
+        assert_eq!(created.version, "1.0.0");
+
+        // 1. Save Project Settings (`project.yaml`) with version, auth, headers, query, globals, pipeline, proto_dirs
+        let mut globals = BTreeMap::new();
+        globals.insert("region".to_owned(), "cn-east".to_owned());
+        let proj_settings = ProjectSettingsDoc {
+            name: "Commerce Platform".to_owned(),
+            version: "2.4.0".to_owned(),
+            description: "Unified commerce APIs".to_owned(),
+            default_environment: "local".to_owned(),
+            auth: crate::model::AuthConfig {
+                auth_type: "bearer".to_owned(),
+                token: "proj_tok_123".to_owned(),
+                ..Default::default()
+            },
+            headers: vec![
+                KvParam::simple("X-Project", "commerce"),
+                KvParam::simple("X-Override", "from-project"),
+            ],
+            query: vec![
+                KvParam::simple("region", "{{region}}"),
+                KvParam::simple("trace", "p1"),
+                KvParam::simple("suppress_me", "yes"),
+            ],
+            globals,
+            pipeline: crate::model::PipelineSpec {
+                pre_script: "// proj pre".to_owned(),
+                post_script: "// proj post".to_owned(),
+                assertions: vec![crate::model::AssertionRule {
+                    name: "proj_status".to_owned(),
+                    expr: "status == 200".to_owned(),
+                    enabled: true,
+                }],
+                ..Default::default()
+            },
+            proto_dirs: vec!["./protos".to_owned(), "./vendor/protos".to_owned()],
+        };
+        workspace::save_project_settings(&root, &proj_settings).unwrap();
+        let proj_yaml_preview = workspace::project_settings_to_yaml_string(&proj_settings).unwrap();
+        assert!(proj_yaml_preview.contains("version: 2.4.0"));
+
+        // 2. Create parent folder & nested subfolder and configure 3-tier fields
+        let parent_rel = workspace::create_folder(&root, "collections", "订单中心", "order").unwrap();
+        assert_eq!(parent_rel, "collections/order");
+        let sub_rel = workspace::create_folder(&root, &parent_rel, "退款管理", "refund").unwrap();
+        assert_eq!(sub_rel, "collections/order/refund");
+
+        // Duplicate create must fail safely
+        assert!(workspace::create_folder(&root, &parent_rel, "重复退款", "refund").is_err());
+
+        // Add custom service to local environment
+        let mut env_doc = workspace::load_project(&root, Some("local"))
+            .unwrap()
+            .environments
+            .into_iter()
+            .next()
+            .unwrap();
+        env_doc
+            .services
+            .insert("order_svc".to_owned(), "https://orders.example.com".to_owned());
+        workspace::save_environment(&root, &env_doc).unwrap();
+
+        let parent_folder = FolderDoc {
+            rel_path: parent_rel.clone(),
+            name: "订单中心".to_owned(),
+            description: "核心交易".to_owned(),
+            order: 10,
+            service: "order_svc".to_owned(),
+            path_prefix: "/api/v1".to_owned(),
+            auth: crate::model::AuthConfig {
+                auth_type: "inherit".to_owned(),
+                ..Default::default()
+            },
+            headers: vec![KvParam::simple("X-Override", "from-parent")],
+            query: vec![KvParam::simple("trace", "f1")],
+            pipeline: crate::model::PipelineSpec {
+                assertions: vec![crate::model::AssertionRule {
+                    name: "parent_latency".to_owned(),
+                    expr: "latency_ms < 500".to_owned(),
+                    enabled: true,
+                }],
+                ..Default::default()
+            },
+        };
+        workspace::save_folder_doc(&root, &parent_folder).unwrap();
+
+        let sub_folder = FolderDoc {
+            rel_path: sub_rel.clone(),
+            name: "退款管理".to_owned(),
+            description: "售后退款".to_owned(),
+            order: 20,
+            service: String::new(), // inherits `order_svc` from parent!
+            path_prefix: "/refunds".to_owned(),
+            auth: crate::model::AuthConfig {
+                auth_type: "apiKey".to_owned(),
+                api_key_name: "X-Refund-Key".to_owned(),
+                api_key_value: "rf_999".to_owned(),
+                api_key_in: "header".to_owned(),
+                ..Default::default()
+            },
+            headers: vec![KvParam::simple("X-Sub", "refund")],
+            query: vec![KvParam::simple("sub", "true")],
+            pipeline: crate::model::PipelineSpec {
+                assertions: vec![crate::model::AssertionRule {
+                    name: "sub_code".to_owned(),
+                    expr: "$.code == 0".to_owned(),
+                    enabled: true,
+                }],
+                ..Default::default()
+            },
+        };
+        workspace::save_folder_doc(&root, &sub_folder).unwrap();
+
+        let loaded = workspace::load_project(&root, Some("local")).unwrap();
+        assert_eq!(loaded.version, "2.4.0");
+        assert_eq!(loaded.query.len(), 3);
+        assert_eq!(loaded.pipeline.assertions.len(), 1);
+        assert_eq!(loaded.proto_dirs, vec!["./protos", "./vendor/protos"]);
+
+        let (vars, _) = env::resolve_variables(&loaded, "local", &BTreeMap::new());
+        // Folder live base URL combines inherited service + stacked path_prefix
+        assert_eq!(
+            env::resolve_folder_base_url(&sub_folder, &loaded, "local", &vars),
+            "https://orders.example.com/api/v1/refunds"
+        );
+
+        // Endpoint inside subfolder inherits service, stacked path_prefix, headers, query, auth & assertions
+        let mut ep = EndpointDoc {
+            folder_path: sub_rel.clone(),
+            kind: ProtocolKind::Http,
+            method: "GET".to_owned(),
+            service: String::new(),
+            path: "/list".to_owned(),
+            auth: crate::model::AuthConfig {
+                auth_type: "inherit".to_owned(),
+                ..Default::default()
+            },
+            headers: vec![KvParam::simple("X-Ep", "1")],
+            query: vec![
+                KvParam::simple("page", "2"),
+                KvParam {
+                    key: "suppress_me".to_owned(),
+                    value: "ignored".to_owned(),
+                    enabled: false,
+                    ..KvParam::default()
+                },
+            ],
+            pipeline: crate::model::PipelineSpec {
+                assertions: vec![crate::model::AssertionRule {
+                    name: "ep_ok".to_owned(),
+                    expr: "$.ok == true".to_owned(),
+                    enabled: true,
+                }],
+                ..Default::default()
+            },
+            ..EndpointDoc::default()
+        };
+
+        let url = env::resolve_endpoint_url(&ep, &loaded, "local", &vars);
+        assert_eq!(
+            url,
+            "https://orders.example.com/api/v1/refunds/list?region=cn%2Deast&trace=f1&sub=true&page=2"
+        );
+
+        let (hdrs, _) = env::resolve_effective_headers_and_auth(&ep, &loaded, &vars);
+        let hdr_map: BTreeMap<String, String> = hdrs.into_iter().collect();
+        assert_eq!(hdr_map.get("X-Project").map(String::as_str), Some("commerce"));
+        assert_eq!(hdr_map.get("X-Override").map(String::as_str), Some("from-parent"));
+        assert_eq!(hdr_map.get("X-Sub").map(String::as_str), Some("refund"));
+        assert_eq!(hdr_map.get("X-Ep").map(String::as_str), Some("1"));
+        assert_eq!(hdr_map.get("X-Refund-Key").map(String::as_str), Some("rf_999"));
+
+        // Explicit `none` on endpoint blocks inherited auth
+        ep.auth.auth_type = "none".to_owned();
+        let (hdrs_no_auth, _) = env::resolve_effective_headers_and_auth(&ep, &loaded, &vars);
+        assert!(!hdrs_no_auth.iter().any(|(k, _)| k.eq_ignore_ascii_case("X-Refund-Key")));
+
+        // 3-tier assertions order: project -> parent -> subfolder -> endpoint
+        let assertions = env::resolve_effective_assertions(&ep, &loaded);
+        let names: Vec<&str> = assertions.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, vec!["proj_status", "parent_latency", "sub_code", "ep_ok"]);
+
+        // OpenAPI export reflects project.version
+        let oas = interop::export_openapi_doc(&loaded);
+        assert!(oas.contains("version: 2.4.0"));
+
+        // Delete subfolder safely; root collections cannot be deleted
+        assert!(workspace::delete_folder(&root, "collections").is_err());
+        workspace::delete_folder(&root, &sub_rel).unwrap();
+        let after_del = workspace::load_project(&root, Some("local")).unwrap();
+        assert!(!after_del.folders.iter().any(|f| f.rel_path == sub_rel));
+        assert!(after_del.folders.iter().any(|f| f.rel_path == parent_rel));
 
         let _ = std::fs::remove_dir_all(&root);
     }

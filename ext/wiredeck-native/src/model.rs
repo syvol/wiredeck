@@ -435,12 +435,21 @@ pub struct FolderDoc {
     /// Default environment service key for child endpoints.
     #[prop(default)]
     pub service: String,
+    /// Optional URL path prefix inherited by child endpoints (e.g. `"/api/v1"`).
+    #[prop(default)]
+    pub path_prefix: String,
     /// Default authentication for child endpoints.
     #[prop(default)]
     pub auth: AuthConfig,
     /// Inherited headers for child endpoints.
     #[prop(default)]
     pub headers: Vec<KvParam>,
+    /// Inherited query parameters for child endpoints.
+    #[prop(default)]
+    pub query: Vec<KvParam>,
+    /// Folder-level pipeline (pre/post scripts & common assertions).
+    #[prop(default)]
+    pub pipeline: PipelineSpec,
 }
 
 /// Per-environment network policy (proxy, TLS verification, timeout).
@@ -549,6 +558,9 @@ pub struct ProjectData {
     /// Project display name.
     #[prop(default)]
     pub name: String,
+    /// Project API version string (e.g. `"1.0.0"`), synced to OpenAPI / doc exports.
+    #[prop(default)]
+    pub version: String,
     /// Absolute project root directory.
     #[prop(default)]
     pub root_path: String,
@@ -567,9 +579,15 @@ pub struct ProjectData {
     /// Project-level default headers.
     #[prop(default)]
     pub headers: Vec<KvParam>,
+    /// Project-level default query parameters.
+    #[prop(default)]
+    pub query: Vec<KvParam>,
     /// Project-level global variables.
     #[prop(default)]
     pub globals: BTreeMap<String, String>,
+    /// Project-level pipeline (pre/post scripts & common assertions).
+    #[prop(default)]
+    pub pipeline: PipelineSpec,
     /// Configured `.proto` include directories.
     #[prop(default)]
     pub proto_dirs: Vec<String>,
@@ -594,6 +612,42 @@ pub struct ProjectData {
     /// All endpoints (`collections/**/*.*.yaml` and `mcp/*.mcp.yaml`).
     #[prop(default)]
     pub endpoints: Vec<EndpointDoc>,
+}
+
+/// Editable project settings payload mapped directly to `project.yaml`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct ProjectSettingsDoc {
+    /// Project display name.
+    #[prop(default)]
+    pub name: String,
+    /// API version string (e.g. `"1.0.0"`).
+    #[prop(default)]
+    pub version: String,
+    /// Project Markdown description.
+    #[prop(default)]
+    pub description: String,
+    /// Default environment ID activated when opening the project.
+    #[prop(default)]
+    pub default_environment: String,
+    /// Project-level default authentication.
+    #[prop(default)]
+    pub auth: AuthConfig,
+    /// Project-level inherited headers.
+    #[prop(default)]
+    pub headers: Vec<KvParam>,
+    /// Project-level inherited query parameters.
+    #[prop(default)]
+    pub query: Vec<KvParam>,
+    /// Project-level global variables (lowest precedence layer).
+    #[prop(default)]
+    pub globals: BTreeMap<String, String>,
+    /// Project-level pre/post scripts and common assertions.
+    #[prop(default)]
+    pub pipeline: PipelineSpec,
+    /// Configured `.proto` include directories.
+    #[prop(default)]
+    pub proto_dirs: Vec<String>,
 }
 
 /// Five-stage microsecond timing waterfall.
@@ -1251,7 +1305,7 @@ pub struct GlobalSettings {
 impl Default for GlobalSettings {
     fn default() -> Self {
         Self {
-            theme: "dark".to_owned(),
+            theme: "system".to_owned(),
             font_scale: 1.0,
             default_workbench_mode: "blended".to_owned(),
             language: "zh-CN".to_owned(),
@@ -1268,7 +1322,7 @@ impl GlobalSettings {
     pub fn normalized(mut self) -> Self {
         match self.theme.trim() {
             "dark" | "light" | "system" => {}
-            _ => self.theme = "dark".to_owned(),
+            _ => self.theme = "system".to_owned(),
         }
         if !self.font_scale.is_finite() || self.font_scale <= 0.0 {
             self.font_scale = 1.0;

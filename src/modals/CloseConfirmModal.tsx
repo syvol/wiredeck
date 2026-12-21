@@ -13,13 +13,17 @@ import {
   closingProject,
   closingRequest,
   closingSchema,
+  closingSettingsTab,
   confirmCloseProject,
   discardRequestTab,
   discardSchemaTab,
+  discardSettingsTab,
   dismissClose,
   hasScratchpads,
+  isProjectSettingsTab,
   openProjects,
   saveAndCloseRequestTab,
+  saveAndCloseSettingsTab,
 } from "../state/store";
 
 export function CloseConfirmModal() {
@@ -127,6 +131,60 @@ export function CloseConfirmModal() {
               class="h-8 px-3 rounded bg-destructive items-center justify-center"
             >
               <Text class="text-xs text-white">{tr("放弃并关闭", "Discard & Close")}</Text>
+            </Button>
+          </View>
+        </If>
+
+        <If when={closeConfirmKind() === "settings-tab"}>
+          <View class="gap-1.5">
+            <Text class="text-sm font-bold text-foreground">
+              {(() => {
+                const st = closingSettingsTab();
+                if (!st) return tr("放弃未保存的设置修改？", "Discard unsaved settings?");
+                if (isProjectSettingsTab(st)) {
+                  return tr(
+                    `放弃对项目设置「${st.settings.name || "project.yaml"}」的修改？`,
+                    `Discard unsaved changes to project "${st.settings.name || "project.yaml"}"?`,
+                  );
+                }
+                return tr(
+                  `放弃对目录设置「${st.folder.name || st.folderPath}」的修改？`,
+                  `Discard unsaved changes to folder "${st.folder.name || st.folderPath}"?`,
+                );
+              })()}
+            </Text>
+            <Text class="text-xs text-muted-foreground">
+              {tr(
+                "当前 YAML 设置标签页包含尚未落盘的修改，可先保存并关闭，或放弃本次修改。",
+                "This YAML settings tab has unsaved changes. Save before closing or discard your edits.",
+              )}
+            </Text>
+          </View>
+          <View class="flex-row items-center justify-end gap-2 pt-1">
+            <Button
+              testID="close-confirm-cancel-btn"
+              onPress={dismissClose}
+              class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+            >
+              <Text class="text-xs text-secondary-foreground">{tr("取消", "Cancel")}</Text>
+            </Button>
+            <Button
+              testID="discard-settings-tab-btn"
+              onPress={discardSettingsTab}
+              class="h-8 px-3 rounded bg-destructive items-center justify-center"
+            >
+              <Text class="text-xs font-semibold text-white">
+                {tr("放弃并关闭", "Discard & Close")}
+              </Text>
+            </Button>
+            <Button
+              testID="save-close-settings-tab-btn"
+              onPress={() => void saveAndCloseSettingsTab()}
+              class="h-8 px-3.5 rounded bg-primary items-center justify-center"
+            >
+              <Text class="text-xs font-semibold text-primary-foreground">
+                {tr("保存并关闭", "Save & Close")}
+              </Text>
             </Button>
           </View>
         </If>

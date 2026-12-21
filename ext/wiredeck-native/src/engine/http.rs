@@ -183,10 +183,11 @@ pub async fn execute_http_with_settings(
     }
     result.extracted_vars = extracted;
 
-    // Evaluate assertions
+    // Evaluate 3-tier assertions (Project -> Ancestor Folders -> Endpoint)
     let latency_ms = result.timing.total_us / 1000;
+    let effective_assertions = crate::env::resolve_effective_assertions(&opts.endpoint, &project);
     result.assertions = pipeline::run_assertions(
-        &opts.endpoint.pipeline.assertions,
+        &effective_assertions,
         result.status_code,
         latency_ms,
         result.timing.ttfb_us / 1000,

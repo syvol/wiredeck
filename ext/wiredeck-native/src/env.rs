@@ -10,7 +10,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
-use crate::model::{AuthConfig, EndpointDoc, EnvironmentDoc, FolderDoc, KvParam, ProjectData, ResolvedVariable};
+use crate::model::{
+    AssertionRule, AuthConfig, EndpointDoc, EnvironmentDoc, FolderDoc, KvParam, ProjectData,
+    ResolvedVariable,
+};
 
 /// Merges variables across layers:
 /// `globals < environment < .env.local secrets < runtime_vars < extra_vars`.
@@ -269,8 +272,111 @@ pub fn effective_service_key(endpoint: &EndpointDoc, folders: &[FolderDoc]) -> S
     "default".to_owned()
 }
 
+/// Joins a base URL (or empty string) with relative path segments without duplicate slashes.
+pub fn join_url_segments(base: &str, segments: &[String]) -> String {
+    let mut out = base.trim().trim_end_matches('/').to_owned();
+    let had_base = !out.is_empty();
+    let mut first_leading_slash = false;
+    for raw in segments {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !had_base && out.is_empty() && trimmed.starts_with('/') {
+            first_leading_slash = true;
+        }
+        let clean = trimmed.trim_matches('/');
+        if clean.is_empty() {
+            continue;
+        }
+        if out.is_empty() {
+            if first_leading_slash {
+                out.push('/');
+            }
+            out.push_str(clean);
+        } else {
+            out.push('/');
+            out.push_str(clean);
+        }
+    }
+    if out.is_empty() && first_leading_slash {
+        "/".to_owned()
+    } else {
+        out
+    }
+}
+
+/// Resolves the effective base URL (`service_base` + stacked ancestor/self `path_prefix`) for a folder.
+pub fn resolve_folder_base_url(
+    folder: &FolderDoc,
+    project: &ProjectData,
+    env_id: &str,
+    vars: &BTreeMap<String, String>,
+) -> String {
+    let target_rel = folder.rel_path.trim_matches('/');
+    let mut merged_folders: Vec<FolderDoc> = project
+        .folders
+        .iter()
+        .filter(|f| f.rel_path.trim_matches('/') != target_rel)
+        .cloned()
+        .collect();
+    merged_folders.push(folder.clone());
+
+    let mut ancestors = ancestor_folders(target_rel, &merged_folders);
+    let svc_key = ancestors
+        .iter()
+        .find(|f| !f.service.trim().is_empty())
+        .map(|f| f.service.trim().to_owned())
+        .unwrap_or_else(|| "default".to_owned());
+    let svc_base = find_env(project, env_id)
+        .and_then(|e| e.services.get(&svc_key).or_else(|| e.services.get("default")))
+        .map(|s| interpolate(s, vars))
+        .unwrap_or_default();
+
+    ancestors.reverse();
+    let prefixes: Vec<String> = ancestors
+        .iter()
+        .map(|f| interpolate(f.path_prefix.trim(), vars))
+        .filter(|p| !p.is_empty())
+        .collect();
+    join_url_segments(&svc_base, &prefixes)
+}
+
+/// Merges query parameters across layers (`project -> ancestor folders (outer -> inner) -> endpoint`).
+/// An inner layer declaring a key replaces all outer entries for that key (including `enabled: false`
+/// to suppress an inherited query parameter), while preserving multiple entries within a single layer.
+fn merge_layered_query(layers: &[&[KvParam]]) -> Vec<KvParam> {
+    let mut ordered: Vec<(String, Vec<KvParam>)> = Vec::new();
+    for layer in layers {
+        let mut grouped: Vec<(String, Vec<KvParam>)> = Vec::new();
+        for q in *layer {
+            let key = q.key.trim();
+            if key.is_empty() {
+                continue;
+            }
+            if let Some((_, list)) = grouped.iter_mut().find(|(k, _)| k == key) {
+                list.push(q.clone());
+            } else {
+                grouped.push((key.to_owned(), vec![q.clone()]));
+            }
+        }
+        for (key, items) in grouped {
+            if let Some((_, existing)) = ordered.iter_mut().find(|(k, _)| k == &key) {
+                *existing = items;
+            } else {
+                ordered.push((key, items));
+            }
+        }
+    }
+    ordered
+        .into_iter()
+        .flat_map(|(_, items)| items.into_iter())
+        .filter(|q| q.enabled)
+        .collect()
+}
+
 /// Resolves the full target URL (combining active environment's service base URL,
-/// interpolated path, and enabled query parameters for HTTP/WS/AI SSE).
+/// stacked folder `path_prefix`, interpolated path, and 3-tier inherited query parameters).
 pub fn resolve_endpoint_url(
     endpoint: &EndpointDoc,
     project: &ProjectData,
@@ -278,6 +384,9 @@ pub fn resolve_endpoint_url(
     vars: &BTreeMap<String, String>,
 ) -> String {
     let raw_path = interpolate(endpoint.path.trim(), vars);
+    let mut ancestors = ancestor_folders(&endpoint.folder_path, &project.folders);
+    ancestors.reverse(); // outermost -> innermost
+
     let base = if raw_path.starts_with("http://")
         || raw_path.starts_with("https://")
         || raw_path.starts_with("ws://")
@@ -290,34 +399,42 @@ pub fn resolve_endpoint_url(
             .and_then(|e| e.services.get(&svc_key).or_else(|| e.services.get("default")))
             .map(|s| interpolate(s, vars))
             .unwrap_or_default();
-        if svc_base.is_empty() {
-            raw_path
-        } else if raw_path.is_empty() {
-            svc_base
-        } else {
-            let left = svc_base.trim_end_matches('/');
-            let right = raw_path.trim_start_matches('/');
-            format!("{left}/{right}")
+
+        // Preserve any query string embedded inside `raw_path` (e.g. `/v1/orders?raw=1`)
+        let (path_only, inline_query) = match raw_path.split_once('?') {
+            Some((p, q)) => (p.to_owned(), Some(q.to_owned())),
+            None => (raw_path.clone(), None),
+        };
+        let mut segments: Vec<String> = ancestors
+            .iter()
+            .map(|f| interpolate(f.path_prefix.trim(), vars))
+            .filter(|p| !p.is_empty())
+            .collect();
+        if !path_only.trim().is_empty() {
+            segments.push(path_only);
+        }
+        let joined = join_url_segments(&svc_base, &segments);
+        match inline_query {
+            Some(q) if !q.is_empty() => format!("{joined}?{q}"),
+            _ => joined,
         }
     };
 
-    // Append enabled query parameters for HTTP / WS / AI SSE endpoints.
+    // Append enabled 3-tier inherited query parameters for HTTP / WS endpoints.
+    // In AI SSE, `endpoint.query` holds prompt template variables rather than URL query strings.
     if matches!(
         endpoint.kind,
-        crate::model::ProtocolKind::Http
-            | crate::model::ProtocolKind::Ws
-            | crate::model::ProtocolKind::Aisse
+        crate::model::ProtocolKind::Http | crate::model::ProtocolKind::Ws
     ) {
+        let mut layers: Vec<&[KvParam]> = Vec::with_capacity(ancestors.len() + 2);
+        layers.push(&project.query);
+        for folder in &ancestors {
+            layers.push(&folder.query);
+        }
+        layers.push(&endpoint.query);
+        let effective_query = merge_layered_query(&layers);
         let mut pairs = Vec::new();
-        for q in &endpoint.query {
-            if !q.enabled || q.key.trim().is_empty() {
-                continue;
-            }
-            // In AI SSE, `query` holds prompt template variables rather than URL query strings
-            // unless explicitly used as HTTP query params.
-            if endpoint.kind == crate::model::ProtocolKind::Aisse {
-                continue;
-            }
+        for q in &effective_query {
             let k = percent_encoding::utf8_percent_encode(
                 &interpolate(&q.key, vars),
                 percent_encoding::NON_ALPHANUMERIC,
@@ -336,6 +453,22 @@ pub fn resolve_endpoint_url(
         }
     }
     base
+}
+
+/// Resolves 3-tier assertions (`project -> ancestor folders (outer -> inner) -> endpoint`).
+pub fn resolve_effective_assertions(
+    endpoint: &EndpointDoc,
+    project: &ProjectData,
+) -> Vec<AssertionRule> {
+    let mut out = Vec::new();
+    out.extend(project.pipeline.assertions.iter().cloned());
+    let mut ancestors = ancestor_folders(&endpoint.folder_path, &project.folders);
+    ancestors.reverse();
+    for folder in ancestors {
+        out.extend(folder.pipeline.assertions.iter().cloned());
+    }
+    out.extend(endpoint.pipeline.assertions.iter().cloned());
+    out
 }
 
 /// Resolves inherited headers (project -> ancestor folders -> endpoint) and applies effective Auth.
@@ -415,7 +548,7 @@ pub fn resolve_effective_headers_and_auth(
     (headers.into_values().collect(), extra_query)
 }
 
-fn resolve_effective_auth(endpoint: &EndpointDoc, project: &ProjectData) -> AuthConfig {
+pub fn resolve_effective_auth(endpoint: &EndpointDoc, project: &ProjectData) -> AuthConfig {
     if !endpoint.auth.auth_type.is_empty() && endpoint.auth.auth_type != "inherit" {
         return endpoint.auth.clone();
     }
@@ -428,7 +561,7 @@ fn resolve_effective_auth(endpoint: &EndpointDoc, project: &ProjectData) -> Auth
 }
 
 /// Returns matching folders from innermost (`folder_path`) up to root.
-fn ancestor_folders<'a>(folder_path: &str, folders: &'a [FolderDoc]) -> Vec<&'a FolderDoc> {
+pub fn ancestor_folders<'a>(folder_path: &str, folders: &'a [FolderDoc]) -> Vec<&'a FolderDoc> {
     let mut out = Vec::new();
     let mut cur = folder_path.trim_matches('/').to_owned();
     while !cur.is_empty() {

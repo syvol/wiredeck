@@ -7,10 +7,12 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Input } from "nsh/base";
 import type { KvParam } from "wiredeck-native";
+import type { InheritedKvRow } from "../state/store";
 import { AppSelect } from "./AppSelect";
 
 export interface UnifiedKvTableProps {
   rows: () => KvParam[];
+  inheritedRows?: () => InheritedKvRow[];
   showDocMeta: () => boolean;
   keyPlaceholder?: string;
   valuePlaceholder?: string;
@@ -23,6 +25,7 @@ export interface UnifiedKvTableProps {
 export function UnifiedKvTable(props: UnifiedKvTableProps) {
   const bulkMode = signal(false);
   const bulkText = signal("");
+  const showInherited = signal(true);
   const customEnumRows = signal<Record<number, boolean>>({});
 
   const updateRow = (
@@ -141,6 +144,27 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
           </View>
         </If>
         <View class="flex-row items-center gap-1 shrink-0">
+          <If when={(props.inheritedRows?.() ?? []).length > 0}>
+            <Button
+              testID={props.testIDPrefix ? `${props.testIDPrefix}-toggle-inherited-btn` : undefined}
+              onPress={() => showInherited.update((v) => !v)}
+              class={
+                showInherited()
+                  ? "px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/40 items-center justify-center"
+                  : "px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+              }
+            >
+              <Text
+                class={
+                  showInherited()
+                    ? "text-[10px] font-medium text-sky-600 dark:text-sky-400"
+                    : "text-[10px] text-muted-foreground"
+                }
+              >
+                继承 ({(props.inheritedRows?.() ?? []).length})
+              </Text>
+            </Button>
+          </If>
           <Button
             testID={props.testIDPrefix ? `${props.testIDPrefix}-bulk-btn` : undefined}
             onPress={() => (bulkMode() ? applyBulkEditor() : openBulkEditor())}
@@ -204,6 +228,72 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
         }
       >
         <Scroll class="flex-1">
+          {/* Read-only Inherited Rows (Project / Ancestor Folders) with 1-click provenance jump */}
+          <If when={showInherited() && (props.inheritedRows?.() ?? []).length > 0}>
+            <View class="bg-muted/25 border-b border-border/80">
+              <Each of={props.inheritedRows?.() ?? []} key={(r) => `${r.sourceKind}:${r.folderPath ?? ""}:${r.key}`}>
+                {(item, idx) => (
+                  <View
+                    testID={
+                      props.testIDPrefix
+                        ? `${props.testIDPrefix}-inherited-${idx()}`
+                        : undefined
+                    }
+                    class="flex-row items-center border-b border-border/40 px-2 py-1 gap-2"
+                  >
+                    <View class="w-6 items-center justify-center shrink-0">
+                      <Text class="text-[10px] text-muted-foreground">
+                        {item().overridden ? "—" : "↳"}
+                      </Text>
+                    </View>
+                    <View class="flex-1 min-w-28">
+                      <Text
+                        class={
+                          item().overridden
+                            ? "text-xs font-mono text-muted-foreground line-through line-clamp-1"
+                            : "text-xs font-mono text-muted-foreground line-clamp-1"
+                        }
+                      >
+                        {item().key}
+                      </Text>
+                    </View>
+                    <View class="flex-1 min-w-36">
+                      <Text
+                        class={
+                          item().overridden
+                            ? "text-xs font-mono text-muted-foreground/70 line-through line-clamp-1"
+                            : "text-xs font-mono text-muted-foreground line-clamp-1"
+                        }
+                      >
+                        {item().value}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center gap-1 shrink-0">
+                      <If when={item().overridden}>
+                        <View class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30">
+                          <Text class="text-[10px] text-amber-600 dark:text-amber-400">已覆盖</Text>
+                        </View>
+                      </If>
+                      <Button
+                        testID={
+                          props.testIDPrefix
+                            ? `${props.testIDPrefix}-inherited-jump-${idx()}`
+                            : undefined
+                        }
+                        onPress={() => item().onJump()}
+                        class="px-1.5 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30"
+                      >
+                        <Text class="text-[10px] font-medium text-sky-600 dark:text-sky-400">
+                          {item().sourceLabel} ↗
+                        </Text>
+                      </Button>
+                    </View>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
+
           <If
             when={props.rows().length > 0}
             else={

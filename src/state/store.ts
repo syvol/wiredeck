@@ -10,15 +10,18 @@ import {
   InteropApi,
   WorkspaceApi,
   type AiTelemetry,
+  type AuthConfig,
   type CollectionRunReport,
   type EndpointDoc,
   type EnvironmentDoc,
+  type FolderDoc,
   type GlobalSettings,
   type GrpcServiceInfo,
   type HistoryEntry,
   type KvParam,
   type McpToolSnapshot,
   type ProjectData,
+  type ProjectSettingsDoc,
   type ProtocolKind,
   type RecentProject,
   type SavedCase,
@@ -68,10 +71,65 @@ export interface SchemaTab {
   error: string;
 }
 
-export type WorkbenchTab = OpenTab | SchemaTab;
+export type ProjectSettingsSubTab =
+  | "overview"
+  | "auth"
+  | "params"
+  | "globals"
+  | "pipeline"
+  | "protos";
 
-function isRequest(tab: WorkbenchTab): tab is OpenTab {
+export type FolderSettingsSubTab = "overview" | "auth" | "params" | "pipeline";
+
+export interface ProjectSettingsTab {
+  kind: "project";
+  id: "project:settings";
+  settings: ProjectSettingsDoc;
+  subTab: ProjectSettingsSubTab;
+  showYaml: boolean;
+  hasDraft: boolean;
+  saving: boolean;
+  error: string;
+}
+
+export interface FolderSettingsTab {
+  kind: "folder";
+  id: string; // `folder:${folderPath}`
+  folderPath: string;
+  folder: FolderDoc;
+  subTab: FolderSettingsSubTab;
+  showYaml: boolean;
+  hasDraft: boolean;
+  saving: boolean;
+  error: string;
+}
+
+export type WorkbenchTab = OpenTab | SchemaTab | ProjectSettingsTab | FolderSettingsTab;
+
+export function isRequest(tab: WorkbenchTab): tab is OpenTab {
   return "endpoint" in tab;
+}
+
+export function isSchemaTab(tab: WorkbenchTab): tab is SchemaTab {
+  return "schema" in tab;
+}
+
+export function isProjectSettingsTab(tab: WorkbenchTab): tab is ProjectSettingsTab {
+  return "kind" in tab && tab.kind === "project";
+}
+
+export function isFolderSettingsTab(tab: WorkbenchTab): tab is FolderSettingsTab {
+  return "kind" in tab && tab.kind === "folder";
+}
+
+export interface InheritedKvRow {
+  key: string;
+  value: string;
+  sourceKind: "project" | "folder";
+  sourceLabel: string;
+  folderPath?: string;
+  overridden: boolean;
+  onJump: () => void;
 }
 
 export interface StreamTabState {
@@ -219,10 +277,15 @@ export const importModalTab = signal<
   "curl" | "openapi" | "postman" | "mcp" | "export" | "markdown" | "codegen"
 >("curl");
 export const newEndpointModalOpen = signal<boolean>(false);
+export const newFolderModalOpen = signal<boolean>(false);
+export const newFolderParentPath = signal<string>("collections");
 export const scratchpadModalOpen = signal<boolean>(false);
-export const closeConfirmKind = signal<"project" | "app" | "schema" | "request" | null>(null);
+export const closeConfirmKind = signal<
+  "project" | "app" | "schema" | "request" | "settings-tab" | null
+>(null);
 export const closingSchema = signal<SchemaTab | null>(null);
 export const closingRequest = signal<OpenTab | null>(null);
+export const closingSettingsTab = signal<ProjectSettingsTab | FolderSettingsTab | null>(null);
 export const diffModal = signal<DiffModalState>({
   open: false,
   title: "",
@@ -233,11 +296,11 @@ export const diffModal = signal<DiffModalState>({
   language: "yaml",
 });
 export const toasts = signal<ToastNotice[]>([]);
-export const appAppearance = signal<"dark" | "light">("dark");
+export const appAppearance = signal<"dark" | "light">(colorScheme());
 
 export function defaultGlobalSettings(): GlobalSettings {
   return {
-    theme: "dark",
+    theme: "system",
     fontScale: 1.0,
     defaultWorkbenchMode: "blended",
     language: "zh-CN",
@@ -425,9 +488,9 @@ function mergeWithDefaultSettings(raw?: GlobalSettings | null): GlobalSettings {
 }
 
 export function applyVisualSettings(s: GlobalSettings) {
-  const theme = s.theme === "light" || s.theme === "system" ? s.theme : "dark";
+  const theme = s.theme === "light" || s.theme === "dark" ? s.theme : "system";
   setColorScheme(theme);
-  appAppearance.set(theme === "system" ? colorScheme() : theme);
+  appAppearance.set(colorScheme());
   const scale = s.fontScale && s.fontScale > 0 ? s.fontScale : 1;
   setFontScale(scale);
   setLocale(s.language || "zh-CN");
@@ -539,6 +602,7 @@ function selectWorkspace(next: Workspace) {
     settingsModalOpen.set(false);
     importModalOpen.set(false);
     newEndpointModalOpen.set(false);
+    newFolderModalOpen.set(false);
     scratchpadModalOpen.set(false);
     diffModal.update((m) => ({ ...m, open: false, onConfirm: undefined }));
   });
@@ -584,11 +648,29 @@ function applyLoadedProject(owner: Workspace, p: ProjectData) {
     } catch {
       // A project can still be opened without local history.
     }
-    owner.openTabs.update((tabs) =>
-      tabs.map((t) => {
-        if (!isRequest(t)) {
+    owner.openTabs.update((tabs) => {
+      const next: WorkbenchTab[] = [];
+      for (const t of tabs) {
+        if (isSchemaTab(t)) {
           const saved = p.schemas?.find((schema) => schema.relPath === t.schema.relPath);
-          return saved && !t.hasDraft ? { ...t, schema: saved } : t;
+          next.push(saved && !t.hasDraft ? { ...t, schema: saved } : t);
+          continue;
+        }
+        if (isProjectSettingsTab(t)) {
+          next.push(!t.hasDraft ? { ...t, settings: extractProjectSettingsDoc(p) } : t);
+          continue;
+        }
+        if (isFolderSettingsTab(t)) {
+          const saved = p.folders?.find((f) => f.relPath === t.folderPath);
+          if (saved) {
+            next.push(!t.hasDraft ? { ...t, folder: deepClone(saved) } : t);
+          } else if (
+            t.hasDraft ||
+            (p.endpoints ?? []).some((e) => e.folderPath === t.folderPath)
+          ) {
+            next.push(t);
+          }
+          continue;
         }
         const fresh = !t.isScratchpad
           ? p.endpoints?.find((e) => e.relPath === t.relPath)
@@ -600,14 +682,21 @@ function applyLoadedProject(owner: Workspace, p: ProjectData) {
         } else if (fresh?.bodySchemaRef && fresh.bodySchemaRef === ep.bodySchemaRef) {
           ep = { ...ep, bodySchemaJson: fresh.bodySchemaJson };
         }
-        return {
+        next.push({
           ...t,
           endpoint: ep,
           resolvedUrl: computeResolvedUrl(ep, owner),
           diagnostics: computeBodyDiagnostics(ep, owner),
-        };
-      }),
-    );
+        });
+      }
+      if (owner.activeTabId() && !next.some((t) => t.id === owner.activeTabId())) {
+        owner.activeTabId.set(next[next.length - 1]?.id ?? "");
+      }
+      if (owner.splitRightTabId() && !next.some((t) => t.id === owner.splitRightTabId())) {
+        owner.splitRightTabId.set(null);
+      }
+      return next;
+    });
   });
 }
 
@@ -669,6 +758,7 @@ export function dismissClose() {
   closingWorkspace.set(null);
   closingSchema.set(null);
   closingRequest.set(null);
+  closingSettingsTab.set(null);
   closingTabOwner.set(null);
 }
 
@@ -906,12 +996,20 @@ export function createScratchpadTab(kind: ProtocolKind = "http", initialDoc?: En
 export function closeTab(tabId: string, owner = current()) {
   const tab = owner.openTabs().find((t) => t.id === tabId);
   if (!tab) return;
-  if (!isRequest(tab)) {
+  if (isSchemaTab(tab)) {
     if (tab.saving) return;
     if (tab.hasDraft) {
       closingTabOwner.set(owner);
       closingSchema.set(tab);
       closeConfirmKind.set("schema");
+      return;
+    }
+  } else if (isProjectSettingsTab(tab) || isFolderSettingsTab(tab)) {
+    if (tab.saving) return;
+    if (tab.hasDraft) {
+      closingTabOwner.set(owner);
+      closingSettingsTab.set(tab);
+      closeConfirmKind.set("settings-tab");
       return;
     }
   } else if (tab.hasDraft || tab.hasSpecEdits) {
@@ -928,6 +1026,24 @@ export function discardSchemaTab() {
   const owner = closingTabOwner() ?? current();
   dismissClose();
   if (tab) removeTab(tab.id, owner);
+}
+
+export function discardSettingsTab() {
+  const tab = closingSettingsTab();
+  const owner = closingTabOwner() ?? current();
+  dismissClose();
+  if (tab) removeTab(tab.id, owner);
+}
+
+export async function saveAndCloseSettingsTab() {
+  const tab = closingSettingsTab();
+  const owner = closingTabOwner() ?? current();
+  dismissClose();
+  if (!tab) return;
+  const saved = isProjectSettingsTab(tab)
+    ? await saveProjectSettingsTab(owner)
+    : await saveFolderSettingsTab(tab.id, owner);
+  if (saved) removeTab(tab.id, owner);
 }
 
 export function discardRequestTab() {
@@ -1415,7 +1531,7 @@ export async function createEndpointInProject(name: string, kind: ProtocolKind, 
           ? "quote_ws"
           : kind === "grpc"
             ? "order_grpc"
-            : "default",
+            : "",
     method:
       kind === "http"
         ? "GET"
@@ -1459,7 +1575,7 @@ let newSchemaSeq = 0;
 export function openSchemaTab(schema?: SchemaDoc) {
   const p = project();
   if (!p) return openProjectHub();
-  const models = workbenchTabs().filter((t): t is SchemaTab => !isRequest(t));
+  const models = workbenchTabs().filter(isSchemaTab);
   if (schema?.relPath) {
     const existing = models.find((t) => t.schema.relPath === schema.relPath);
     if (existing) return activateTab(existing.id);
@@ -1491,7 +1607,7 @@ export function openSchemaTab(schema?: SchemaDoc) {
 
 export function editSchemaTab(id: string, patch: Partial<SchemaDoc>) {
   workbenchTabs.update((tabs) => tabs.map((t) =>
-    !isRequest(t) && t.id === id
+    isSchemaTab(t) && t.id === id
       ? { ...t, schema: { ...t.schema, ...patch }, hasDraft: true, error: "" }
       : t,
   ));
@@ -1501,16 +1617,18 @@ export function saveActiveTab() {
   const tab = activeWorkbenchTab();
   if (!tab) return;
   if (isRequest(tab)) void saveCurrentCase(tab.id);
-  else void saveSchemaTab(tab.id);
+  else if (isSchemaTab(tab)) void saveSchemaTab(tab.id);
+  else if (isProjectSettingsTab(tab)) void saveProjectSettingsTab();
+  else if (isFolderSettingsTab(tab)) void saveFolderSettingsTab(tab.id);
 }
 
 export async function saveSchemaTab(id: string) {
   const owner = current();
   const p = owner.project();
-  const tab = owner.openTabs().find((t): t is SchemaTab => !isRequest(t) && t.id === id);
+  const tab = owner.openTabs().find((t): t is SchemaTab => isSchemaTab(t) && t.id === id);
   if (!p?.rootPath || !tab?.hasDraft || tab.saving) return;
   const patchTab = (update: (t: SchemaTab) => SchemaTab) =>
-    owner.openTabs.update((tabs) => tabs.map((t) => t.id === id && !isRequest(t) ? update(t) : t));
+    owner.openTabs.update((tabs) => tabs.map((t) => t.id === id && isSchemaTab(t) ? update(t) : t));
   const name = tab.schema.name?.trim();
   try {
     if (!name) throw new Error("请填写模型名称");
@@ -1541,6 +1659,511 @@ export async function saveSchemaTab(id: string) {
   } catch (err) {
     patchTab((t) => ({ ...t, saving: false, error: String(err) }));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Project Settings (`project.yaml`) & Folder Settings (`_folder.yaml`) Tabs
+// ---------------------------------------------------------------------------
+
+export function extractProjectSettingsDoc(p: ProjectData): ProjectSettingsDoc {
+  return deepClone({
+    name: p.name ?? "",
+    version: p.version || "1.0.0",
+    description: p.description ?? "",
+    defaultEnvironment: p.defaultEnvironment || p.activeEnvironment || p.environments?.[0]?.id || "local",
+    auth: p.auth ?? { authType: "none" },
+    headers: p.headers ?? [],
+    query: p.query ?? [],
+    globals: p.globals ?? {},
+    pipeline: {
+      extract: p.pipeline?.extract ?? [],
+      assertions: p.pipeline?.assertions ?? [],
+      preScript: p.pipeline?.preScript ?? "",
+      postScript: p.pipeline?.postScript ?? "",
+    },
+    protoDirs: (p.protoDirs && p.protoDirs.length > 0) ? p.protoDirs : ["./protos"],
+  });
+}
+
+export function openProjectSettingsTab(subTab?: ProjectSettingsSubTab) {
+  const owner = current();
+  const p = owner.project();
+  if (!p) return openProjectHub();
+  const existing = owner.openTabs().find(isProjectSettingsTab);
+  if (existing) {
+    batch(() => {
+      if (subTab && existing.subTab !== subTab) {
+        owner.openTabs.update((tabs) =>
+          tabs.map((t) => (isProjectSettingsTab(t) ? { ...t, subTab } : t)),
+        );
+      }
+      activateTab(existing.id);
+    });
+    return;
+  }
+  const tab: ProjectSettingsTab = {
+    kind: "project",
+    id: "project:settings",
+    settings: extractProjectSettingsDoc(p),
+    subTab: subTab ?? "overview",
+    showYaml: false,
+    hasDraft: false,
+    saving: false,
+    error: "",
+  };
+  batch(() => {
+    owner.openTabs.update((tabs) => [...tabs, tab]);
+    activateTab(tab.id);
+  });
+}
+
+export function editProjectSettingsTab(mutator: (prev: ProjectSettingsDoc) => ProjectSettingsDoc) {
+  workbenchTabs.update((tabs) =>
+    tabs.map((t) =>
+      isProjectSettingsTab(t)
+        ? { ...t, settings: mutator(deepClone(t.settings)), hasDraft: true, error: "" }
+        : t,
+    ),
+  );
+}
+
+export function setProjectSettingsSubTab(subTab: ProjectSettingsSubTab) {
+  workbenchTabs.update((tabs) =>
+    tabs.map((t) => (isProjectSettingsTab(t) ? { ...t, subTab } : t)),
+  );
+}
+
+export function toggleProjectSettingsYaml() {
+  workbenchTabs.update((tabs) =>
+    tabs.map((t) => (isProjectSettingsTab(t) ? { ...t, showYaml: !t.showYaml } : t)),
+  );
+}
+
+export function resetProjectSettingsDraft() {
+  const p = project();
+  if (!p) return;
+  workbenchTabs.update((tabs) =>
+    tabs.map((t) =>
+      isProjectSettingsTab(t)
+        ? { ...t, settings: extractProjectSettingsDoc(p), hasDraft: false, error: "" }
+        : t,
+    ),
+  );
+}
+
+export async function saveProjectSettingsTab(owner = current()): Promise<boolean> {
+  const p = owner.project();
+  const tab = owner.openTabs().find(isProjectSettingsTab);
+  if (!p?.rootPath || !tab || tab.saving) return false;
+  if (!tab.hasDraft) return true;
+  const patchTab = (update: (t: ProjectSettingsTab) => ProjectSettingsTab) =>
+    owner.openTabs.update((tabs) => tabs.map((t) => (isProjectSettingsTab(t) ? update(t) : t)));
+  const name = tab.settings.name?.trim() ?? "";
+  if (!name) {
+    patchTab((t) => ({ ...t, error: "项目名称不能为空" }));
+    return false;
+  }
+  const snapshot = tab.settings;
+  patchTab((t) => ({ ...t, saving: true, error: "" }));
+  try {
+    const updated = await WorkspaceApi.saveProjectSettings(
+      p.rootPath,
+      { ...snapshot, name },
+      owner.activeEnvId(),
+    );
+    batch(() => {
+      patchTab((t) =>
+        t.settings === snapshot
+          ? { ...t, saving: false, hasDraft: false, settings: extractProjectSettingsDoc(updated) }
+          : { ...t, saving: false },
+      );
+      applyLoadedProject(owner, updated);
+    });
+    notify(`已保存项目设置 (project.yaml)`, "success", owner);
+    return true;
+  } catch (err) {
+    patchTab((t) => ({ ...t, saving: false, error: String(err) }));
+    notify(`保存项目设置失败: ${String(err)}`, "error", owner);
+    return false;
+  }
+}
+
+function defaultFolderDoc(folderPath: string): FolderDoc {
+  const clean = folderPath.replace(/^\/+|\/+$/g, "");
+  const fallbackName = clean === "mcp" ? "MCP Servers" : clean.split("/").pop() || clean;
+  return {
+    relPath: clean,
+    name: fallbackName,
+    description: "",
+    order: 0,
+    service: "",
+    pathPrefix: "",
+    auth: { authType: "inherit" },
+    headers: [],
+    query: [],
+    pipeline: { extract: [], assertions: [], preScript: "", postScript: "" },
+  };
+}
+
+export function openFolderSettingsTab(folderPath: string, subTab?: FolderSettingsSubTab) {
+  const owner = current();
+  const p = owner.project();
+  if (!p) return openProjectHub();
+  const clean = folderPath.replace(/^\/+|\/+$/g, "");
+  if (!clean) return;
+  const tabId = `folder:${clean}`;
+  const existing = owner.openTabs().find((t): t is FolderSettingsTab => isFolderSettingsTab(t) && t.id === tabId);
+  if (existing) {
+    batch(() => {
+      if (subTab && existing.subTab !== subTab) {
+        owner.openTabs.update((tabs) =>
+          tabs.map((t) => (isFolderSettingsTab(t) && t.id === tabId ? { ...t, subTab } : t)),
+        );
+      }
+      activateTab(existing.id);
+    });
+    return;
+  }
+  const disk = (p.folders ?? []).find((f) => (f.relPath ?? "").replace(/^\/+|\/+$/g, "") === clean);
+  const folderDoc: FolderDoc = disk
+    ? deepClone({
+        ...defaultFolderDoc(clean),
+        ...disk,
+        auth: disk.auth?.authType ? disk.auth : { authType: "inherit" },
+        headers: disk.headers ?? [],
+        query: disk.query ?? [],
+        pipeline: {
+          extract: disk.pipeline?.extract ?? [],
+          assertions: disk.pipeline?.assertions ?? [],
+          preScript: disk.pipeline?.preScript ?? "",
+          postScript: disk.pipeline?.postScript ?? "",
+        },
+      })
+    : defaultFolderDoc(clean);
+
+  const tab: FolderSettingsTab = {
+    kind: "folder",
+    id: tabId,
+    folderPath: clean,
+    folder: folderDoc,
+    subTab: subTab ?? "overview",
+    showYaml: false,
+    hasDraft: false,
+    saving: false,
+    error: "",
+  };
+  batch(() => {
+    owner.openTabs.update((tabs) => [...tabs, tab]);
+    activateTab(tab.id);
+  });
+}
+
+export function editFolderSettingsTab(tabId: string, mutator: (prev: FolderDoc) => FolderDoc) {
+  workbenchTabs.update((tabs) =>
+    tabs.map((t) =>
+      isFolderSettingsTab(t) && t.id === tabId
+        ? { ...t, folder: mutator(deepClone(t.folder)), hasDraft: true, error: "" }
+        : t,
+    ),
+  );
+}
+
+export function setFolderSettingsSubTab(tabId: string, subTab: FolderSettingsSubTab) {
+  workbenchTabs.update((tabs) =>
+    tabs.map((t) => (isFolderSettingsTab(t) && t.id === tabId ? { ...t, subTab } : t)),
+  );
+}
+
+export function toggleFolderSettingsYaml(tabId: string) {
+  workbenchTabs.update((tabs) =>
+    tabs.map((t) =>
+      isFolderSettingsTab(t) && t.id === tabId ? { ...t, showYaml: !t.showYaml } : t,
+    ),
+  );
+}
+
+export function resetFolderSettingsDraft(tabId: string) {
+  const p = project();
+  if (!p) return;
+  workbenchTabs.update((tabs) =>
+    tabs.map((t) => {
+      if (!isFolderSettingsTab(t) || t.id !== tabId) return t;
+      const disk = (p.folders ?? []).find((f) => f.relPath === t.folderPath);
+      return {
+        ...t,
+        folder: disk ? deepClone({ ...defaultFolderDoc(t.folderPath), ...disk }) : defaultFolderDoc(t.folderPath),
+        hasDraft: false,
+        error: "",
+      };
+    }),
+  );
+}
+
+export async function saveFolderSettingsTab(tabId: string, owner = current()): Promise<boolean> {
+  const p = owner.project();
+  const tab = owner.openTabs().find((t): t is FolderSettingsTab => isFolderSettingsTab(t) && t.id === tabId);
+  if (!p?.rootPath || !tab || tab.saving) return false;
+  if (!tab.hasDraft) return true;
+  const patchTab = (update: (t: FolderSettingsTab) => FolderSettingsTab) =>
+    owner.openTabs.update((tabs) =>
+      tabs.map((t) => (isFolderSettingsTab(t) && t.id === tabId ? update(t) : t)),
+    );
+  const name = tab.folder.name?.trim() || tab.folderPath.split("/").pop() || tab.folderPath;
+  const snapshot = tab.folder;
+  patchTab((t) => ({ ...t, saving: true, error: "" }));
+  try {
+    const updated = await WorkspaceApi.saveFolder(
+      p.rootPath,
+      { ...snapshot, relPath: tab.folderPath, name },
+      owner.activeEnvId(),
+    );
+    const saved = updated.folders?.find((f) => f.relPath === tab.folderPath);
+    batch(() => {
+      patchTab((t) =>
+        t.folder === snapshot && saved
+          ? { ...t, saving: false, hasDraft: false, folder: deepClone({ ...defaultFolderDoc(tab.folderPath), ...saved }) }
+          : { ...t, saving: false },
+      );
+      applyLoadedProject(owner, updated);
+    });
+    notify(`已保存目录设置: ${tab.folderPath}/_folder.yaml`, "success", owner);
+    return true;
+  } catch (err) {
+    patchTab((t) => ({ ...t, saving: false, error: String(err) }));
+    notify(`保存目录设置失败: ${String(err)}`, "error", owner);
+    return false;
+  }
+}
+
+export function openNewFolderModal(parentFolder = "collections") {
+  if (!project()) return openProjectHub();
+  newFolderParentPath.set(parentFolder || "collections");
+  newFolderModalOpen.set(true);
+}
+
+export async function createFolderInProject(
+  parentFolder: string,
+  name: string,
+  slug: string,
+): Promise<string | null> {
+  const owner = current();
+  const p = owner.project();
+  if (!p?.rootPath) return null;
+  const beforePaths = new Set((p.folders ?? []).map((f) => f.relPath ?? ""));
+  try {
+    const updated = await WorkspaceApi.createFolder(
+      p.rootPath,
+      parentFolder || "collections",
+      name.trim() || slug.trim() || "New Folder",
+      slug.trim(),
+      owner.activeEnvId(),
+    );
+    const created = (updated.folders ?? []).find((f) => f.relPath && !beforePaths.has(f.relPath));
+    batch(() => {
+      applyLoadedProject(owner, updated);
+      const expanded = owner.sidebar.userExpandedIds();
+      if (expanded !== null) {
+        const extraIds: string[] = [];
+        if (parentFolder && parentFolder !== "collections") extraIds.push(`folder:${parentFolder}`);
+        if (created?.relPath) extraIds.push(`folder:${created.relPath}`);
+        const merged = Array.from(new Set([...expanded, ...extraIds]));
+        owner.sidebar.userExpandedIds.set(merged);
+      }
+      if (created?.relPath && !owner.closed) {
+        openFolderSettingsTab(created.relPath);
+      }
+    });
+    notify(`已创建目录: ${created?.relPath ?? name}`, "success", owner);
+    return created?.relPath ?? null;
+  } catch (err) {
+    notify(`创建目录失败: ${String(err)}`, "error", owner);
+    return null;
+  }
+}
+
+export async function deleteFolderFromProject(folderPath: string): Promise<boolean> {
+  const owner = current();
+  const p = owner.project();
+  const clean = folderPath.replace(/^\/+|\/+$/g, "");
+  if (!p?.rootPath || !clean) return false;
+  try {
+    const updated = await WorkspaceApi.deleteFolder(p.rootPath, clean, owner.activeEnvId());
+    const prefix = `${clean}/`;
+    const toClose = owner.openTabs().filter((t) => {
+      if (isFolderSettingsTab(t)) {
+        return t.folderPath === clean || t.folderPath.startsWith(prefix);
+      }
+      if (isRequest(t) && !t.isScratchpad) {
+        const fp = (t.endpoint.folderPath ?? "").replace(/^\/+|\/+$/g, "");
+        return fp === clean || fp.startsWith(prefix);
+      }
+      return false;
+    });
+    batch(() => {
+      for (const tab of toClose) {
+        removeTab(tab.id, owner);
+      }
+      applyLoadedProject(owner, updated);
+    });
+    notify(`已删除目录: ${clean}`, "info", owner);
+    return true;
+  } catch (err) {
+    notify(`删除目录失败: ${String(err)}`, "error", owner);
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3-Tier Inheritance Provenance Helpers (Project -> Ancestor Folders -> Endpoint)
+// ---------------------------------------------------------------------------
+
+/** Returns matching ancestor folders from outermost to innermost (e.g. `collections/order`, `collections/order/refund`). */
+export function getAncestorFolders(folderPath: string, folders: FolderDoc[]): FolderDoc[] {
+  const out: FolderDoc[] = [];
+  let cur = folderPath.replace(/^\/+|\/+$/g, "");
+  while (cur) {
+    const match = folders.find((f) => (f.relPath ?? "").replace(/^\/+|\/+$/g, "") === cur);
+    if (match) out.push(match);
+    const idx = cur.lastIndexOf("/");
+    if (idx < 0) break;
+    cur = cur.slice(0, idx);
+  }
+  out.reverse();
+  return out;
+}
+
+export function parentFolderPathOf(folderPath: string): string {
+  const clean = folderPath.replace(/^\/+|\/+$/g, "");
+  const idx = clean.lastIndexOf("/");
+  return idx > 0 ? clean.slice(0, idx) : "";
+}
+
+export function resolveInheritedAuthInfo(
+  folderPath: string,
+  p: ProjectData | null,
+  includeSelfFolder: boolean,
+): {
+  sourceKind: "project" | "folder" | "none";
+  sourceLabel: string;
+  folderPath?: string;
+  auth: AuthConfig;
+} {
+  if (!p) {
+    return { sourceKind: "none", sourceLabel: "无", auth: { authType: "none" } };
+  }
+  const targetPath = includeSelfFolder ? folderPath : parentFolderPathOf(folderPath);
+  const ancestors = getAncestorFolders(targetPath, p.folders ?? []);
+  // Walk innermost -> outermost
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const f = ancestors[i];
+    const t = f.auth?.authType || "inherit";
+    if (t !== "inherit" && t !== "") {
+      return {
+        sourceKind: "folder",
+        sourceLabel: f.name || f.relPath || "目录",
+        folderPath: f.relPath,
+        auth: f.auth ?? { authType: "none" },
+      };
+    }
+  }
+  const pAuth = p.auth ?? { authType: "none" };
+  return {
+    sourceKind: "project",
+    sourceLabel: p.name || "Project",
+    auth: pAuth.authType ? pAuth : { authType: "none" },
+  };
+}
+
+export function resolveInheritedServiceInfo(
+  folderPath: string,
+  p: ProjectData | null,
+  includeSelfFolder: boolean,
+): {
+  serviceKey: string;
+  sourceKind: "folder" | "default";
+  sourceLabel: string;
+  folderPath?: string;
+} {
+  if (p) {
+    const targetPath = includeSelfFolder ? folderPath : parentFolderPathOf(folderPath);
+    const ancestors = getAncestorFolders(targetPath, p.folders ?? []);
+    for (let i = ancestors.length - 1; i >= 0; i--) {
+      const f = ancestors[i];
+      if (f.service && f.service.trim()) {
+        return {
+          serviceKey: f.service.trim(),
+          sourceKind: "folder",
+          sourceLabel: f.name || f.relPath || "目录",
+          folderPath: f.relPath,
+        };
+      }
+    }
+  }
+  return { serviceKey: "default", sourceKind: "default", sourceLabel: "默认服务" };
+}
+
+export function resolveInheritedKvRows(
+  folderPath: string,
+  p: ProjectData | null,
+  field: "headers" | "query",
+  localRows: KvParam[],
+  includeSelfFolder: boolean,
+): InheritedKvRow[] {
+  if (!p) return [];
+  const norm = (k: string) => (field === "headers" ? k.trim().toLowerCase() : k.trim());
+  const localKeys = new Set(
+    localRows.map((r) => norm(r.key ?? "")).filter(Boolean),
+  );
+
+  // Collect layers from outermost -> innermost (Project -> Ancestor folders)
+  const layers: {
+    sourceKind: "project" | "folder";
+    sourceLabel: string;
+    folderPath?: string;
+    rows: KvParam[];
+  }[] = [
+    {
+      sourceKind: "project",
+      sourceLabel: "Project",
+      rows: (field === "headers" ? p.headers : p.query) ?? [],
+    },
+  ];
+  const targetPath = includeSelfFolder ? folderPath : parentFolderPathOf(folderPath);
+  for (const f of getAncestorFolders(targetPath, p.folders ?? [])) {
+    layers.push({
+      sourceKind: "folder",
+      sourceLabel: f.name || f.relPath || "目录",
+      folderPath: f.relPath,
+      rows: (field === "headers" ? f.headers : f.query) ?? [],
+    });
+  }
+
+  // Deduplicate across inherited layers (innermost inherited layer wins)
+  const map = new Map<string, InheritedKvRow>();
+  for (const layer of layers) {
+    for (const row of layer.rows) {
+      const k = (row.key ?? "").trim();
+      if (!k || row.enabled === false) continue;
+      const nk = norm(k);
+      const fp = layer.folderPath;
+      map.set(nk, {
+        key: k,
+        value: row.value ?? "",
+        sourceKind: layer.sourceKind,
+        sourceLabel: layer.sourceLabel,
+        folderPath: fp,
+        overridden: localKeys.has(nk),
+        onJump: () => {
+          if (layer.sourceKind === "project") {
+            openProjectSettingsTab("params");
+          } else if (fp) {
+            openFolderSettingsTab(fp, "params");
+          }
+        },
+      });
+    }
+  }
+  return Array.from(map.values());
 }
 
 // ---------------------------------------------------------------------------
@@ -1586,13 +2209,36 @@ export async function sendHttpForTab(tabId: string) {
 
   const envId = owner.activeEnvId();
   const flatVars = buildFlatVars();
-  const preRes = runUserScript(
-    tab.endpoint.pipeline?.preScript ?? "",
-    "pre",
-    flatVars,
-    tab.endpoint,
-  );
-  for (const line of preRes.logs) appendConsole(line);
+
+  // 3-tier Pre-Script Cascade: Project -> Ancestor Folders (outer -> inner) -> Endpoint
+  const ancestors =
+    p && !tab.isScratchpad
+      ? getAncestorFolders(tab.endpoint.folderPath ?? "", p.folders ?? [])
+      : [];
+  const preChain: { label: string; script: string }[] = [];
+  if (p && !tab.isScratchpad && p.pipeline?.preScript?.trim()) {
+    preChain.push({ label: "Project", script: p.pipeline.preScript });
+  }
+  for (const f of ancestors) {
+    if (f.pipeline?.preScript?.trim()) {
+      preChain.push({ label: f.name || f.relPath || "Folder", script: f.pipeline.preScript });
+    }
+  }
+  if (tab.endpoint.pipeline?.preScript?.trim()) {
+    preChain.push({ label: "Endpoint", script: tab.endpoint.pipeline.preScript });
+  }
+
+  const preUpdatedVars: Record<string, string> = {};
+  for (const step of preChain) {
+    const res = runUserScript(
+      step.script,
+      "pre",
+      { ...flatVars, ...preUpdatedVars },
+      tab.endpoint,
+    );
+    Object.assign(preUpdatedVars, res.updatedVars);
+    for (const line of res.logs) appendConsole(`[${step.label}] ${line}`, owner);
+  }
 
   try {
     const result = await EngineApi.sendHttp({
@@ -1600,28 +2246,49 @@ export async function sendHttpForTab(tabId: string) {
       projectId: p?.id ?? "",
       envId,
       endpoint: tab.endpoint,
-      extraVars: preRes.updatedVars,
+      extraVars: preUpdatedVars,
     });
 
     if (owner.closed) return;
-    const postRes = runUserScript(
-      tab.endpoint.pipeline?.postScript ?? "",
-      "post",
-      { ...flatVars, ...preRes.updatedVars, ...(result.extractedVars ?? {}) },
-      tab.endpoint,
-      result,
-    );
-    for (const line of postRes.logs) appendConsole(line, owner);
+
+    // 3-tier Post-Script Cascade: Project -> Ancestor Folders (outer -> inner) -> Endpoint
+    const postChain: { label: string; script: string }[] = [];
+    if (p && !tab.isScratchpad && p.pipeline?.postScript?.trim()) {
+      postChain.push({ label: "Project", script: p.pipeline.postScript });
+    }
+    for (const f of ancestors) {
+      if (f.pipeline?.postScript?.trim()) {
+        postChain.push({ label: f.name || f.relPath || "Folder", script: f.pipeline.postScript });
+      }
+    }
+    if (tab.endpoint.pipeline?.postScript?.trim()) {
+      postChain.push({ label: "Endpoint", script: tab.endpoint.pipeline.postScript });
+    }
+
+    const postUpdatedVars: Record<string, string> = {};
+    const postAssertions: NonNullable<UnaryResult["assertions"]> = [];
+    for (const step of postChain) {
+      const res = runUserScript(
+        step.script,
+        "post",
+        { ...flatVars, ...preUpdatedVars, ...(result.extractedVars ?? {}), ...postUpdatedVars },
+        tab.endpoint,
+        result,
+      );
+      Object.assign(postUpdatedVars, res.updatedVars);
+      postAssertions.push(...res.assertions);
+      for (const line of res.logs) appendConsole(`[${step.label}] ${line}`, owner);
+    }
 
     if (p?.id) {
-      for (const [k, v] of Object.entries({ ...preRes.updatedVars, ...postRes.updatedVars })) {
+      for (const [k, v] of Object.entries({ ...preUpdatedVars, ...postUpdatedVars })) {
         WorkspaceApi.setRuntimeVar(p.id, envId, k, v);
       }
     }
 
     const mergedResult: UnaryResult = {
       ...result,
-      assertions: [...(result.assertions ?? []), ...postRes.assertions],
+      assertions: [...(result.assertions ?? []), ...postAssertions],
     };
 
     owner.unaryResults.update((prev) => ({ ...prev, [tabId]: mergedResult }));
@@ -1632,7 +2299,11 @@ export async function sendHttpForTab(tabId: string) {
     if (p?.rootPath) {
       try {
         owner.historyEntries.set(WorkspaceApi.listHistory(p.id ?? "", 80));
-        if (Object.keys(result.extractedVars ?? {}).length > 0 || Object.keys(postRes.updatedVars).length > 0) {
+        if (
+          Object.keys(result.extractedVars ?? {}).length > 0 ||
+          Object.keys(preUpdatedVars).length > 0 ||
+          Object.keys(postUpdatedVars).length > 0
+        ) {
           const refreshed = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
           applyLoadedProject(owner, refreshed);
         }

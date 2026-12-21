@@ -16,6 +16,7 @@ import {
   isHome,
   openGlobalSettings,
   openProjectHub,
+  openProjectSettingsTab,
   openProjects,
   project,
   requestCloseProject,
@@ -310,6 +311,19 @@ export function AppTitleBar() {
             </If>
           </Scroll>
           <View class="bg-border/60 h-px mx-1" />
+          <If when={Boolean(project())}>
+            <Button
+              testID="popover-project-settings-btn"
+              onPress={() => {
+                close();
+                openProjectSettingsTab();
+              }}
+              class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2"
+            >
+              <TitleIcon name="sliders" />
+              <Text class="text-xs font-medium text-foreground">项目设置 (project.yaml)</Text>
+            </Button>
+          </If>
           <Button testID="open-another-project" onPress={openHub} class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2">
             <TitleIcon name="plus" />
             <Text class="text-xs font-medium text-foreground">打开或新建项目…</Text>

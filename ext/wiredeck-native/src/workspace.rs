@@ -15,7 +15,7 @@ use crate::{
     model::{
         AssertionRule, AuthConfig, EndpointDoc, EndpointStatus, EnvNetworkConfig, EnvironmentDoc,
         ExtractRule, FolderDoc, KvParam, McpMountSpec, McpToolSnapshot, PipelineSpec, ProjectData,
-        ProtocolKind, SavedCase, SchemaDoc, SpecDiffPreview, WsEventSpec,
+        ProjectSettingsDoc, ProtocolKind, SavedCase, SchemaDoc, SpecDiffPreview, WsEventSpec,
     },
     schema,
     storage::{self, Storage},
@@ -30,11 +30,17 @@ use crate::{
 struct ProjectYaml {
     schema_version: u32,
     name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    version: String,
     description: String,
     default_environment: String,
     auth: AuthConfig,
     headers: Vec<SimpleHeaderYaml>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    query: Vec<SimpleHeaderYaml>,
     globals: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "is_pipeline_empty")]
+    pipeline: PipelineYaml,
     protos: ProtosConfigYaml,
 }
 
@@ -85,8 +91,14 @@ struct FolderFileYaml {
     description: String,
     order: i32,
     service: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    path_prefix: String,
     auth: AuthConfig,
     headers: Vec<SimpleHeaderYaml>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    query: Vec<SimpleHeaderYaml>,
+    #[serde(default, skip_serializing_if = "is_pipeline_empty")]
+    pipeline: PipelineYaml,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -260,6 +272,76 @@ struct PipelineYaml {
     pre_script: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     post_script: String,
+}
+
+fn is_pipeline_empty(p: &PipelineYaml) -> bool {
+    p.extract.is_empty()
+        && p.assertions.is_empty()
+        && p.pre_script.trim().is_empty()
+        && p.post_script.trim().is_empty()
+}
+
+fn pipeline_yaml_to_spec(dto: PipelineYaml) -> PipelineSpec {
+    PipelineSpec {
+        extract: dto
+            .extract
+            .into_iter()
+            .map(|e| ExtractRule {
+                var_name: e.var,
+                source: e.from,
+                expr: e.expr,
+            })
+            .collect(),
+        assertions: dto.assertions,
+        pre_script: dto.pre_script,
+        post_script: dto.post_script,
+    }
+}
+
+fn pipeline_spec_to_yaml(spec: &PipelineSpec) -> PipelineYaml {
+    PipelineYaml {
+        extract: spec
+            .extract
+            .iter()
+            .filter(|e| !e.var_name.trim().is_empty())
+            .map(|e| ExtractRuleYaml {
+                var: e.var_name.clone(),
+                from: e.source.clone(),
+                expr: e.expr.clone(),
+            })
+            .collect(),
+        assertions: spec
+            .assertions
+            .iter()
+            .filter(|a| !a.expr.trim().is_empty() || !a.name.trim().is_empty())
+            .cloned()
+            .collect(),
+        pre_script: spec.pre_script.clone(),
+        post_script: spec.post_script.clone(),
+    }
+}
+
+fn simple_params_to_kv(list: Vec<SimpleHeaderYaml>) -> Vec<KvParam> {
+    list.into_iter()
+        .map(|h| KvParam {
+            key: h.name,
+            value: h.value,
+            enabled: h.enabled,
+            param_type: "string".to_owned(),
+            ..KvParam::default()
+        })
+        .collect()
+}
+
+fn kv_to_simple_params(list: &[KvParam]) -> Vec<SimpleHeaderYaml> {
+    list.iter()
+        .filter(|h| !h.key.trim().is_empty())
+        .map(|h| SimpleHeaderYaml {
+            name: h.key.clone(),
+            value: h.value.clone(),
+            enabled: h.enabled,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1091,18 +1173,11 @@ pub fn load_project(root: &Path, requested_env: Option<&str>) -> Result<ProjectD
                             description: dto.description,
                             order: dto.order,
                             service: dto.service,
+                            path_prefix: dto.path_prefix,
                             auth: dto.auth,
-                            headers: dto
-                                .headers
-                                .into_iter()
-                                .map(|h| KvParam {
-                                    key: h.name,
-                                    value: h.value,
-                                    enabled: h.enabled,
-                                    param_type: "string".to_owned(),
-                                    ..KvParam::default()
-                                })
-                                .collect(),
+                            headers: simple_params_to_kv(dto.headers),
+                            query: simple_params_to_kv(dto.query),
+                            pipeline: pipeline_yaml_to_spec(dto.pipeline),
                         });
                     }
                 }
@@ -1131,23 +1206,20 @@ pub fn load_project(root: &Path, requested_env: Option<&str>) -> Result<ProjectD
     let mut project = ProjectData {
         id: project_id,
         name: proj_yaml.name,
+        version: if proj_yaml.version.trim().is_empty() {
+            "1.0.0".to_owned()
+        } else {
+            proj_yaml.version
+        },
         root_path: root_canon.to_string_lossy().into_owned(),
         description: proj_yaml.description,
         default_environment: proj_yaml.default_environment,
         active_environment: active_environment.clone(),
         auth: proj_yaml.auth,
-        headers: proj_yaml
-            .headers
-            .into_iter()
-            .map(|h| KvParam {
-                key: h.name,
-                value: h.value,
-                enabled: h.enabled,
-                param_type: "string".to_owned(),
-                ..KvParam::default()
-            })
-            .collect(),
+        headers: simple_params_to_kv(proj_yaml.headers),
+        query: simple_params_to_kv(proj_yaml.query),
         globals: proj_yaml.globals,
+        pipeline: pipeline_yaml_to_spec(proj_yaml.pipeline),
         proto_dirs: if proj_yaml.protos.include_dirs.is_empty() {
             vec!["./protos".to_owned()]
         } else {
@@ -1421,21 +1493,7 @@ fn yaml_to_endpoint(
         None => (String::new(), String::new(), "unary".to_owned()),
     };
 
-    let pipeline = PipelineSpec {
-        extract: dto
-            .pipeline
-            .extract
-            .into_iter()
-            .map(|e| ExtractRule {
-                var_name: e.var,
-                source: e.from,
-                expr: e.expr,
-            })
-            .collect(),
-        assertions: dto.pipeline.assertions,
-        pre_script: dto.pipeline.pre_script,
-        post_script: dto.pipeline.post_script,
-    };
+    let pipeline = pipeline_yaml_to_spec(dto.pipeline);
 
     let cases: Vec<SavedCase> = dto
         .cases
@@ -1649,21 +1707,7 @@ fn endpoint_to_yaml(doc: &EndpointDoc) -> EndpointFileYaml {
         (None, None)
     };
 
-    let pipeline = PipelineYaml {
-        extract: doc
-            .pipeline
-            .extract
-            .iter()
-            .map(|e| ExtractRuleYaml {
-                var: e.var_name.clone(),
-                from: e.source.clone(),
-                expr: e.expr.clone(),
-            })
-            .collect(),
-        assertions: doc.pipeline.assertions.clone(),
-        pre_script: doc.pipeline.pre_script.clone(),
-        post_script: doc.pipeline.post_script.clone(),
-    };
+    let pipeline = pipeline_spec_to_yaml(&doc.pipeline);
 
     let cases: Vec<CaseYaml> = doc
         .cases
@@ -1836,38 +1880,181 @@ pub fn save_local_secrets(root: &Path, secrets: &BTreeMap<String, String>) -> Re
     write_dotenv(&root.join("environments/.env.local"), secrets)
 }
 
-/// Saves a folder metadata document (`<folder_rel_path>/_folder.yaml`).
-pub fn save_folder_doc(root: &Path, folder: &FolderDoc) -> Result<String, String> {
-    let rel = folder.rel_path.trim_matches('/');
-    if rel.is_empty() {
-        return Err("Folder rel_path cannot be empty".to_owned());
-    }
-    let dto = FolderFileYaml {
+fn build_project_yaml(doc: &ProjectSettingsDoc) -> ProjectYaml {
+    let globals: BTreeMap<String, String> = doc
+        .globals
+        .iter()
+        .filter(|(k, _)| !k.trim().is_empty())
+        .map(|(k, v)| (k.trim().to_owned(), v.clone()))
+        .collect();
+    let include_dirs: Vec<String> = doc
+        .proto_dirs
+        .iter()
+        .map(|d| d.trim().to_owned())
+        .filter(|d| !d.is_empty())
+        .collect();
+    ProjectYaml {
         schema_version: 1,
-        name: if folder.name.is_empty() {
+        name: doc.name.trim().to_owned(),
+        version: doc.version.trim().to_owned(),
+        description: doc.description.clone(),
+        default_environment: doc.default_environment.trim().to_owned(),
+        auth: if doc.auth.auth_type.trim().is_empty() {
+            AuthConfig {
+                auth_type: "none".to_owned(),
+                ..AuthConfig::default()
+            }
+        } else {
+            doc.auth.clone()
+        },
+        headers: kv_to_simple_params(&doc.headers),
+        query: kv_to_simple_params(&doc.query),
+        globals,
+        pipeline: pipeline_spec_to_yaml(&doc.pipeline),
+        protos: ProtosConfigYaml {
+            include_dirs: if include_dirs.is_empty() {
+                vec!["./protos".to_owned()]
+            } else {
+                include_dirs
+            },
+        },
+    }
+}
+
+fn build_folder_yaml(folder: &FolderDoc) -> FolderFileYaml {
+    let rel = folder.rel_path.trim_matches('/');
+    FolderFileYaml {
+        schema_version: 1,
+        name: if folder.name.trim().is_empty() {
             rel.rsplit('/').next().unwrap_or(rel).to_owned()
         } else {
-            folder.name.clone()
+            folder.name.trim().to_owned()
         },
         description: folder.description.clone(),
         order: folder.order,
-        service: folder.service.clone(),
-        auth: folder.auth.clone(),
-        headers: folder
-            .headers
-            .iter()
-            .filter(|h| !h.key.trim().is_empty())
-            .map(|h| SimpleHeaderYaml {
-                name: h.key.clone(),
-                value: h.value.clone(),
-                enabled: h.enabled,
-            })
-            .collect(),
-    };
-    let yaml = serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())?;
+        service: folder.service.trim().to_owned(),
+        path_prefix: folder.path_prefix.trim().to_owned(),
+        auth: if folder.auth.auth_type.trim().is_empty() {
+            AuthConfig {
+                auth_type: "inherit".to_owned(),
+                ..AuthConfig::default()
+            }
+        } else {
+            folder.auth.clone()
+        },
+        headers: kv_to_simple_params(&folder.headers),
+        query: kv_to_simple_params(&folder.query),
+        pipeline: pipeline_spec_to_yaml(&folder.pipeline),
+    }
+}
+
+fn validate_folder_rel_path(rel_path: &str, require_collections_child: bool) -> Result<String, String> {
+    let rel = rel_path.trim().trim_matches('/').replace('\\', "/");
+    if rel.is_empty() {
+        return Err("Folder rel_path cannot be empty".to_owned());
+    }
+    if rel.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..") {
+        return Err(format!("Invalid folder path `{rel_path}`"));
+    }
+    if require_collections_child {
+        if !rel.starts_with("collections/") {
+            return Err(format!("Only subfolders under `collections/` can be deleted (`{rel}`)"));
+        }
+    } else if rel != "collections"
+        && !rel.starts_with("collections/")
+        && rel != "mcp"
+        && !rel.starts_with("mcp/")
+    {
+        return Err(format!("Folder path must live under `collections/` or `mcp/`: `{rel}`"));
+    }
+    Ok(rel)
+}
+
+/// Renders the exact `project.yaml` string for live preview.
+pub fn project_settings_to_yaml_string(doc: &ProjectSettingsDoc) -> Result<String, String> {
+    let dto = build_project_yaml(doc);
+    serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())
+}
+
+/// Renders the exact `_folder.yaml` string for live preview.
+pub fn folder_doc_to_yaml_string(folder: &FolderDoc) -> Result<String, String> {
+    let dto = build_folder_yaml(folder);
+    serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())
+}
+
+/// Persists editable project settings into `project.yaml`.
+pub fn save_project_settings(root: &Path, doc: &ProjectSettingsDoc) -> Result<(), String> {
+    if doc.name.trim().is_empty() {
+        return Err("项目名称不能为空".to_owned());
+    }
+    let yaml = project_settings_to_yaml_string(doc)?;
+    write_text(&root.join("project.yaml"), &yaml)
+}
+
+/// Saves a folder metadata document (`<folder_rel_path>/_folder.yaml`).
+pub fn save_folder_doc(root: &Path, folder: &FolderDoc) -> Result<String, String> {
+    let rel = validate_folder_rel_path(&folder.rel_path, false)?;
+    let yaml = folder_doc_to_yaml_string(folder)?;
     let target = format!("{rel}/_folder.yaml");
     write_text(&root.join(&target), &yaml)?;
     Ok(target)
+}
+
+/// Creates a new root or nested folder under `collections/` with an initial `_folder.yaml`.
+pub fn create_folder(
+    root: &Path,
+    parent_folder: &str,
+    name: &str,
+    slug: &str,
+) -> Result<String, String> {
+    let raw_parent = parent_folder.trim().trim_matches('/').replace('\\', "/");
+    let parent = if raw_parent.is_empty() || raw_parent == "collections" {
+        "collections".to_owned()
+    } else {
+        let valid = validate_folder_rel_path(&raw_parent, false)?;
+        if !valid.starts_with("collections") {
+            return Err("只能在 `collections/` 目录下创建接口目录".to_owned());
+        }
+        valid
+    };
+
+    let raw_slug = slug.trim();
+    if raw_slug.contains('/') || raw_slug.contains('\\') || raw_slug.contains("..") {
+        return Err("目录标识不能包含斜杠或路径跳转符号".to_owned());
+    }
+    let clean_slug = sanitize_slug(if raw_slug.is_empty() { name } else { raw_slug });
+    let rel_path = format!("{parent}/{clean_slug}");
+    let folder_yaml_path = root.join(&rel_path).join("_folder.yaml");
+    if folder_yaml_path.exists() {
+        return Err(format!("目录 `{rel_path}` 已存在，请更换英文标识"));
+    }
+
+    let display_name = if name.trim().is_empty() {
+        clean_slug.clone()
+    } else {
+        name.trim().to_owned()
+    };
+    let doc = FolderDoc {
+        rel_path: rel_path.clone(),
+        name: display_name,
+        auth: AuthConfig {
+            auth_type: "inherit".to_owned(),
+            ..AuthConfig::default()
+        },
+        ..FolderDoc::default()
+    };
+    save_folder_doc(root, &doc)?;
+    Ok(rel_path)
+}
+
+/// Deletes a folder directory tree under `collections/<...>`.
+pub fn delete_folder(root: &Path, folder_rel_path: &str) -> Result<(), String> {
+    let rel = validate_folder_rel_path(folder_rel_path, true)?;
+    let target = root.join(&rel);
+    if target.exists() {
+        fs::remove_dir_all(&target).map_err(|e| format!("删除目录失败: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Non-destructively merges variables into `project.yaml`'s `globals` map.
@@ -2070,6 +2257,7 @@ pub fn create_new_project(root: &Path, name: &str) -> Result<ProjectData, String
     let proj = ProjectYaml {
         schema_version: 1,
         name: name.to_owned(),
+        version: "1.0.0".to_owned(),
         description: "Wiredeck YAML API Project".to_owned(),
         default_environment: "local".to_owned(),
         auth: AuthConfig {
@@ -2077,7 +2265,9 @@ pub fn create_new_project(root: &Path, name: &str) -> Result<ProjectData, String
             ..AuthConfig::default()
         },
         headers: Vec::new(),
+        query: Vec::new(),
         globals: BTreeMap::new(),
+        pipeline: PipelineYaml::default(),
         protos: ProtosConfigYaml {
             include_dirs: vec!["./protos".to_owned()],
         },

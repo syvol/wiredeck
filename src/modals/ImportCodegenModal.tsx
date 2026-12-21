@@ -9,6 +9,7 @@ import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import {
   createEndpointInProject,
+  createFolderInProject,
   createScratchpadTab,
   importCurlCommand,
   importMcpServersJson,
@@ -18,6 +19,8 @@ import {
   importPostmanOrApifoxJson,
   newEndpointDefaultFolder,
   newEndpointModalOpen,
+  newFolderModalOpen,
+  newFolderParentPath,
   notify,
   project,
   scratchpadModalOpen,
@@ -340,6 +343,122 @@ export function NewEndpointModal() {
           <Text class="text-xs font-semibold text-primary-foreground">创建接口</Text>
         </Button>
       </View>
+      </View>
+    </Dialog>
+  );
+}
+
+export function NewFolderModal() {
+  const name = signal("");
+  const slug = signal("");
+  const parent = linkedSignal<string>(() => newFolderParentPath() || "collections");
+
+  const parentOptions = computed(() => {
+    const opts: { value: string; title: string; subtitle?: string }[] = [
+      { value: "collections", title: "collections (根目录)", subtitle: "一级业务目录" },
+    ];
+    for (const f of project()?.folders ?? []) {
+      const rp = f.relPath ?? "";
+      if (rp.startsWith("collections/")) {
+        opts.push({
+          value: rp,
+          title: `${f.name || rp}`,
+          subtitle: rp,
+        });
+      }
+    }
+    return opts;
+  });
+
+  const previewSlug = computed(() => {
+    const raw = (slug().trim() || name().trim()).toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+    return raw || "new_folder";
+  });
+
+  return (
+    <Dialog
+      open={newFolderModalOpen()}
+      animation="fade"
+      onOpenChange={(e) => {
+        if (!e.open) newFolderModalOpen.set(false);
+      }}
+      backdropClass="bg-black/60"
+      class="w-full h-full items-center justify-center p-12"
+      style={{ pointerEvents: "box-none" }}
+    >
+      <View
+        testID="new-folder-dialog"
+        style={{ pointerEvents: "auto" }}
+        class="w-[460px] max-w-[92%] bg-card border border-border rounded-xl shadow-2xl p-4 gap-3"
+      >
+        <Text class="text-sm font-bold text-foreground">新建接口目录 (_folder.yaml)</Text>
+
+        <View class="gap-1">
+          <Text class="text-xs text-muted-foreground">上级目录</Text>
+          <AppSelect
+            testID="new-folder-parent-select"
+            value={parent()}
+            options={parentOptions()}
+            onChange={(val) => {
+              if (val) parent.set(val);
+            }}
+            popupClass="min-w-72"
+            trigger={
+              <View class="h-8 px-2.5 flex-row items-center justify-between bg-background border border-input hover:border-primary/60 rounded">
+                <Text class="text-xs font-mono text-foreground line-clamp-1">{parent()}</Text>
+                <Text class="text-xs text-muted-foreground">▾</Text>
+              </View>
+            }
+          />
+        </View>
+
+        <View class="gap-1">
+          <Text class="text-xs text-muted-foreground">目录显示名称</Text>
+          <Input
+            testID="new-folder-name-input"
+            value={name()}
+            placeholder="例如：退款管理 / 账单服务"
+            onChange={(e) => name.set(e.value)}
+            class="h-8 px-2.5 text-xs bg-background text-foreground border border-border rounded"
+          />
+        </View>
+
+        <View class="gap-1">
+          <Text class="text-xs text-muted-foreground">目录标识 (Slug，用于磁盘路径)</Text>
+          <Input
+            testID="new-folder-slug-input"
+            value={slug()}
+            placeholder="例如：refund（留空则自动生成）"
+            onChange={(e) => slug.set(e.value)}
+            class="h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
+          />
+          <Text class="text-[11px] font-mono text-muted-foreground">
+            → {parent()}/{previewSlug()}/_folder.yaml
+          </Text>
+        </View>
+
+        <View class="flex-row justify-end gap-2 pt-1">
+          <Button
+            onPress={() => newFolderModalOpen.set(false)}
+            class="h-8 px-3 rounded bg-secondary border border-border items-center justify-center"
+          >
+            <Text class="text-xs text-secondary-foreground">取消</Text>
+          </Button>
+          <Button
+            testID="new-folder-submit-btn"
+            onPress={async () => {
+              const created = await createFolderInProject(parent(), name(), slug());
+              if (created) {
+                name.set("");
+                slug.set("");
+                newFolderModalOpen.set(false);
+              }
+            }}
+            class="h-8 px-4 rounded bg-primary items-center justify-center"
+          >
+            <Text class="text-xs font-semibold text-primary-foreground">创建目录</Text>
+          </Button>
+        </View>
       </View>
     </Dialog>
   );

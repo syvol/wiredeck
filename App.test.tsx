@@ -724,9 +724,10 @@ test("guards unsaved endpoint tabs, selects environment proxy via dropdown, and 
 
   // 3d. Appearance section
   await app.press("settings-nav-appearance");
-  await app.waitUntil(() => app.shows("settings-theme-light"), { timeout: 3000 });
+  await app.waitUntil(() => app.shows("settings-theme-system"), { timeout: 3000 });
   await app.press("settings-theme-light");
   await app.press("settings-theme-dark");
+  await app.press("settings-theme-system");
 
   // 3e. Language / i18n section (live switch to English and back)
   await app.press("settings-nav-i18n");
@@ -749,4 +750,126 @@ test("guards unsaved endpoint tabs, selects environment proxy via dropdown, and 
   await app.waitUntil(() => !app.shows("shortcut-reset-openDiff"), { timeout: 3000 });
   await app.press("settings-close-btn");
   await app.waitUntil(() => !app.shows("settings-dialog"), { timeout: 3000 });
+});
+
+test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle, and 3-tier provenance jumps", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1360,
+    height: 860,
+  });
+
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+
+  // 1. Open Project Settings tab via Sidebar button, verify sub-tabs, live YAML preview, and unsaved close guard
+  await app.press("sidebar-project-settings-btn");
+  await app.waitUntil(() => app.shows("project-settings-editor"), { timeout: 3000 });
+  expect(app.shows("id:workbench-tab-project:settings")).toBe(true);
+
+  await app.press("project-subtab-auth");
+  await app.waitUntil(() => app.shows("project-auth-type-select"), { timeout: 3000 });
+  await app.press("project-subtab-params");
+  await app.waitUntil(() => app.shows("project-params-headers-tab"), { timeout: 3000 });
+  await app.press("project-subtab-globals");
+  await app.waitUntil(() => app.shows("project-globals-add-btn"), { timeout: 3000 });
+  await app.press("project-subtab-pipeline");
+  await app.waitUntil(() => app.shows("project-assertion-add-btn"), { timeout: 3000 });
+  await app.press("project-subtab-protos");
+  await app.waitUntil(() => app.shows("project-proto-add-btn"), { timeout: 3000 });
+  await app.press("project-subtab-overview");
+  await app.waitUntil(() => app.shows("project-settings-version-input"), { timeout: 3000 });
+
+  // Live YAML preview pane
+  await app.press("project-settings-yaml-toggle");
+  await app.waitUntil(() => app.shows("project-yaml-preview"), { timeout: 3000 });
+
+  // Edit version -> triggers unsaved close confirmation -> cancel -> discard
+  await app.clear("project-settings-version-input");
+  await app.type("project-settings-version-input", "9.9.9-draft");
+  await app.waitUntil(() => app.texts().includes("未保存"), { timeout: 3000 });
+
+  await app.press("close-active-tab-btn");
+  await app.waitUntil(() => app.shows("discard-settings-tab-btn"), { timeout: 3000 });
+  expect(app.shows("save-close-settings-tab-btn")).toBe(true);
+  await app.press("close-confirm-cancel-btn");
+  await app.waitUntil(() => !app.shows("close-confirm-dialog"), { timeout: 3000 });
+  expect(app.shows("project-settings-editor")).toBe(true);
+
+  await app.press("close-active-tab-btn");
+  await app.waitUntil(() => app.shows("discard-settings-tab-btn"), { timeout: 3000 });
+  await app.press("discard-settings-tab-btn");
+  await app.waitUntil(() => !app.shows("id:workbench-tab-project:settings"), { timeout: 3000 });
+
+  // 2. Create a temporary nested folder (`collections/order/refund_e2e_tmp`) via NewFolderModal
+  const tmpFolderPath = "collections/order/refund_e2e_tmp";
+  const tmpFolderTabId = `id:workbench-tab-folder:${tmpFolderPath}`;
+  // Clean up first if an interrupted earlier test left it behind
+  if (app.shows(`id:folder-settings-btn-${tmpFolderPath}`)) {
+    await app.press(`id:folder-settings-btn-${tmpFolderPath}`);
+    await app.waitUntil(() => app.shows("folder-delete-btn"), { timeout: 3000 });
+    await app.press("folder-delete-btn");
+    await app.press("folder-delete-confirm-btn");
+    await app.waitUntil(() => !app.shows(`id:folder-settings-btn-${tmpFolderPath}`), { timeout: 3000 });
+  }
+
+  await app.press("new-folder-btn");
+  await app.waitUntil(() => app.shows("new-folder-dialog"), { timeout: 3000 });
+  await app.press("new-folder-parent-select");
+  await app.waitUntil(() => app.shows("text:collections/order"), { timeout: 3000 });
+  await app.press("text:collections/order");
+  await app.type("new-folder-name-input", "退款测试");
+  await app.type("new-folder-slug-input", "refund_e2e_tmp");
+  await app.press("new-folder-submit-btn");
+
+  await app.waitUntil(() => app.shows("folder-settings-editor"), { timeout: 4000 });
+  expect(app.shows(tmpFolderTabId)).toBe(true);
+
+  // 3. Configure folder service + path_prefix and verify live resolved base URL preview
+  await app.press("folder-service-select");
+  await app.waitUntil(() => app.shows("text:ai_gateway"), { timeout: 3000 });
+  await app.press("text:ai_gateway");
+  await app.type("folder-path-prefix-input", "/v2/refunds");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("https://api.openai.com/v2/refunds"),
+    { timeout: 3000 },
+  );
+
+  // Toggle live _folder.yaml preview & save
+  await app.press("folder-settings-yaml-toggle");
+  await app.waitUntil(() => app.shows("folder-yaml-preview"), { timeout: 3000 });
+  await app.press("folder-settings-save-btn");
+  await app.waitUntil(() => app.texts().includes("已保存"), { timeout: 3000 });
+
+  // 4. Verify folder Auth inherit provenance jump -> opens Project Settings directly on Auth sub-tab
+  await app.press("folder-subtab-auth");
+  await app.waitUntil(() => app.shows("folder-auth-jump-source-btn"), { timeout: 3000 });
+  await app.press("folder-auth-jump-source-btn");
+  await app.waitUntil(() => app.shows("project-auth-type-select"), { timeout: 3000 });
+  expect(app.shows("project-settings-editor")).toBe(true);
+
+  // 5. Verify Folder Params displays inherited rows from Project/Parent Folder
+  await app.press(tmpFolderTabId);
+  await app.waitUntil(() => app.shows("folder-subtab-params"), { timeout: 3000 });
+  await app.press("folder-subtab-params");
+  await app.waitUntil(() => app.shows("folder-header-inherited-0"), { timeout: 3000 });
+
+  // 6. Verify downstream HttpPanel provenance badges & 1-click jumps to Folder / Project Settings
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  await app.waitUntil(() => app.shows("http-jump-folder-btn"), { timeout: 3000 });
+  await app.press("http-subtab-headers");
+  await app.waitUntil(() => app.shows("http-header-inherited-0"), { timeout: 3000 });
+  await app.press("http-subtab-auth");
+  await app.waitUntil(() => app.shows("http-auth-jump-source-btn"), { timeout: 3000 });
+  await app.press("http-jump-folder-btn");
+  await app.waitUntil(() => app.shows("folder-settings-editor"), { timeout: 3000 });
+  expect(app.shows("id:workbench-tab-folder:collections/order")).toBe(true);
+
+  // 7. Clean up temporary subfolder via 2-step safe delete so demo-project stays spotless on disk
+  await app.press(tmpFolderTabId);
+  await app.waitUntil(() => app.shows("folder-delete-btn"), { timeout: 3000 });
+  await app.press("folder-delete-btn");
+  await app.waitUntil(() => app.shows("folder-delete-confirm-btn"), { timeout: 3000 });
+  await app.press("folder-delete-confirm-btn");
+  await app.waitUntil(() => !app.shows(tmpFolderTabId), { timeout: 4000 });
+  await app.waitUntil(() => !app.shows(`id:folder-settings-btn-${tmpFolderPath}`), { timeout: 4000 });
 });

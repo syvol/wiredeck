@@ -28,6 +28,10 @@ import {
   closeTab,
   createScratchpadTab,
   handleProgressiveClose,
+  isFolderSettingsTab,
+  isProjectSettingsTab,
+  isRequest,
+  isSchemaTab,
   openSpecSyncPreview,
   workbenchTabs,
   type WorkbenchTab,
@@ -43,6 +47,8 @@ import {
   toggleSplitRightTab,
   type WorkbenchMode,
 } from "../state/store";
+import { FolderSettingsEditor } from "./FolderSettingsEditor";
+import { ProjectSettingsEditor } from "./ProjectSettingsEditor";
 import { SchemaEditor } from "./SchemaEditor";
 import { DocStudioView } from "./DocStudioView";
 
@@ -350,11 +356,19 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
 function WorkbenchPane(props: { tab: () => WorkbenchTab }) {
   const request = () => {
     const tab = props.tab();
-    return "endpoint" in tab ? tab : null;
+    return isRequest(tab) ? tab : null;
   };
   const model = () => {
     const tab = props.tab();
-    return "schema" in tab ? tab : null;
+    return isSchemaTab(tab) ? tab : null;
+  };
+  const projectSettings = () => {
+    const tab = props.tab();
+    return isProjectSettingsTab(tab) ? tab : null;
+  };
+  const folderSettings = () => {
+    const tab = props.tab();
+    return isFolderSettingsTab(tab) ? tab : null;
   };
   return (
     <View class="flex-1 min-h-0 min-w-0 overflow-hidden">
@@ -363,6 +377,20 @@ function WorkbenchPane(props: { tab: () => WorkbenchTab }) {
         {(tab) => (
           <Each of={[tab().id]} key={(id) => id}>
             {() => <SchemaEditor tab={tab} />}
+          </Each>
+        )}
+      </If>
+      <If when={projectSettings()}>
+        {(tab) => (
+          <Each of={[tab().id]} key={(id) => id}>
+            {() => <ProjectSettingsEditor tab={tab} />}
+          </Each>
+        )}
+      </If>
+      <If when={folderSettings()}>
+        {(tab) => (
+          <Each of={[tab().id]} key={(id) => id}>
+            {() => <FolderSettingsEditor tab={tab} />}
           </Each>
         )}
       </If>
@@ -381,13 +409,17 @@ export function MainWorkbench() {
               {(tab) => {
                 const badge = () => {
                   const item = tab();
-                  return "schema" in item
-                    ? { label: "模型", color: "#8b5cf6" }
-                    : protocolBadgeStyle(item.endpoint.kind, item.endpoint.method);
+                  if (isSchemaTab(item)) return { label: "模型", color: "#8b5cf6" };
+                  if (isProjectSettingsTab(item)) return { label: "项目", color: "#2563eb" };
+                  if (isFolderSettingsTab(item)) return { label: "目录", color: "#0284c7" };
+                  return protocolBadgeStyle(item.endpoint.kind, item.endpoint.method);
                 };
                 const title = () => {
                   const item = tab();
-                  return "schema" in item ? item.schema.name : item.endpoint.name;
+                  if (isSchemaTab(item)) return item.schema.name;
+                  if (isProjectSettingsTab(item)) return item.settings.name || "项目设置";
+                  if (isFolderSettingsTab(item)) return item.folder.name || item.folderPath;
+                  return item.endpoint.name;
                 };
                 return (
                   <View

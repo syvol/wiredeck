@@ -2,9 +2,10 @@
 //! Shared Schemas (`schemas/*.schema.yaml`), Collection Runner (M7), and SQLite History (M8).
 
 import { Clipboard, computed, Scroll, Text, View } from "nsh";
-import { Button, Checkbox, Input, Tree, type TreeEntry, type TreeItem } from "nsh/base";
+import { Button, Checkbox, Input, Tooltip, Tree, type TreeEntry, type TreeItem } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { InteropApi, type EndpointDoc, type ProtocolKind } from "wiredeck-native";
+import { TitleIcon } from "./TitleIcon";
 import {
   activeEnvId,
   activeTab,
@@ -13,12 +14,18 @@ import {
   clearProjectHistory,
   createScratchpadTab,
   deleteEndpointFromProject,
+  deleteFolderFromProject,
   historyEntries,
+  isFolderSettingsTab,
   newEndpointDefaultFolder,
   newEndpointModalOpen,
   notify,
   openEndpointTab,
+  openFolderSettingsTab,
+  openNewFolderModal,
+  openProjectSettingsTab,
   openResponseDiffWithHistory,
+  parentFolderPathOf,
   project,
   projectHubOpen,
   runCollectionAdvancedSuite,
@@ -81,7 +88,7 @@ export function AppSidebar() {
     );
   });
 
-  // Build hierarchical `<Tree>` items: Folder -> Endpoint -> Saved Cases
+  // Build hierarchical `<Tree>` items: Nested Folders -> Endpoints -> Saved Cases
   const treeModel = computed(() => {
     const p = project();
     const filter = sidebarFilter().trim().toLowerCase();
@@ -109,57 +116,92 @@ export function AppSidebar() {
       folderBuckets.set(fp, list);
     }
 
-    const items: TreeItem[] = [];
-    const seenFolders = new Set<string>();
+    const folderMap = new Map<string, { fp: string; title: string; order: number }>();
+    for (const f of folders) {
+      const fp = (f.relPath ?? "").replace(/^\/+|\/+$/g, "");
+      if (!fp) continue;
+      folderMap.set(fp, { fp, title: f.name || fp, order: f.order ?? 0 });
+    }
+    for (const fp of folderBuckets.keys()) {
+      const clean = fp.replace(/^\/+|\/+$/g, "");
+      if (!folderMap.has(clean)) {
+        folderMap.set(clean, {
+          fp: clean,
+          title: clean === "mcp" ? "MCP Servers" : clean.split("/").pop() || clean,
+          order: clean === "mcp" ? 999 : 500,
+        });
+      }
+    }
 
-    const buildFolderNode = (fp: string, title: string, eps: EndpointDoc[]): TreeItem => {
+    // Group folders by immediate parent folder (if that parent also exists in folderMap)
+    const childFoldersMap = new Map<string, string[]>();
+    const rootFolderPaths: string[] = [];
+    const sortedFolders = Array.from(folderMap.values()).sort(
+      (a, b) => a.order - b.order || a.fp.localeCompare(b.fp),
+    );
+    for (const entry of sortedFolders) {
+      const parent = parentFolderPathOf(entry.fp);
+      if (parent && folderMap.has(parent)) {
+        const list = childFoldersMap.get(parent) ?? [];
+        list.push(entry.fp);
+        childFoldersMap.set(parent, list);
+      } else {
+        rootFolderPaths.push(entry.fp);
+      }
+    }
+
+    const buildFolderNode = (fp: string): TreeItem | null => {
+      const info = folderMap.get(fp);
+      if (!info) return null;
+      const subNodes: TreeItem[] = [];
+      for (const childFp of childFoldersMap.get(fp) ?? []) {
+        const node = buildFolderNode(childFp);
+        if (node) subNodes.push(node);
+      }
+      const eps = folderBuckets.get(fp) ?? [];
+      if (filter && eps.length === 0 && subNodes.length === 0) return null;
+
       const fid = `folder:${fp}`;
       metaMap.set(fid, { type: "folder", folderPath: fp });
-      return {
-        id: fid,
-        label: title,
-        expandable: true,
-        children: eps.map((ep) => {
-          const eid = `ep:${ep.relPath}`;
-          metaMap.set(eid, {
-            type: "endpoint",
+      const epNodes: TreeItem[] = eps.map((ep) => {
+        const eid = `ep:${ep.relPath}`;
+        metaMap.set(eid, {
+          type: "endpoint",
+          endpoint: ep,
+          badge: protocolBadgeStyle(ep.kind, ep.method),
+        });
+        const cases = ep.cases ?? [];
+        const children: TreeItem[] = cases.map((c) => {
+          const cid = `case:${ep.relPath}::${c.id}`;
+          metaMap.set(cid, {
+            type: "case",
             endpoint: ep,
-            badge: protocolBadgeStyle(ep.kind, ep.method),
-          });
-          const cases = ep.cases ?? [];
-          const children: TreeItem[] = cases.map((c) => {
-            const cid = `case:${ep.relPath}::${c.id}`;
-            metaMap.set(cid, {
-              type: "case",
-              endpoint: ep,
-              caseId: c.id ?? "",
-            });
-            return {
-              id: cid,
-              label: c.name ?? c.id ?? "Case",
-            };
+            caseId: c.id ?? "",
           });
           return {
-            id: eid,
-            label: ep.name ?? ep.relPath ?? "Endpoint",
-            children: children.length > 0 ? children : undefined,
+            id: cid,
+            label: c.name ?? c.id ?? "Case",
           };
-        }),
+        });
+        return {
+          id: eid,
+          label: ep.name ?? ep.relPath ?? "Endpoint",
+          children: children.length > 0 ? children : undefined,
+        };
+      });
+
+      return {
+        id: fid,
+        label: info.title,
+        expandable: true,
+        children: [...subNodes, ...epNodes],
       };
     };
 
-    for (const f of folders) {
-      const fp = f.relPath ?? "";
-      const eps = folderBuckets.get(fp) ?? [];
-      if (eps.length === 0 && filter) continue;
-      seenFolders.add(fp);
-      items.push(buildFolderNode(fp, f.name || fp, eps));
-    }
-
-    for (const [fp, eps] of folderBuckets.entries()) {
-      if (seenFolders.has(fp)) continue;
-      const label = fp === "mcp" ? "MCP Servers" : fp;
-      items.push(buildFolderNode(fp, label, eps));
+    const items: TreeItem[] = [];
+    for (const fp of rootFolderPaths) {
+      const node = buildFolderNode(fp);
+      if (node) items.push(node);
     }
 
     return { items, metaMap };
@@ -167,19 +209,35 @@ export function AppSidebar() {
 
   const defaultExpandedIds = computed<string[]>(() => {
     const ids: string[] = [];
-    for (const item of treeModel().items) {
-      ids.push(item.id);
-    }
+    const walk = (nodes: TreeItem[]) => {
+      for (const node of nodes) {
+        if (node.id.startsWith("folder:")) {
+          ids.push(node.id);
+        }
+        if (node.children) walk(node.children);
+      }
+    };
+    walk(treeModel().items);
     return ids;
   });
 
-  const handleTreeSelect = (id: string) => {
+  const selectedTreeId = computed<string | null>(() => {
+    const tab = activeWorkbenchTab();
+    if (!tab) return null;
+    if (isFolderSettingsTab(tab)) return `folder:${tab.folderPath}`;
+    if ("endpoint" in tab && tab.relPath) return `ep:${tab.relPath}`;
+    return null;
+  });
+
+  const handleTreeSelect = (id: string, openFolders = false) => {
     const meta = treeModel().metaMap.get(id);
     if (!meta) return;
     if (meta.type === "endpoint" && meta.endpoint) {
       openEndpointTab(meta.endpoint);
     } else if (meta.type === "case" && meta.endpoint) {
       openEndpointTab(meta.endpoint, meta.caseId ?? "");
+    } else if (openFolders && meta.type === "folder" && meta.folderPath) {
+      openFolderSettingsTab(meta.folderPath);
     }
   };
 
@@ -226,9 +284,35 @@ export function AppSidebar() {
         <If when={sidebarSection() === "collections"}>
           <View class="flex-1 flex-col min-h-0 overflow-hidden">
             <View class="p-2 border-b border-border gap-1.5">
-              <View class="flex-row items-center justify-between">
-                <Text class="text-xs font-semibold text-foreground">接口集合 (YAML)</Text>
-                <View class="flex-row gap-1">
+              <View class="flex-row items-center justify-between gap-1">
+                <View class="flex-row items-center gap-1 min-w-0">
+                  <Text class="text-xs font-semibold text-foreground line-clamp-1">接口集合</Text>
+                  <If when={Boolean(project())}>
+                    <Button
+                      testID="sidebar-project-settings-btn"
+                      accessibilityLabel="项目设置 (project.yaml)"
+                      tooltip={
+                        <Tooltip placement="bottom" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
+                          <Text class="text-xs text-popover-foreground">项目设置 (project.yaml)</Text>
+                        </Tooltip>
+                      }
+                      onPress={() => openProjectSettingsTab()}
+                      class="size-6 rounded hover:bg-accent items-center justify-center shrink-0"
+                    >
+                      <TitleIcon name="sliders" size={13} />
+                    </Button>
+                  </If>
+                </View>
+                <View class="flex-row gap-1 shrink-0">
+                  <If when={Boolean(project())}>
+                    <Button
+                      testID="new-folder-btn"
+                      onPress={() => openNewFolderModal("collections")}
+                      class="px-1.5 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
+                    >
+                      <Text class="text-[10px] text-secondary-foreground">+ 目录</Text>
+                    </Button>
+                  </If>
                   <Button
                     testID="new-scratchpad-btn"
                     onPress={() => scratchpadModalOpen.set(true)}
@@ -289,11 +373,9 @@ export function AppSidebar() {
               items={treeModel().items}
               expanded={userExpandedIds() ?? defaultExpandedIds()}
               onExpandedChange={(e) => userExpandedIds.set(e.expanded)}
-              selected={
-                activeTab()?.relPath ? `ep:${activeTab()?.relPath}` : null
-              }
-              onSelectedChange={(e) => handleTreeSelect(e.selected)}
-              onAction={(e) => handleTreeSelect(e.id)}
+              selected={selectedTreeId()}
+              onSelectedChange={(e) => handleTreeSelect(e.selected, false)}
+              onAction={(e) => handleTreeSelect(e.id, true)}
               itemClass="rounded px-1.5 py-1 hover:bg-accent selected:bg-primary/15"
               renderItem={(entry: TreeEntry) => {
                 const meta = treeModel().metaMap.get(entry.id);
@@ -306,8 +388,15 @@ export function AppSidebar() {
                       if (!meta) return;
                       if (meta.type === "folder" && meta.folderPath) {
                         const fp = meta.folderPath;
+                        const canSub = fp === "collections" || fp.startsWith("collections/");
+                        const canDel = fp.startsWith("collections/");
                         Menu.popup(
                           [
+                            {
+                              label: "目录设置 (_folder.yaml)",
+                              onSelect: () => openFolderSettingsTab(fp),
+                            },
+                            { type: "separator" },
                             {
                               label: "在此目录新建接口...",
                               onSelect: () => {
@@ -315,6 +404,14 @@ export function AppSidebar() {
                                 newEndpointModalOpen.set(true);
                               },
                             },
+                            ...(canSub
+                              ? [
+                                  {
+                                    label: "新建子目录...",
+                                    onSelect: () => openNewFolderModal(fp),
+                                  },
+                                ]
+                              : []),
                             {
                               label: "▶ 运行此目录集合测试",
                               onSelect: () => {
@@ -328,6 +425,15 @@ export function AppSidebar() {
                                 });
                               },
                             },
+                            ...(canDel
+                              ? [
+                                  { type: "separator" as const },
+                                  {
+                                    label: "删除此目录",
+                                    onSelect: () => void deleteFolderFromProject(fp),
+                                  },
+                                ]
+                              : []),
                           ],
                           ev.pagePosition,
                         );
@@ -420,6 +526,18 @@ export function AppSidebar() {
                     >
                       {entry.label}
                     </Text>
+                    <If when={meta?.type === "folder" && Boolean(meta.folderPath)}>
+                      <Button
+                        testID={`folder-settings-btn-${meta?.folderPath}`}
+                        accessibilityLabel={`目录设置 ${entry.label}`}
+                        onPress={() => {
+                          if (meta?.folderPath) openFolderSettingsTab(meta.folderPath);
+                        }}
+                        class="size-5 rounded hover:bg-primary/15 items-center justify-center shrink-0"
+                      >
+                        <TitleIcon name="sliders" size={12} />
+                      </Button>
+                    </If>
                   </View>
                 );
               }}

@@ -458,8 +458,9 @@ pub async fn execute_grpc_unary(opts: ExecuteRequestOptions) -> Result<UnaryResu
         &headers,
         &body,
     );
+    let effective_assertions = crate::env::resolve_effective_assertions(&opts.endpoint, &project);
     let assertions = pipeline::run_assertions(
-        &opts.endpoint.pipeline.assertions,
+        &effective_assertions,
         grpc_status,
         timing.total_us / 1000,
         timing.ttfb_us / 1000,

@@ -18,8 +18,11 @@ import {
   importModalOpen,
   importModalTab,
   openEndpointTab,
+  openFolderSettingsTab,
   openGlobalSettings,
+  openNewFolderModal,
   openProjectHub,
+  openProjectSettingsTab,
   openProjects,
   openResponseDiffWithHistory,
   project,
@@ -108,12 +111,22 @@ export function CommandPalette() {
       { id: "action:theme", label: "切换浅色 / 深色主题", group: "快捷操作" },
     );
 
-    if (p) items.push(
-      { id: "action:reload-git", label: "重新扫描磁盘 YAML (Git 热重载)", group: "快捷操作" },
-      { id: "action:open-env", label: "管理环境、多前置服务与 .env.local 密钥", group: "快捷操作", shortcut: "mod+e" },
-      { id: "action:open-export", label: "导出项目文档 (Markdown / OpenAPI 3.1 / 离线 HTML)", group: "快捷操作" },
-      { id: "action:open-diff", label: "对比当前响应与历史记录 / 文档规范 (DiffView)", group: "快捷操作", shortcut: "mod+d" },
-    );
+    if (p) {
+      items.push(
+        { id: "action:project-settings", label: "打开项目设置 (project.yaml — 鉴权 / 全局变量 / 脚本 / Proto)", keywords: ["project", "settings", "项目设置"], group: "项目与目录" },
+        { id: "action:new-folder", label: "新建接口目录 (_folder.yaml)...", keywords: ["folder", "目录", "new"], group: "项目与目录" },
+        ...(p.folders ?? []).map((f) => ({
+          id: `folder:${f.relPath}`,
+          label: `[目录] ${f.name || f.relPath}  (${f.relPath}/_folder.yaml)`,
+          keywords: ["folder", "目录", f.relPath ?? "", f.name ?? ""],
+          group: "项目与目录",
+        })),
+        { id: "action:reload-git", label: "重新扫描磁盘 YAML (Git 热重载)", group: "快捷操作" },
+        { id: "action:open-env", label: "管理环境、多前置服务与 .env.local 密钥", group: "快捷操作", shortcut: "mod+e" },
+        { id: "action:open-export", label: "导出项目文档 (Markdown / OpenAPI 3.1 / 离线 HTML)", group: "快捷操作" },
+        { id: "action:open-diff", label: "对比当前响应与历史记录 / 文档规范 (DiffView)", group: "快捷操作", shortcut: "mod+d" },
+      );
+    }
     return items;
   });
 
@@ -145,6 +158,18 @@ export function CommandPalette() {
     if (id.startsWith("mode:")) {
       const cur = activeTab();
       if (cur) setTabMode(cur.id, id.slice(5) as "blended" | "split" | "debug" | "doc");
+      return;
+    }
+    if (id.startsWith("folder:")) {
+      openFolderSettingsTab(id.slice("folder:".length));
+      return;
+    }
+    if (id === "action:project-settings") {
+      openProjectSettingsTab();
+      return;
+    }
+    if (id === "action:new-folder") {
+      openNewFolderModal("collections");
       return;
     }
     if (id === "action:new-scratchpad") scratchpadModalOpen.set(true);

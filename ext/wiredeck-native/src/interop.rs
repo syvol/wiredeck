@@ -942,6 +942,7 @@ fn import_postman_collection_v21(root: &Path, val: &Value) -> Result<Vec<String>
             service: "default".to_owned(),
             auth: parse_postman_auth(val.get("auth")),
             headers: Vec::new(),
+            ..FolderDoc::default()
         },
     );
 
@@ -986,6 +987,7 @@ fn walk_postman_items(
                     service: "default".to_owned(),
                     auth: parse_postman_auth(item.get("auth")),
                     headers: Vec::new(),
+                    ..FolderDoc::default()
                 },
             );
             walk_postman_items(root, &child_folder, children, existing_project, imported)?;
@@ -1466,6 +1468,7 @@ fn walk_apifox_nodes(
                         ..AuthConfig::default()
                     },
                     headers: Vec::new(),
+                    ..FolderDoc::default()
                 },
             );
             walk_apifox_nodes(root, &child_folder, items, existing_project, imported)?;
@@ -1907,6 +1910,11 @@ pub fn export_openapi_doc(project: &ProjectData) -> String {
         comp_schemas.insert(s.name.clone(), parsed);
     }
 
+    let openapi_version = if project.version.trim().is_empty() {
+        "1.0.0"
+    } else {
+        project.version.trim()
+    };
     let mut root = JsonMap::new();
     root.insert("openapi".to_owned(), Value::String("3.1.0".to_owned()));
     root.insert(
@@ -1914,7 +1922,7 @@ pub fn export_openapi_doc(project: &ProjectData) -> String {
         json!({
             "title": project.name,
             "description": project.description,
-            "version": "1.0.0",
+            "version": openapi_version,
         }),
     );
     if !servers.is_empty() {

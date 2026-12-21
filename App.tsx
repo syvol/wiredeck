@@ -11,6 +11,7 @@ import { EnvManagerModal } from "./src/modals/EnvManagerModal";
 import {
   ImportExportModal,
   NewEndpointModal,
+  NewFolderModal,
   NewScratchpadModal,
 } from "./src/modals/ImportCodegenModal";
 import { ProjectHubModal } from "./src/modals/ProjectHubModal";
@@ -24,7 +25,6 @@ import { resolveShortcut, type ShortcutActionId } from "./src/state/shortcuts";
 import {
   activeTab,
   activeWorkbenchTab,
-  appAppearance,
   bootstrapWorkspace,
   bottomDrawerOpen,
   checkExternalProjectChanges,
@@ -36,10 +36,15 @@ import {
   handleProgressiveClose,
   importModalOpen,
   importModalTab,
+  isFolderSettingsTab,
   isHome,
+  isProjectSettingsTab,
+  isSchemaTab,
   newEndpointModalOpen,
   openGlobalSettings,
+  openNewFolderModal,
   openProjectHub,
+  openProjectSettingsTab,
   openResponseDiffWithHistory,
   openSpecSyncPreview,
   project,
@@ -87,13 +92,14 @@ function WorkspaceContent() {
       <EnvManagerModal />
       <ImportExportModal />
       <NewEndpointModal />
+      <NewFolderModal />
     </View>
   );
 }
 
 function WiredeckApp() {
-  // Initialize theme and load default/recent YAML project once on startup
-  setColorScheme(appAppearance());
+  // Initialize theme to follow system and load persisted settings / default YAML project
+  setColorScheme("system");
   void bootstrapWorkspace();
 
   // Register Native Desktop Application Menu Bar (tracks live shortcuts & language)
@@ -129,6 +135,16 @@ function WiredeckApp() {
             onSelect: () => project() ? newEndpointModalOpen.set(true) : openProjectHub("open"),
           },
           {
+            label: tr("新建接口目录 (_folder.yaml)...", "New Folder (_folder.yaml)..."),
+            disabled: !project(),
+            onSelect: () => openNewFolderModal("collections"),
+          },
+          {
+            label: tr("项目设置 (project.yaml)...", "Project Settings (project.yaml)..."),
+            disabled: !project(),
+            onSelect: () => openProjectSettingsTab(),
+          },
+          {
             label: activeWorkbenchTab()
               ? tr("关闭当前标签页", "Close Current Tab")
               : project()
@@ -139,9 +155,14 @@ function WiredeckApp() {
           },
           { type: "separator" },
           {
-            label: activeWorkbenchTab() && !activeTab()
-              ? tr("保存数据模型", "Save Schema")
-              : tr("保存当前调试用例", "Save Current Case"),
+            label: (() => {
+              const cur = activeWorkbenchTab();
+              if (!cur) return tr("保存当前调试用例", "Save Current Case");
+              if (isProjectSettingsTab(cur)) return tr("保存项目设置 (project.yaml)", "Save Project Settings");
+              if (isFolderSettingsTab(cur)) return tr("保存目录设置 (_folder.yaml)", "Save Folder Settings");
+              if (isSchemaTab(cur)) return tr("保存数据模型", "Save Schema");
+              return tr("保存当前调试用例", "Save Current Case");
+            })(),
             shortcut: sc("saveActive"),
             onSelect: saveActiveTab,
           },

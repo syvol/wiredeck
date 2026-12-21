@@ -20,13 +20,19 @@ import { bodyType } from "./bodyTypes";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
+import { TitleIcon } from "../shell/TitleIcon";
 import {
   activeEnvironment,
   diffModal,
   importCurlCommand,
+  openFolderSettingsTab,
+  openProjectSettingsTab,
   openSpecSyncPreview,
   type OpenTab,
   project,
+  resolveInheritedAuthInfo,
+  resolveInheritedKvRows,
+  resolveInheritedServiceInfo,
   sendHttpForTab,
   unaryResults,
   updateTabDraft,
@@ -97,13 +103,65 @@ export function HttpPanel(props: HttpPanelProps) {
     () => unaryResults()[props.tab().id] ?? null,
   );
 
+  const inheritedService = computed(() =>
+    resolveInheritedServiceInfo(props.tab().endpoint.folderPath ?? "", project(), true),
+  );
+
+  const inheritedAuth = computed(() =>
+    resolveInheritedAuthInfo(props.tab().endpoint.folderPath ?? "", project(), true),
+  );
+
+  const inheritedQuery = computed(() =>
+    props.tab().isScratchpad
+      ? []
+      : resolveInheritedKvRows(
+          props.tab().endpoint.folderPath ?? "",
+          project(),
+          "query",
+          props.tab().endpoint.query ?? [],
+          true,
+        ),
+  );
+
+  const inheritedHeaders = computed(() =>
+    props.tab().isScratchpad
+      ? []
+      : resolveInheritedKvRows(
+          props.tab().endpoint.folderPath ?? "",
+          project(),
+          "headers",
+          props.tab().endpoint.headers ?? [],
+          true,
+        ),
+  );
+
+  const owningFolderName = computed(() => {
+    const fp = props.tab().endpoint.folderPath ?? "";
+    if (!fp) return "";
+    const found = (project()?.folders ?? []).find((f) => f.relPath === fp);
+    return found?.name || fp.split("/").pop() || fp;
+  });
+
   const serviceOptions = computed(() => {
     const services = activeEnvironment()?.services ?? { default: "http://127.0.0.1:8080" };
-    return Object.entries(services).map(([k, url]) => ({
+    const entries = Object.entries(services).map(([k, url]) => ({
       value: k,
       title: k,
       subtitle: url,
     }));
+    if (!props.tab().isScratchpad) {
+      const inh = inheritedService();
+      const inhUrl = services[inh.serviceKey] ?? services["default"] ?? "";
+      return [
+        {
+          value: "",
+          title: `继承目录服务 (${inh.serviceKey})`,
+          subtitle: inhUrl ? `${inh.sourceLabel} · ${inhUrl}` : inh.sourceLabel,
+        },
+        ...entries,
+      ];
+    }
+    return entries;
   });
 
   const schemaFields = computed<KvParam[]>(() => {
@@ -256,10 +314,14 @@ export function HttpPanel(props: HttpPanelProps) {
         <If when={serviceOptions().length > 0}>
           <AppSelect
             testID="http-service-select"
-            value={props.tab().endpoint.service || "default"}
+            value={
+              props.tab().isScratchpad
+                ? props.tab().endpoint.service || "default"
+                : props.tab().endpoint.service ?? ""
+            }
             options={serviceOptions()}
             onChange={(val) => {
-              if (val) {
+              if (val !== null) {
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: val }));
               }
             }}
@@ -267,7 +329,11 @@ export function HttpPanel(props: HttpPanelProps) {
             trigger={
               <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-secondary hover:bg-accent border border-border shrink-0">
                 <Text class="text-[11px] font-mono text-secondary-foreground">
-                  {props.tab().endpoint.service || "default"}
+                  {props.tab().endpoint.service
+                    ? props.tab().endpoint.service
+                    : props.tab().isScratchpad
+                      ? "default"
+                      : `继承 (${inheritedService().serviceKey})`}
                 </Text>
                 <Text class="text-xs text-muted-foreground">▾</Text>
               </View>
@@ -308,10 +374,23 @@ export function HttpPanel(props: HttpPanelProps) {
         <Text testID="resolved-url-preview" class="text-[11px] font-mono text-muted-foreground flex-1 min-w-0 line-clamp-1">
           → {props.tab().resolvedUrl}
         </Text>
-        <Text class="text-[10px] font-mono text-muted-foreground shrink-0">
-          {activeEnvironment()?.network?.insecureTls ? "TLS: skip-verify" : "TLS: strict"} ·{" "}
-          proxy: {activeEnvironment()?.network?.proxy || "direct"}
-        </Text>
+        <View class="flex-row items-center gap-2 shrink-0">
+          <If when={!props.tab().isScratchpad && Boolean(props.tab().endpoint.folderPath)}>
+            <Button
+              testID="http-jump-folder-btn"
+              onPress={() => openFolderSettingsTab(props.tab().endpoint.folderPath ?? "", "overview")}
+              class="px-1.5 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30"
+            >
+              <Text class="text-[10px] font-medium text-sky-600 dark:text-sky-400">
+                目录: {owningFolderName()} ↗
+              </Text>
+            </Button>
+          </If>
+          <Text class="text-[10px] font-mono text-muted-foreground shrink-0">
+            {activeEnvironment()?.network?.insecureTls ? "TLS: skip-verify" : "TLS: strict"} ·{" "}
+            proxy: {activeEnvironment()?.network?.proxy || "direct"}
+          </Text>
+        </View>
       </View>
 
       {/* Main Vertical Split: Request Editor (Top) + Response & Contract Inspector (Bottom) */}
@@ -358,6 +437,7 @@ export function HttpPanel(props: HttpPanelProps) {
           <If when={reqSubTab() === "query"}>
             <UnifiedKvTable
               rows={() => props.tab().endpoint.query ?? []}
+              inheritedRows={() => inheritedQuery()}
               showDocMeta={props.showDocMeta}
               emptyLabel="无 Query 参数"
               addLabel="+ 添加 Query"
@@ -371,6 +451,7 @@ export function HttpPanel(props: HttpPanelProps) {
           <If when={reqSubTab() === "headers"}>
             <UnifiedKvTable
               rows={() => props.tab().endpoint.headers ?? []}
+              inheritedRows={() => inheritedHeaders()}
               showDocMeta={props.showDocMeta}
               emptyLabel="无自定义 Header（默认继承项目与目录公共 Header）"
               addLabel="+ 添加 Header"
@@ -483,9 +564,57 @@ export function HttpPanel(props: HttpPanelProps) {
                 </View>
 
                 <If when={(props.tab().endpoint.auth?.authType || "inherit") === "inherit"}>
-                  <Text class="text-xs text-muted-foreground pl-26">
-                    当前接口自动继承所属目录 (_folder.yaml) 或项目 (project.yaml) 的公共鉴权配置。
-                  </Text>
+                  <If
+                    when={!props.tab().isScratchpad && Boolean(project())}
+                    else={
+                      <Text class="text-xs text-muted-foreground pl-26">
+                        当前接口自动继承所属目录 (_folder.yaml) 或项目 (project.yaml) 的公共鉴权配置。
+                      </Text>
+                    }
+                  >
+                    <View class="p-3 rounded-md bg-muted/40 border border-border flex-row items-center justify-between gap-3">
+                      <View class="gap-1 flex-1 min-w-0">
+                        <View class="flex-row items-center gap-1.5">
+                          <TitleIcon name="key" size={13} />
+                          <Text class="text-xs font-semibold text-foreground">
+                            当前生效:{" "}
+                            {(() => {
+                              const a = inheritedAuth().auth;
+                              const t = a?.authType || "none";
+                              if (t === "bearer") return `Bearer Token (${a?.token || "未设置"})`;
+                              if (t === "basic") return `Basic Auth (${a?.username || "未设置"})`;
+                              if (t === "apiKey" || t === "apikey") {
+                                return `API Key · ${a?.apiKeyName || "X-API-Key"} (${a?.apiKeyIn || "header"})`;
+                              }
+                              return "No Auth（无鉴权）";
+                            })()}
+                          </Text>
+                        </View>
+                        <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1">
+                          继承来源:{" "}
+                          {inheritedAuth().sourceKind === "folder"
+                            ? `${inheritedAuth().folderPath}/_folder.yaml`
+                            : "project.yaml"}
+                        </Text>
+                      </View>
+                      <Button
+                        testID="http-auth-jump-source-btn"
+                        onPress={() => {
+                          const src = inheritedAuth();
+                          if (src.sourceKind === "folder" && src.folderPath) {
+                            openFolderSettingsTab(src.folderPath, "auth");
+                          } else {
+                            openProjectSettingsTab("auth");
+                          }
+                        }}
+                        class="h-7 px-2.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 items-center justify-center shrink-0"
+                      >
+                        <Text class="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+                          来自 {inheritedAuth().sourceKind === "project" ? "Project" : inheritedAuth().sourceLabel} ↗
+                        </Text>
+                      </Button>
+                    </View>
+                  </If>
                 </If>
 
                 <If when={props.tab().endpoint.auth?.authType === "bearer"}>
