@@ -217,6 +217,8 @@ test("centers modal dialogs and anchors toast overlay away from window origin", 
   await app.press("diff-close-btn");
 
   // 6. Scratchpad Protocol Picker modal & Dropdown Select (`AppSelect`) opening below trigger
+  await app.press("sidebar-create-menu-btn");
+  await app.waitUntil(() => app.shows("new-scratchpad-btn"), { timeout: 3000 });
   await app.press("new-scratchpad-btn");
   await app.waitUntil(() => app.shows("new-scratchpad-dialog"), { timeout: 3000 });
   const scratchBox = app.layout("new-scratchpad-dialog");
@@ -253,6 +255,8 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
 
   // 1. Scratchpad protocol picker offers all 5 protocols and creates chosen protocol tab (WS, then HTTP)
+  await app.press("sidebar-create-menu-btn");
+  await app.waitUntil(() => app.shows("new-scratchpad-btn"), { timeout: 3000 });
   await app.press("new-scratchpad-btn");
   await app.waitUntil(() => app.shows("new-scratchpad-dialog"), { timeout: 3000 });
   expect(app.shows("scratchpad-pick-http")).toBe(true);
@@ -390,6 +394,8 @@ test("keeps management icons before their selectors, search centered and home em
 test("switches projects without resetting drafts and closes only the selected project", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await app.press("sidebar-create-menu-btn");
+  await app.waitUntil(() => app.shows("new-scratchpad-btn"), { timeout: 3000 });
   await app.press("new-scratchpad-btn");
   await app.press("scratchpad-pick-http");
   await app.type("http-path-input", "/first-workspace-draft");
@@ -405,6 +411,8 @@ test("switches projects without resetting drafts and closes only the selected pr
   await app.press("open-project-submit-btn");
   await app.waitUntil(() => app.texts().includes("order"), { timeout: 3000 });
   expect(app.texts().join("\n")).not.toContain("first-workspace-draft");
+  await app.press("sidebar-create-menu-btn");
+  await app.waitUntil(() => app.shows("new-scratchpad-btn"), { timeout: 3000 });
   await app.press("new-scratchpad-btn");
   await app.press("scratchpad-pick-ws");
   await app.press("project-switcher");
@@ -513,6 +521,8 @@ test("renders single-column Layout A home page with quick protocols, scratchpads
 test("HTTP body editors keep independent drafts and support multipart and binary files", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await app.press("sidebar-create-menu-btn");
+  await app.waitUntil(() => app.shows("new-scratchpad-btn"), { timeout: 3000 });
   await app.press("new-scratchpad-btn");
   await app.press("scratchpad-pick-http");
   app.onPick(() => [{
@@ -761,6 +771,16 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
 
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
 
+  // Verify Option B Sidebar Header: action icons fit strictly inside header bounds & search box sits on its own row below
+  const headerBox = app.layout("sidebar-collections-header")!;
+  const settingsBtnBox = app.layout("sidebar-project-settings-btn")!;
+  const createBtnBox = app.layout("sidebar-create-menu-btn")!;
+  const filterBox = app.layout("sidebar-filter-input")!;
+  expect(headerBox).not.toBeNull();
+  expect(settingsBtnBox.x + settingsBtnBox.width).toBeLessThanOrEqual(createBtnBox.x);
+  expect(createBtnBox.x + createBtnBox.width).toBeLessThanOrEqual(headerBox.x + headerBox.width);
+  expect(filterBox.y).toBeGreaterThanOrEqual(createBtnBox.y + createBtnBox.height);
+
   // 1. Open Project Settings tab via Sidebar button, verify sub-tabs, live YAML preview, and unsaved close guard
   await app.press("sidebar-project-settings-btn");
   await app.waitUntil(() => app.shows("project-settings-editor"), { timeout: 3000 });
@@ -812,6 +832,8 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
     await app.waitUntil(() => !app.shows(`id:folder-settings-btn-${tmpFolderPath}`), { timeout: 3000 });
   }
 
+  await app.press("sidebar-create-menu-btn");
+  await app.waitUntil(() => app.shows("new-folder-btn"), { timeout: 3000 });
   await app.press("new-folder-btn");
   await app.waitUntil(() => app.shows("new-folder-dialog"), { timeout: 3000 });
   await app.press("new-folder-parent-select");

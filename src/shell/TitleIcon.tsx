@@ -4,6 +4,10 @@ import { Canvas, colorScheme, Path2D } from "nsh";
 const paths = {
   chevron: "M6 9l6 6 6-6",
   folder: "M2 6a2 2 0 0 1 2-2h4.5a2 2 0 0 1 1.5.7l2 2.3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20",
+  folderPlus: "M2 6a2 2 0 0 1 2-2h4.5a2 2 0 0 1 1.5.7l2 2.3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM12 11v6M9 14h6",
+  layers: "m12 3 9 4.5-9 4.5-9-4.5ZM3 12l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5",
+  play: "M6 4l14 8-14 8V4Z",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2",
   reload: "M21 10a9 9 0 1 0-1.5 7M21 4v6h-6",
   search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5",
   key: "M10.3 10.2a6 6 0 1 1 3.5 3.5L11 16.5H8V20H5.5L4 21.5H2V18zM17 7h.1",

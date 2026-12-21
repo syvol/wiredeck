@@ -1,11 +1,12 @@
 //! Left Activity Bar + Multi-Protocol Asset Explorer (`<Tree>`),
 //! Shared Schemas (`schemas/*.schema.yaml`), Collection Runner (M7), and SQLite History (M8).
 
-import { Clipboard, computed, Scroll, Text, View } from "nsh";
-import { Button, Checkbox, Input, Tooltip, Tree, type TreeEntry, type TreeItem } from "nsh/base";
+import { Clipboard, colorScheme, computed, Scroll, signal, Text, View } from "nsh";
+import { Button, Checkbox, Input, Popover, Tooltip, Tree, type TreeEntry, type TreeItem } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { InteropApi, type EndpointDoc, type ProtocolKind } from "wiredeck-native";
-import { TitleIcon } from "./TitleIcon";
+import { formatKeystroke, resolveShortcut } from "../state/shortcuts";
+import { TitleIcon, type TitleIconName } from "./TitleIcon";
 import {
   activeEnvId,
   activeTab,
@@ -15,6 +16,7 @@ import {
   createScratchpadTab,
   deleteEndpointFromProject,
   deleteFolderFromProject,
+  globalSettings,
   historyEntries,
   isFolderSettingsTab,
   newEndpointDefaultFolder,
@@ -241,11 +243,13 @@ export function AppSidebar() {
     }
   };
 
-  const navItems: { id: SidebarSection; icon: string; label: string }[] = [
-    { id: "collections", icon: "📁", label: "接口" },
-    { id: "schemas", icon: "🧱", label: "模型" },
-    { id: "runner", icon: "🧪", label: "测试" },
-    { id: "history", icon: "🕒", label: "历史" },
+  const createMenuOpen = signal(false);
+
+  const navItems: { id: SidebarSection; icon: TitleIconName; label: string }[] = [
+    { id: "collections", icon: "folder", label: "接口" },
+    { id: "schemas", icon: "layers", label: "模型" },
+    { id: "runner", icon: "play", label: "测试" },
+    { id: "history", icon: "clock", label: "历史" },
   ];
 
   return (
@@ -259,11 +263,21 @@ export function AppSidebar() {
               onPress={() => sidebarSection.set(item().id)}
               class={
                 sidebarSection() === item().id
-                  ? "w-10 py-1.5 rounded-md bg-primary/15 border border-primary/40 items-center justify-center gap-0.5"
-                  : "w-10 py-1.5 rounded-md hover:bg-accent items-center justify-center gap-0.5"
+                  ? "w-10 py-1.5 rounded-md bg-primary/15 border border-primary/40 items-center justify-center gap-1"
+                  : "w-10 py-1.5 rounded-md hover:bg-accent items-center justify-center gap-1"
               }
             >
-              <Text class="text-sm">{item().icon}</Text>
+              <TitleIcon
+                name={item().icon}
+                size={15}
+                color={
+                  sidebarSection() === item().id
+                    ? colorScheme() === "dark"
+                      ? "#83abff"
+                      : "#2563eb"
+                    : undefined
+                }
+              />
               <Text
                 class={
                   sidebarSection() === item().id
@@ -283,10 +297,13 @@ export function AppSidebar() {
         {/* Collections Section */}
         <If when={sidebarSection() === "collections"}>
           <View class="flex-1 flex-col min-h-0 overflow-hidden">
-            <View class="p-2 border-b border-border gap-1.5">
-              <View class="flex-row items-center justify-between gap-1">
-                <View class="flex-row items-center gap-1 min-w-0">
-                  <Text class="text-xs font-semibold text-foreground line-clamp-1">接口集合</Text>
+            <View testID="sidebar-collections-header" class="p-2 border-b border-border gap-1.5">
+              {/* Row 1: Section Title + Compact Project Settings Icon & Unified `+ ▾` Create Menu */}
+              <View class="flex-row items-center justify-between gap-1.5 min-w-0">
+                <Text class="text-xs font-semibold text-foreground flex-1 min-w-0 line-clamp-1">
+                  接口集合
+                </Text>
+                <View class="flex-row items-center gap-1 shrink-0">
                   <If when={Boolean(project())}>
                     <Button
                       testID="sidebar-project-settings-btn"
@@ -297,44 +314,106 @@ export function AppSidebar() {
                         </Tooltip>
                       }
                       onPress={() => openProjectSettingsTab()}
-                      class="size-6 rounded hover:bg-accent items-center justify-center shrink-0"
+                      class="size-[26px] rounded-md bg-card hover:bg-accent border border-border items-center justify-center shrink-0"
                     >
-                      <TitleIcon name="sliders" size={13} />
+                      <TitleIcon name="sliders" size={14} />
                     </Button>
                   </If>
-                </View>
-                <View class="flex-row gap-1 shrink-0">
-                  <If when={Boolean(project())}>
+                  <Popover
+                    open={createMenuOpen()}
+                    onOpenChange={(e) => createMenuOpen.set(e.open)}
+                    placement="bottom"
+                    align="end"
+                    offset={6}
+                    popupClass="w-44 bg-popover border border-border rounded-lg shadow-xl p-1 gap-0.5"
+                    trigger={
+                      <View
+                        testID="sidebar-create-menu-btn"
+                        accessibilityLabel="新建接口、目录或速调"
+                        class="h-[26px] px-1.5 rounded-md bg-primary hover:bg-primary/90 flex-row items-center justify-center gap-0.5 shrink-0"
+                      >
+                        <TitleIcon name="plus" size={14} color="#ffffff" />
+                        <TitleIcon name="chevron" size={11} color="#ffffff" />
+                      </View>
+                    }
+                  >
                     <Button
-                      testID="new-folder-btn"
-                      onPress={() => openNewFolderModal("collections")}
-                      class="px-1.5 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
+                      testID="new-endpoint-btn"
+                      onPress={() => {
+                        createMenuOpen.set(false);
+                        if (project()) newEndpointModalOpen.set(true);
+                        else projectHubOpen.set(true);
+                      }}
+                      class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2"
                     >
-                      <Text class="text-[10px] text-secondary-foreground">+ 目录</Text>
+                      <TitleIcon
+                        name="plus"
+                        size={14}
+                        color={colorScheme() === "dark" ? "#83abff" : "#2563eb"}
+                      />
+                      <Text class="text-xs font-medium text-popover-foreground flex-1">
+                        新建接口
+                      </Text>
                     </Button>
-                  </If>
-                  <Button
-                    testID="new-scratchpad-btn"
-                    onPress={() => scratchpadModalOpen.set(true)}
-                    class="px-1.5 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
-                  >
-                    <Text class="text-[10px] text-secondary-foreground">⚡ 速调</Text>
-                  </Button>
-                  <Button
-                    testID="new-endpoint-btn"
-                    onPress={() => project() ? newEndpointModalOpen.set(true) : projectHubOpen.set(true)}
-                    class="px-1.5 py-0.5 rounded bg-primary"
-                  >
-                    <Text class="text-[10px] font-semibold text-primary-foreground">+ 新建</Text>
-                  </Button>
+                    <If when={Boolean(project())}>
+                      <Button
+                        testID="new-folder-btn"
+                        onPress={() => {
+                          createMenuOpen.set(false);
+                          openNewFolderModal("collections");
+                        }}
+                        class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2"
+                      >
+                        <TitleIcon name="folderPlus" size={14} />
+                        <Text class="text-xs font-medium text-popover-foreground flex-1">
+                          新建目录
+                        </Text>
+                      </Button>
+                      <View class="h-px bg-border/70 my-0.5 mx-1" />
+                    </If>
+                    <Button
+                      testID="new-scratchpad-btn"
+                      onPress={() => {
+                        createMenuOpen.set(false);
+                        scratchpadModalOpen.set(true);
+                      }}
+                      class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2"
+                    >
+                      <TitleIcon name="quick" size={14} />
+                      <Text class="text-xs font-medium text-popover-foreground flex-1">
+                        新建速调
+                      </Text>
+                      <Text class="text-[10px] font-mono text-muted-foreground shrink-0">
+                        {formatKeystroke(
+                          resolveShortcut(globalSettings().shortcuts, "newScratchpad"),
+                        )}
+                      </Text>
+                    </Button>
+                  </Popover>
                 </View>
               </View>
-              <Input
-                value={sidebarFilter()}
-                placeholder="筛选接口 / 协议 / 路径..."
-                onChange={(e) => sidebarFilter.set(e.value)}
-                class="h-7 px-2 text-xs bg-background text-foreground border border-border rounded"
-              />
+
+              {/* Row 2: Dedicated Full-Width Search Input */}
+              <View class="h-7 px-2 rounded-md bg-background border border-border focus-within:border-primary/60 flex-row items-center gap-1.5 min-w-0">
+                <TitleIcon name="search" size={13} />
+                <Input
+                  testID="sidebar-filter-input"
+                  value={sidebarFilter()}
+                  placeholder="筛选接口 / 协议 / 路径..."
+                  onChange={(e) => sidebarFilter.set(e.value)}
+                  class="flex-1 min-w-0 h-full text-xs bg-transparent text-foreground"
+                />
+                <If when={Boolean(sidebarFilter())}>
+                  <Button
+                    testID="sidebar-filter-clear-btn"
+                    accessibilityLabel="清空筛选"
+                    onPress={() => sidebarFilter.set("")}
+                    class="size-4 rounded hover:bg-accent items-center justify-center shrink-0"
+                  >
+                    <TitleIcon name="close" size={10} />
+                  </Button>
+                </If>
+              </View>
             </View>
 
             <If
