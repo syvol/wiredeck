@@ -10,7 +10,7 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::model::{HistoryEntry, ProtocolKind, RecentProject, WireFrame};
+use crate::model::{GlobalSettings, HistoryEntry, ProtocolKind, RecentProject, WireFrame};
 
 static GLOBAL_DB: OnceLock<Mutex<Storage>> = OnceLock::new();
 
@@ -62,6 +62,10 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Loads persisted global application settings (falling back to defaults).
+pub fn load_global_settings() -> GlobalSettings {
+    with_storage(|db| db.get_global_settings()).unwrap_or_default()
+}
 /// Accesses the shared process-wide SQLite store.
 pub fn with_storage<T>(f: impl FnOnce(&Storage) -> Result<T, String>) -> Result<T, String> {
     let lock = GLOBAL_DB.get_or_init(|| {
@@ -155,6 +159,12 @@ impl Storage {
                 dock_layout     TEXT NOT NULL DEFAULT '{}',
                 open_tabs       TEXT NOT NULL DEFAULT '[]',
                 window_bounds   TEXT NOT NULL DEFAULT '',
+                updated_at      INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                setting_key     TEXT PRIMARY KEY,
+                value_json      TEXT NOT NULL,
                 updated_at      INTEGER NOT NULL
             );
             ",
@@ -520,5 +530,41 @@ impl Storage {
             )
             .optional()
             .map_err(|e| e.to_string())
+    }
+
+    /// Loads persisted global settings from SQLite, returning defaults when absent.
+    pub fn get_global_settings(&self) -> Result<GlobalSettings, String> {
+        let raw = self
+            .conn
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE setting_key = 'global_settings'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        match raw {
+            Some(json) => serde_json::from_str::<GlobalSettings>(&json)
+                .map(GlobalSettings::normalized)
+                .map_err(|e| format!("Failed to parse global settings: {e}")),
+            None => Ok(GlobalSettings::default()),
+        }
+    }
+
+    /// Saves global settings to SQLite and returns the normalized copy.
+    pub fn save_global_settings(&self, settings: &GlobalSettings) -> Result<GlobalSettings, String> {
+        let normalized = settings.clone().normalized();
+        let json = serde_json::to_string(&normalized).map_err(|e| e.to_string())?;
+        self.conn
+            .execute(
+                "INSERT INTO app_settings (setting_key, value_json, updated_at)
+                 VALUES ('global_settings', ?1, ?2)
+                 ON CONFLICT(setting_key) DO UPDATE SET
+                   value_json = excluded.value_json,
+                   updated_at = excluded.updated_at",
+                params![json, now_ms()],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(normalized)
     }
 }

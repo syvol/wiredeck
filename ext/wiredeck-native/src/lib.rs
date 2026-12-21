@@ -21,8 +21,9 @@ use crate::{
     engine::session::StreamSession,
     model::{
         CollectionRunOptions, CollectionRunReport, EndpointDoc, EnvironmentDoc,
-        ExecuteRequestOptions, GrpcServiceInfo, HistoryEntry, KvParam, ProjectData, ProtocolKind,
-        RecentProject, SavedCase, SchemaDiagnostic, SchemaDoc, SpecDiffPreview, UnaryResult,
+        ExecuteRequestOptions, GlobalSettings, GrpcServiceInfo, HistoryEntry, KvParam, ProjectData,
+        ProtocolKind, RecentProject, SavedCase, SchemaDiagnostic, SchemaDoc, SpecDiffPreview,
+        UnaryResult,
     },
 };
 
@@ -332,6 +333,25 @@ impl WorkspaceApi {
             workspace::archive_scratchpad_endpoint(p, &folder_path, &slug, endpoint)?;
             workspace::load_project(p, Some(&env_id))
         }))
+    }
+
+    /// Loads persisted global application settings (proxy, i18n, theme, request defaults, certs, shortcuts).
+    pub fn get_global_settings() -> Result<GlobalSettings, JsError> {
+        storage::with_storage(|db| db.get_global_settings()).map_err(JsError::Error)
+    }
+
+    /// Saves global application settings to SQLite and returns the normalized copy.
+    pub fn save_global_settings(settings: GlobalSettings) -> Result<GlobalSettings, JsError> {
+        storage::with_storage(|db| db.save_global_settings(&settings)).map_err(JsError::Error)
+    }
+
+    /// Validates an X.509 PEM certificate (and optional private key PEM), returning parsed cert count.
+    pub fn validate_certificate_pem(
+        cert_pem: String,
+        key_pem: Option<String>,
+    ) -> Result<u32, JsError> {
+        engine::transport::validate_pem_bundle(&cert_pem, key_pem.as_deref())
+            .map_err(JsError::Error)
     }
 }
 
@@ -1631,6 +1651,189 @@ mod tests {
         .unwrap();
         assert_eq!(concurrent_rep.total, 2);
         assert_eq!(concurrent_rep.passed, 2);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn global_settings_persistence_certs_headers_redirects_and_proxy() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // 1. Isolated SQLite round-trip of GlobalSettings (never mutates GLOBAL_DB)
+        let root = temp_dir("settings");
+        let db = storage::Storage::open(&root.join("settings.db")).unwrap();
+        let mut custom = GlobalSettings::default();
+        custom.language = "en-US".to_owned();
+        custom.theme = "light".to_owned();
+        custom.font_scale = 1.1;
+        custom.proxy.mode = "http".to_owned();
+        custom.proxy.url = "http://127.0.0.1:7890".to_owned();
+        custom.proxy.bypass = "localhost".to_owned();
+        custom.request.follow_redirects = false;
+        custom.request.send_no_cache = true;
+        custom.request.default_user_agent = "WiredeckTest/9.9".to_owned();
+        custom.shortcuts.insert("openDiff".to_owned(), "mod+shift+d".to_owned());
+        db.save_global_settings(&custom).unwrap();
+        let reloaded = db.get_global_settings().unwrap();
+        assert_eq!(reloaded.language, "en-US");
+        assert_eq!(reloaded.theme, "light");
+        assert_eq!(reloaded.proxy.mode, "http");
+        assert!(!reloaded.request.follow_redirects);
+        assert!(reloaded.request.send_no_cache);
+        assert_eq!(
+            reloaded.shortcuts.get("openDiff").map(String::as_str),
+            Some("mod+shift+d")
+        );
+
+        // 2. PEM validation rejects invalid content
+        assert!(engine::transport::validate_pem_bundle("not-a-pem", None).is_err());
+
+        // 3. Loopback HTTP server checking redirects, User-Agent, and Cache-Control
+        let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = target_listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let svc = service_fn(|req: http::Request<hyper::body::Incoming>| async move {
+                        if req.uri().path() == "/redirect" {
+                            return Ok::<_, hyper::Error>(
+                                Response::builder()
+                                    .status(StatusCode::FOUND)
+                                    .header("Location", "/target")
+                                    .body(Full::new(Bytes::new()))
+                                    .unwrap(),
+                            );
+                        }
+                        let ua = req
+                            .headers()
+                            .get("user-agent")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned();
+                        let cc = req
+                            .headers()
+                            .get("cache-control")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned();
+                        let body = serde_json::json!({ "ua": ua, "cc": cc }).to_string();
+                        Ok::<_, hyper::Error>(
+                            Response::builder()
+                                .status(StatusCode::OK)
+                                .header("Content-Type", "application/json")
+                                .body(Full::new(Bytes::from(body)))
+                                .unwrap(),
+                        )
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(io, svc)
+                        .await;
+                });
+            }
+        });
+
+        // follow_redirects = false stays on 302
+        let mut no_redirect = GlobalSettings::default();
+        no_redirect.request.follow_redirects = false;
+        let ep_redirect = EndpointDoc {
+            kind: ProtocolKind::Http,
+            method: "GET".to_owned(),
+            path: format!("http://{target_addr}/redirect"),
+            ..EndpointDoc::default()
+        };
+        let res_302 = engine::http::execute_http_with_settings(
+            ExecuteRequestOptions {
+                endpoint: ep_redirect.clone(),
+                ..Default::default()
+            },
+            &no_redirect,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res_302.status_code, 302);
+
+        // follow_redirects = true follows to 200 and sends custom UA + Cache-Control: no-cache
+        let mut with_headers = GlobalSettings::default();
+        with_headers.request.follow_redirects = true;
+        with_headers.request.send_user_agent = true;
+        with_headers.request.default_user_agent = "WiredeckTest/9.9".to_owned();
+        with_headers.request.send_no_cache = true;
+        let res_200 = engine::http::execute_http_with_settings(
+            ExecuteRequestOptions {
+                endpoint: ep_redirect,
+                ..Default::default()
+            },
+            &with_headers,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res_200.status_code, 200);
+        let echoed: serde_json::Value = serde_json::from_str(&res_200.body).unwrap();
+        assert_eq!(echoed["ua"], "WiredeckTest/9.9");
+        assert_eq!(echoed["cc"], "no-cache");
+
+        // 4. Loopback HTTP CONNECT proxy verifies GlobalProxyConfig tunneling + Basic auth
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = proxy_hits.clone();
+        tokio::spawn(async move {
+            if let Ok((mut client, _)) = proxy_listener.accept().await {
+                let mut buf = [0u8; 1024];
+                if let Ok(n) = client.read(&mut buf).await {
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    if req.starts_with("CONNECT ")
+                        && req.contains("Proxy-Authorization: Basic ")
+                    {
+                        hits_clone.fetch_add(1, Ordering::SeqCst);
+                        let target_spec = req
+                            .lines()
+                            .next()
+                            .and_then(|l| l.split_whitespace().nth(1))
+                            .unwrap_or("");
+                        if let Ok(mut upstream) = tokio::net::TcpStream::connect(target_spec).await
+                        {
+                            let _ = client
+                                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                                .await;
+                            let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+                        }
+                    }
+                }
+            }
+        });
+
+        let mut proxied = GlobalSettings::default();
+        proxied.proxy.mode = "http".to_owned();
+        proxied.proxy.url = format!("http://{proxy_addr}");
+        proxied.proxy.auth_enabled = true;
+        proxied.proxy.username = "alice".to_owned();
+        proxied.proxy.password = "secret".to_owned();
+        proxied.proxy.bypass = String::new();
+        let res_proxied = engine::http::execute_http_with_settings(
+            ExecuteRequestOptions {
+                endpoint: EndpointDoc {
+                    kind: ProtocolKind::Http,
+                    method: "GET".to_owned(),
+                    path: format!("http://{target_addr}/target"),
+                    ..EndpointDoc::default()
+                },
+                ..Default::default()
+            },
+            &proxied,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res_proxied.status_code, 200);
+        assert_eq!(proxy_hits.load(Ordering::SeqCst), 1);
 
         let _ = std::fs::remove_dir_all(&root);
     }

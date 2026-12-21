@@ -316,6 +316,10 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
   while (safety-- > 0 && !app.shows("empty-close-project-btn")) {
     await app.press("close-active-tab-btn");
     await app.wait(40);
+    if (app.shows("discard-request-btn")) {
+      await app.press("discard-request-btn");
+      await app.wait(40);
+    }
   }
   await app.waitUntil(() => app.shows("empty-close-project-btn"), { timeout: 3000 });
 
@@ -379,6 +383,7 @@ test("keeps management icons before their selectors, search centered and home em
   await app.press("switch-scratchpads");
   expect(app.shows("ws-connect-btn")).toBe(true);
   await app.press("close-active-tab-btn");
+  await app.press("discard-request-btn");
   expect(app.shows("home-page")).toBe(true);
 });
 
@@ -616,4 +621,132 @@ test("shared models open once per tab, preserve edits and guard unsaved changes"
   await app.press("close-active-tab-btn");
   await app.press("discard-schema-btn");
   expect(app.shows("send-http-btn")).toBe(true);
+});
+
+test("guards unsaved endpoint tabs, selects environment proxy via dropdown, and applies global settings", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+  });
+
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  const orderTabId = "id:workbench-tab-tab:collections/order/create_order.http.yaml";
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  await app.waitUntil(() => app.shows("http-path-input"), { timeout: 3000 });
+  // Ensure clean starting state regardless of prior persisted SQLite drafts in demo-project
+  if (app.shows("text:重置草稿")) {
+    await app.press("text:重置草稿");
+    await app.waitUntil(() => !app.shows("text:重置草稿"), { timeout: 3000 });
+  }
+
+  // 1. Clean saved endpoint closes directly without prompt
+  await app.press("close-active-tab-btn");
+  await app.waitUntil(() => !app.shows(orderTabId), { timeout: 3000 });
+  expect(app.shows("close-confirm-dialog")).toBe(false);
+
+  // Re-open endpoint, edit path (creating unsaved draft), verify close prompt + Cancel + Discard clears draft
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  await app.waitUntil(() => app.shows("http-path-input"), { timeout: 3000 });
+  await app.type("http-path-input", "/unsaved-check");
+  await app.waitUntil(() => app.texts().join("\n").includes("unsaved-check"), { timeout: 3000 });
+
+  await app.press("close-active-tab-btn");
+  await app.waitUntil(() => app.shows("discard-request-btn"), { timeout: 3000 });
+  expect(app.shows("save-close-request-btn")).toBe(true);
+
+  // Cancel keeps the tab and unsaved edit intact
+  await app.press("close-confirm-cancel-btn");
+  await app.waitUntil(() => !app.shows("close-confirm-dialog"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("unsaved-check");
+
+  // Discard & Close wipes SQLite working draft and closes the tab
+  await app.press("close-active-tab-btn");
+  await app.waitUntil(() => app.shows("discard-request-btn"), { timeout: 3000 });
+  await app.press("discard-request-btn");
+  await app.waitUntil(() => !app.shows(orderTabId), { timeout: 3000 });
+
+  // Re-opening must reflect clean YAML without discarded draft
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  await app.waitUntil(() => app.shows("http-path-input"), { timeout: 3000 });
+  expect(app.texts().join("\n")).not.toContain("unsaved-check");
+
+  // 2. Environment Proxy is now an AppSelect dropdown with conditional URL input & jump to Global Proxy
+  await app.press("env-manager-btn");
+  await app.waitUntil(() => app.shows("env-proxy-select"), { timeout: 3000 });
+  expect(app.shows("env-proxy-url-input")).toBe(false);
+
+  await app.press("env-proxy-select");
+  await app.waitUntil(() => app.shows("text:自定义 HTTP 代理"), { timeout: 3000 });
+  expect(app.shows("text:跟随全局代理设置")).toBe(true);
+  expect(app.shows("text:跟随系统代理")).toBe(true);
+  expect(app.shows("text:自定义 SOCKS5 代理")).toBe(true);
+  await app.press("text:自定义 HTTP 代理");
+  await app.waitUntil(() => app.shows("env-proxy-url-input"), { timeout: 3000 });
+
+  await app.press("env-proxy-select");
+  await app.waitUntil(() => app.shows("text:跟随全局代理设置"), { timeout: 3000 });
+  await app.press("text:跟随全局代理设置");
+  await app.waitUntil(() => app.shows("env-open-global-proxy-btn"), { timeout: 3000 });
+  expect(app.shows("env-proxy-url-input")).toBe(false);
+
+  // Jump straight from Environment Proxy -> Global Settings Dialog
+  await app.press("env-open-global-proxy-btn");
+  await app.waitUntil(() => app.shows("settings-dialog"), { timeout: 3000 });
+  const settingsBox = app.layout("settings-dialog")!;
+  expect(settingsBox).not.toBeNull();
+  expect(Math.abs(settingsBox.x + settingsBox.width / 2 - 640)).toBeLessThan(12);
+
+  // 3. Exercise all 6 Global Settings sections
+  // 3a. Proxy section
+  await app.press("settings-proxy-mode-select");
+  await app.waitUntil(() => app.shows("text:HTTP / HTTPS 代理"), { timeout: 3000 });
+  await app.press("text:HTTP / HTTPS 代理");
+  await app.waitUntil(() => app.shows("settings-proxy-url-input"), { timeout: 3000 });
+  await app.press("settings-proxy-auth-checkbox");
+  await app.waitUntil(() => app.shows("settings-proxy-user-input"), { timeout: 3000 });
+
+  // 3b. General Request section
+  await app.press("settings-nav-general");
+  await app.waitUntil(() => app.shows("settings-timeout-input"), { timeout: 3000 });
+  expect(app.shows("settings-follow-redirects-checkbox")).toBe(true);
+  expect(app.shows("settings-verify-ssl-checkbox")).toBe(true);
+  expect(app.shows("settings-nocache-checkbox")).toBe(true);
+
+  // 3c. Certificate Management section (validates PEM before adding)
+  await app.press("settings-nav-certificates");
+  await app.waitUntil(() => app.shows("settings-add-ca-btn"), { timeout: 3000 });
+  await app.press("settings-add-ca-btn");
+  await app.waitUntil(() => app.shows("settings-ca-pem-input"), { timeout: 3000 });
+  await app.type("settings-ca-pem-input", "invalid-pem-block");
+  await app.press("settings-ca-submit-btn");
+  await app.waitUntil(() => app.shows("settings-cert-error"), { timeout: 3000 });
+
+  // 3d. Appearance section
+  await app.press("settings-nav-appearance");
+  await app.waitUntil(() => app.shows("settings-theme-light"), { timeout: 3000 });
+  await app.press("settings-theme-light");
+  await app.press("settings-theme-dark");
+
+  // 3e. Language / i18n section (live switch to English and back)
+  await app.press("settings-nav-i18n");
+  await app.waitUntil(() => app.shows("settings-lang-en-US"), { timeout: 3000 });
+  await app.press("settings-lang-en-US");
+  await app.waitUntil(() => app.texts().includes("Global Settings"), { timeout: 3000 });
+  expect(app.texts()).toContain("Appearance");
+  await app.press("settings-lang-zh-CN");
+  await app.waitUntil(() => app.texts().includes("全局设置"), { timeout: 3000 });
+
+  // 3f. Keyboard Shortcuts section
+  await app.press("settings-nav-shortcuts");
+  await app.waitUntil(() => app.shows("shortcut-input-openDiff"), { timeout: 3000 });
+  await app.clear("shortcut-input-openDiff");
+  await app.type("shortcut-input-openDiff", "mod+shift+d");
+  await app.waitUntil(() => app.shows("shortcut-reset-openDiff"), { timeout: 3000 });
+
+  // Reset all settings back to clean defaults so persisted SQLite stays deterministic
+  await app.press("settings-reset-all-btn");
+  await app.waitUntil(() => !app.shows("shortcut-reset-openDiff"), { timeout: 3000 });
+  await app.press("settings-close-btn");
+  await app.waitUntil(() => !app.shows("settings-dialog"), { timeout: 3000 });
 });

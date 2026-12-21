@@ -1,17 +1,20 @@
 import { colorScheme, computed, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Button, Dialog, TitleBar, Tooltip } from "nsh/base";
 import { titleBar } from "nsh/desktop";
+import { tr } from "../i18n";
+import { formatKeystroke, resolveShortcut } from "../state/shortcuts";
 import {
   activeEnvId,
   activeEnvironment,
-  appAppearance,
   checkExternalProjectChanges,
   commandOpen,
   envModalOpen,
+  globalSettings,
   hasScratchpads,
   importModalOpen,
   importModalTab,
   isHome,
+  openGlobalSettings,
   openProjectHub,
   openProjects,
   project,
@@ -96,27 +99,31 @@ export function AppTitleBar() {
   const searchWidth = computed(() => Math.min(408, Math.max(228, windowSize().width - 728)));
   const leftWidth = computed(() => (windowSize().width - searchWidth()) / 2 - titleBar().left);
   const compact = computed(() => windowSize().width <= 1080);
-  const projectLabel = computed(() => project()?.name || (isHome() ? "首页" : "速调请求"));
-  const envLabel = computed(() => activeEnvironment()?.name || activeEnvId() || "无环境");
+  const projectLabel = computed(() =>
+    project()?.name || (isHome() ? tr("首页", "Home") : tr("速调请求", "Scratchpad")),
+  );
+  const envLabel = computed(() =>
+    activeEnvironment()?.name || activeEnvId() || tr("无环境", "No Env"),
+  );
   const envInk = computed(() => environmentInk(activeEnvironment()?.color ?? ""));
   const production = computed(() => /^(prod|production)$/i.test(activeEnvId()));
 
   return (
     <TitleBar class="h-11 bg-[#f8f9fb] dark:bg-[#111925] border-b border-border/60 items-center">
       <View class="flex-row items-center pl-2 pr-2 min-w-0 shrink-0" style={{ width: leftWidth() }}>
-        <ToolButton id="home-btn" icon="brand" label="返回首页" onPress={showHome} />
+        <ToolButton id="home-btn" icon="brand" label={tr("返回首页", "Home")} onPress={showHome} />
         <View class="h-[15px] w-px shrink-0 bg-[#d7dde6] dark:bg-[#344153]" style={{ marginHorizontal: compact() ? 6 : 10 }} />
         <View class="flex-row items-center min-w-0 shrink pl-0.5 rounded-lg hover:bg-accent/40">
           <ToolButton
             id="project-hub-btn"
             icon="folder"
             tint={colorScheme() === "dark" ? "#83abff" : "#2563eb"}
-            label="项目管理"
+            label={tr("项目管理", "Projects")}
             onPress={openHub}
           />
           <Button
             testID="project-switcher"
-            accessibilityLabel={`切换项目，${projectLabel()}`}
+            accessibilityLabel={`${tr("切换项目", "Switch project")}，${projectLabel()}`}
             hasPopup={true}
             expanded={menu() === "projects"}
             selected={menu() === "projects"}
@@ -133,7 +140,7 @@ export function AppTitleBar() {
           <ToolButton
             id="reload-project-btn"
             icon="reload"
-            label="重新加载项目"
+            label={tr("重新加载项目", "Reload Project")}
             onPress={() => void checkExternalProjectChanges(true)}
           />
         </If>
@@ -141,7 +148,7 @@ export function AppTitleBar() {
 
       <Button
         testID="command-palette-trigger"
-        accessibilityLabel="全局搜索与命令面板"
+        accessibilityLabel={tr("全局搜索与命令面板", "Search & Command Palette")}
         onPress={() => commandOpen.set(true)}
         style={{ width: searchWidth() }}
         class="h-7 pl-[9px] pr-1.5 flex-row items-center gap-2 rounded-[7px] bg-[#eef1f5] dark:bg-[#0a111d] border border-[#e5eaf0] dark:border-[#27374c] hover:border-primary/60 focus-visible:border-primary shrink-0"
@@ -149,12 +156,14 @@ export function AppTitleBar() {
         <TitleIcon name="search" size={14} />
         <Text class="text-xs text-muted-foreground flex-1 min-w-0 line-clamp-1">
           {!project()
-            ? "搜索项目、粘贴 cURL 或运行命令…"
+            ? tr("搜索项目、粘贴 cURL 或运行命令…", "Search projects, paste cURL, or run commands…")
             : searchWidth() >= 348
-              ? "搜索接口、切换环境、粘贴 cURL 或调用 MCP..."
-              : "搜索接口、项目或运行命令…"}
+              ? tr("搜索接口、切换环境、粘贴 cURL 或调用 MCP...", "Search endpoints, switch env, paste cURL, or call MCP...")
+              : tr("搜索接口、项目或运行命令…", "Search endpoints, projects, or commands…")}
         </Text>
-        <Text class="px-1 text-[11px] text-muted-foreground font-medium shrink-0">⌘K</Text>
+        <Text class="px-1 text-[11px] text-muted-foreground font-medium shrink-0">
+          {formatKeystroke(resolveShortcut(globalSettings().shortcuts, "commandPalette"))}
+        </Text>
       </Button>
 
       <View class="flex-row flex-1 min-w-0 items-center justify-end gap-1 pl-2.5 pr-3">
@@ -165,7 +174,7 @@ export function AppTitleBar() {
             class="h-7 px-2 flex-row gap-1.5 rounded-md items-center hover:bg-accent focus-visible:bg-accent"
           >
             <TitleIcon name="quick" size={15} />
-            <Text class="text-xs font-medium text-foreground">速调请求</Text>
+            <Text class="text-xs font-medium text-foreground">{tr("速调请求", "Scratchpad")}</Text>
           </Button>
         }>
           <View class="flex-row items-center min-w-0 shrink pl-0.5 rounded-lg hover:bg-accent/40">
@@ -173,12 +182,12 @@ export function AppTitleBar() {
               id="env-manager-btn"
               icon="key"
               tint={envInk()}
-              label="环境与密钥"
+              label={tr("环境与密钥", "Environments & Secrets")}
               onPress={() => envModalOpen.set(true)}
             />
             <Button
               testID="env-switcher"
-              accessibilityLabel={`切换环境，${envLabel()}`}
+              accessibilityLabel={`${tr("切换环境", "Switch environment")}，${envLabel()}`}
               hasPopup={true}
               expanded={menu() === "environments"}
               selected={menu() === "environments"}
@@ -199,7 +208,7 @@ export function AppTitleBar() {
         <ToolButton
           id="import-btn"
           icon="transfer"
-          label={project() ? "导入 / 导出" : "导入 cURL"}
+          label={project() ? tr("导入 / 导出", "Import / Export") : tr("导入 cURL", "Import cURL")}
           onPress={() => {
             importModalTab.set("curl");
             importModalOpen.set(true);
@@ -207,9 +216,15 @@ export function AppTitleBar() {
         />
         <ToolButton
           id="theme-toggle-btn"
-          icon={appAppearance() === "dark" ? "sun" : "moon"}
-          label={appAppearance() === "dark" ? "切换浅色主题" : "切换深色主题"}
+          icon={colorScheme() === "dark" ? "sun" : "moon"}
+          label={colorScheme() === "dark" ? tr("切换浅色主题", "Switch to Light") : tr("切换深色主题", "Switch to Dark")}
           onPress={toggleTheme}
+        />
+        <ToolButton
+          id="settings-btn"
+          icon="settings"
+          label={tr("全局设置", "Global Settings")}
+          onPress={() => openGlobalSettings("proxy")}
         />
       </View>
 
@@ -308,7 +323,7 @@ export function AppTitleBar() {
         onOpenChange={(e) => { if (!e.open) close(); }}
         backdropClass="bg-transparent"
         class="w-full h-full items-end justify-start"
-        style={{ pointerEvents: "box-none", paddingTop: 42, paddingRight: titleBar().right + 95 }}
+        style={{ pointerEvents: "box-none", paddingTop: 42, paddingRight: titleBar().right + 127 }}
       >
         <View
           testID="env-switcher-popover"

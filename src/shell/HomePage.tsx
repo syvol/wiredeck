@@ -14,6 +14,7 @@ import {
 } from "nsh";
 import { Button, Tooltip } from "nsh/base";
 import type { ProtocolKind } from "wiredeck-native";
+import { tr } from "../i18n";
 import {
   createScratchpadTab,
   hasScratchpads,
@@ -165,7 +166,7 @@ export function HomePage() {
                     size={14}
                     color={colorScheme() === "dark" ? "#83abff" : "#2563eb"}
                   />
-                  <Text class="text-xs font-medium text-foreground">打开</Text>
+                  <Text class="text-xs font-medium text-foreground">{tr("打开", "Open")}</Text>
                 </Button>
 
                 <Button
@@ -175,7 +176,7 @@ export function HomePage() {
                   class="h-8 px-3 rounded-lg bg-card hover:bg-accent focus-visible:bg-accent border border-border flex-row items-center gap-1.5"
                 >
                   <TitleIcon name="plus" size={14} />
-                  <Text class="text-xs font-medium text-foreground">新建</Text>
+                  <Text class="text-xs font-medium text-foreground">{tr("新建", "New")}</Text>
                 </Button>
 
                 <Button
@@ -188,7 +189,7 @@ export function HomePage() {
                   class="h-8 px-3 rounded-lg bg-card hover:bg-accent focus-visible:bg-accent border border-border flex-row items-center gap-1.5"
                 >
                   <TitleIcon name="transfer" size={14} />
-                  <Text class="text-xs font-medium text-foreground">导入</Text>
+                  <Text class="text-xs font-medium text-foreground">{tr("导入", "Import")}</Text>
                 </Button>
               </View>
 
@@ -271,7 +272,7 @@ export function HomePage() {
                           placement="top"
                           class="bg-popover border border-border px-2 py-1 rounded-md shadow-md"
                         >
-                          <Text class="text-xs text-popover-foreground">关闭项目</Text>
+                          <Text class="text-xs text-popover-foreground">{tr("关闭项目", "Close Project")}</Text>
                         </Tooltip>
                       }
                       onPress={() => requestCloseProject(item().rootPath)}

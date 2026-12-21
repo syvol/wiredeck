@@ -14,10 +14,13 @@ import {
   NewScratchpadModal,
 } from "./src/modals/ImportCodegenModal";
 import { ProjectHubModal } from "./src/modals/ProjectHubModal";
+import { SettingsModal } from "./src/modals/SettingsModal";
+import { tr } from "./src/i18n";
 import { BottomDrawer } from "./src/shell/BottomDrawer";
 import { HomePage } from "./src/shell/HomePage";
 import { AppSidebar } from "./src/shell/Sidebar";
 import { AppTitleBar } from "./src/shell/TitleBar";
+import { resolveShortcut, type ShortcutActionId } from "./src/state/shortcuts";
 import {
   activeTab,
   activeWorkbenchTab,
@@ -29,11 +32,13 @@ import {
   commandOpen,
   envModalOpen,
   executeActiveAction,
+  globalSettings,
   handleProgressiveClose,
   importModalOpen,
   importModalTab,
   isHome,
   newEndpointModalOpen,
+  openGlobalSettings,
   openProjectHub,
   openResponseDiffWithHistory,
   openSpecSyncPreview,
@@ -41,6 +46,7 @@ import {
   saveActiveTab,
   scratchpadModalOpen,
   setTabMode,
+  settingsModalOpen,
   showHome,
   toggleSplitRightTab,
   toggleTheme,
@@ -90,15 +96,21 @@ function WiredeckApp() {
   setColorScheme(appAppearance());
   void bootstrapWorkspace();
 
-  // Register Native Desktop Application Menu Bar
+  // Register Native Desktop Application Menu Bar (tracks live shortcuts & language)
   effect(() => {
+    const sc = (id: ShortcutActionId) => resolveShortcut(globalSettings().shortcuts, id);
     Menu.setApplicationMenu([
       {
         label: "Wiredeck",
         submenu: [
           { role: "about" },
           { type: "separator" },
-          { label: "切换深浅主题", onSelect: toggleTheme },
+          {
+            label: tr("全局设置…", "Settings…"),
+            shortcut: sc("openSettings"),
+            onSelect: () => openGlobalSettings("proxy"),
+          },
+          { label: tr("切换深浅主题", "Toggle Theme"), onSelect: toggleTheme },
           { type: "separator" },
           { role: "quit" },
         ],
@@ -107,33 +119,35 @@ function WiredeckApp() {
         label: "File",
         submenu: [
           {
-            label: "新建速调请求 (Scratchpad)...",
-            shortcut: "mod+n",
+            label: tr("新建速调请求 (Scratchpad)...", "New Scratchpad Request..."),
+            shortcut: sc("newScratchpad"),
             onSelect: () => scratchpadModalOpen.set(true),
           },
           {
-            label: "新建项目接口 (YAML)",
-            shortcut: "mod+shift+n",
+            label: tr("新建项目接口 (YAML)", "New Endpoint (YAML)"),
+            shortcut: sc("newEndpoint"),
             onSelect: () => project() ? newEndpointModalOpen.set(true) : openProjectHub("open"),
           },
           {
             label: activeWorkbenchTab()
-              ? "关闭当前标签页"
+              ? tr("关闭当前标签页", "Close Current Tab")
               : project()
-                ? "关闭当前项目..."
-                : "退出 Wiredeck...",
-            shortcut: "mod+w",
+                ? tr("关闭当前项目...", "Close Project...")
+                : tr("退出 Wiredeck...", "Quit Wiredeck..."),
+            shortcut: sc("progressiveClose"),
             onSelect: () => handleProgressiveClose(),
           },
           { type: "separator" },
           {
-            label: activeWorkbenchTab() && !activeTab() ? "保存数据模型" : "保存当前调试用例",
-            shortcut: "mod+s",
+            label: activeWorkbenchTab() && !activeTab()
+              ? tr("保存数据模型", "Save Schema")
+              : tr("保存当前调试用例", "Save Current Case"),
+            shortcut: sc("saveActive"),
             onSelect: saveActiveTab,
           },
           {
-            label: "同步至接口文档 Spec",
-            shortcut: "mod+shift+s",
+            label: tr("同步至接口文档 Spec", "Sync to Spec YAML"),
+            shortcut: sc("syncSpec"),
             onSelect: () => {
               const cur = activeTab();
               if (cur) openSpecSyncPreview(cur.id);
@@ -141,25 +155,27 @@ function WiredeckApp() {
           },
           { type: "separator" },
           {
-            label: "打开 / 新建本地项目...",
+            label: tr("打开 / 新建本地项目...", "Open / Create Project..."),
             onSelect: () => openProjectHub("open"),
           },
           {
-            label: "重新扫描磁盘 YAML (Git 同步)",
+            label: tr("重新扫描磁盘 YAML (Git 同步)", "Reload Disk YAML"),
             disabled: !project(),
-            shortcut: "mod+shift+r",
+            shortcut: sc("reloadProject"),
             onSelect: () => void checkExternalProjectChanges(true),
           },
           { type: "separator" },
           {
-            label: project() ? "导入 cURL / OpenAPI / Postman / Apifox / MCP" : "导入 cURL",
+            label: project()
+              ? tr("导入 cURL / OpenAPI / Postman / Apifox / MCP", "Import cURL / OpenAPI / Postman / Apifox / MCP")
+              : tr("导入 cURL", "Import cURL"),
             onSelect: () => {
               importModalTab.set("curl");
               importModalOpen.set(true);
             },
           },
           {
-            label: "导出文档 (Markdown / OpenAPI 3.1 / HTML)",
+            label: tr("导出文档 (Markdown / OpenAPI 3.1 / HTML)", "Export Docs (Markdown / OpenAPI 3.1 / HTML)"),
             disabled: !project(),
             onSelect: () => {
               importModalTab.set("export");
@@ -183,35 +199,35 @@ function WiredeckApp() {
       {
         label: "View",
         submenu: [
-          { label: "返回首页", disabled: isHome(), onSelect: showHome },
+          { label: tr("返回首页", "Home"), disabled: isHome(), onSelect: showHome },
           { type: "separator" },
           {
-            label: "🔀 融合模式",
-            shortcut: "mod+1",
+            label: tr("🔀 融合模式", "Blended Mode"),
+            shortcut: sc("modeBlended"),
             onSelect: () => {
               const cur = activeTab();
               if (cur) setTabMode(cur.id, "blended");
             },
           },
           {
-            label: "◫ 分屏对照模式",
-            shortcut: "mod+2",
+            label: tr("◫ 分屏对照模式", "Split Mode"),
+            shortcut: sc("modeSplit"),
             onSelect: () => {
               const cur = activeTab();
               if (cur) setTabMode(cur.id, "split");
             },
           },
           {
-            label: "⚡ 纯调试模式",
-            shortcut: "mod+3",
+            label: tr("⚡ 纯调试模式", "Pure Debug Mode"),
+            shortcut: sc("modeDebug"),
             onSelect: () => {
               const cur = activeTab();
               if (cur) setTabMode(cur.id, "debug");
             },
           },
           {
-            label: "📖 纯文档模式",
-            shortcut: "mod+4",
+            label: tr("📖 纯文档模式", "Pure Doc Mode"),
+            shortcut: sc("modeDoc"),
             onSelect: () => {
               const cur = activeTab();
               if (cur) setTabMode(cur.id, "doc");
@@ -219,14 +235,14 @@ function WiredeckApp() {
           },
           { type: "separator" },
           {
-            label: "命令面板",
-            shortcut: "mod+k",
+            label: tr("命令面板", "Command Palette"),
+            shortcut: sc("commandPalette"),
             onSelect: () => commandOpen.update((v) => !v),
           },
           {
-            label: "展开 / 收起底部控制台",
+            label: tr("展开 / 收起底部控制台", "Toggle Bottom Console"),
             disabled: isHome(),
-            shortcut: "mod+j",
+            shortcut: sc("toggleDrawer"),
             onSelect: () => bottomDrawerOpen.update((v) => !v),
           },
         ],
@@ -234,42 +250,88 @@ function WiredeckApp() {
     ]);
   });
 
-  // Bind Global Desktop Keyboard Shortcuts
-  keymap.bind({
-    "mod+k": () => commandOpen.update((v) => !v),
-    "mod+enter": () => {
-      const cur = activeTab();
-      if (cur) void executeActiveAction(cur.id);
-    },
-    "mod+1": () => {
-      const cur = activeTab();
-      if (cur) setTabMode(cur.id, "blended");
-    },
-    "mod+2": () => {
-      const cur = activeTab();
-      if (cur) setTabMode(cur.id, "split");
-    },
-    "mod+3": () => {
-      const cur = activeTab();
-      if (cur) setTabMode(cur.id, "debug");
-    },
-    "mod+4": () => {
-      const cur = activeTab();
-      if (cur) setTabMode(cur.id, "doc");
-    },
-    "mod+s": saveActiveTab,
-    "mod+shift+s": () => {
-      const cur = activeTab();
-      if (cur) openSpecSyncPreview(cur.id);
-    },
-    "mod+n": () => scratchpadModalOpen.set(true),
-    "mod+w": () => handleProgressiveClose(),
-    "mod+shift+n": () => project() ? newEndpointModalOpen.set(true) : openProjectHub("open"),
-    "mod+e": () => project() ? envModalOpen.update((v) => !v) : openProjectHub("open"),
-    "mod+d": () => openResponseDiffWithHistory(),
-    "mod+shift+r": () => void checkExternalProjectChanges(true),
-    "mod+j": () => { if (!isHome()) bottomDrawerOpen.update((v) => !v); },
-    "mod+\\": () => toggleSplitRightTab(),
+  // Bind Global Desktop Keyboard Shortcuts dynamically from GlobalSettings
+  effect(() => {
+    const shortcuts = globalSettings().shortcuts;
+    const handlers: [ShortcutActionId, () => void][] = [
+      ["commandPalette", () => commandOpen.update((v) => !v)],
+      ["openSettings", () => settingsModalOpen.update((v) => !v)],
+      [
+        "sendRequest",
+        () => {
+          const cur = activeTab();
+          if (cur) void executeActiveAction(cur.id);
+        },
+      ],
+      [
+        "modeBlended",
+        () => {
+          const cur = activeTab();
+          if (cur) setTabMode(cur.id, "blended");
+        },
+      ],
+      [
+        "modeSplit",
+        () => {
+          const cur = activeTab();
+          if (cur) setTabMode(cur.id, "split");
+        },
+      ],
+      [
+        "modeDebug",
+        () => {
+          const cur = activeTab();
+          if (cur) setTabMode(cur.id, "debug");
+        },
+      ],
+      [
+        "modeDoc",
+        () => {
+          const cur = activeTab();
+          if (cur) setTabMode(cur.id, "doc");
+        },
+      ],
+      ["saveActive", saveActiveTab],
+      [
+        "syncSpec",
+        () => {
+          const cur = activeTab();
+          if (cur) openSpecSyncPreview(cur.id);
+        },
+      ],
+      ["newScratchpad", () => scratchpadModalOpen.set(true)],
+      ["progressiveClose", () => handleProgressiveClose()],
+      [
+        "newEndpoint",
+        () => (project() ? newEndpointModalOpen.set(true) : openProjectHub("open")),
+      ],
+      [
+        "openEnvManager",
+        () => (project() ? envModalOpen.update((v) => !v) : openProjectHub("open")),
+      ],
+      ["openDiff", () => openResponseDiffWithHistory()],
+      ["reloadProject", () => void checkExternalProjectChanges(true)],
+      [
+        "toggleDrawer",
+        () => {
+          if (!isHome()) bottomDrawerOpen.update((v) => !v);
+        },
+      ],
+      ["toggleSplitTab", () => toggleSplitRightTab()],
+    ];
+
+    const unbinders: (() => void)[] = [];
+    for (const [id, fn] of handlers) {
+      const stroke = resolveShortcut(shortcuts, id);
+      try {
+        unbinders.push(keymap.bind(stroke, fn));
+      } catch {
+        // Ignore invalid or OS-reserved bindings safely.
+      }
+    }
+    return () => {
+      for (const unbind of unbinders) unbind();
+    };
   });
 
   return (
@@ -284,6 +346,7 @@ function WiredeckApp() {
 
       <DiffModal />
       <NewScratchpadModal />
+      <SettingsModal />
       <CloseConfirmModal />
 
       {/* Floating Toast Stack (anchored bottom-right above status bar, never at origin) */}

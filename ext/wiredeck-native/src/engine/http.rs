@@ -16,33 +16,58 @@ use serde_json::Value;
 use url::Url;
 
 use crate::{
-    engine::transport::connect_timed,
+    engine::transport::{connect_timed_with_settings, resolve_effective_network},
     env::{
         find_env, resolve_effective_headers_and_auth, resolve_endpoint_url,
         resolve_variables,
     },
     model::{
-        EnvNetworkConfig, ExecuteRequestOptions, HistoryEntry, KvParam, ProjectData, ProtocolKind,
-        TimingWaterfall, UnaryResult,
+        EnvNetworkConfig, ExecuteRequestOptions, GlobalSettings, HistoryEntry, KvParam,
+        ProjectData, ProtocolKind, TimingWaterfall, UnaryResult,
     },
     pipeline, schema, storage, workspace,
 };
 
-/// Executes a single HTTP/REST/GraphQL request with up to 5 redirects.
+/// Executes a single HTTP/REST/GraphQL request using persisted global settings.
 pub async fn execute_http(opts: ExecuteRequestOptions) -> Result<UnaryResult, String> {
+    let settings = storage::load_global_settings();
+    execute_http_with_settings(opts, &settings).await
+}
+
+/// Executes a single HTTP/REST/GraphQL request with explicit `GlobalSettings`.
+pub async fn execute_http_with_settings(
+    opts: ExecuteRequestOptions,
+    settings: &GlobalSettings,
+) -> Result<UnaryResult, String> {
     let project = load_or_default_project(&opts);
     let (vars, _) = resolve_variables(&project, &opts.env_id, &opts.extra_vars);
-    let network = find_env(&project, &opts.env_id)
-        .map(|e| e.network.clone())
-        .unwrap_or_else(|| EnvNetworkConfig {
-            proxy: "direct".to_owned(),
-            insecure_tls: false,
-            timeout_ms: 30_000,
-        });
+    let network = resolve_effective_network(
+        find_env(&project, &opts.env_id).map(|e| &e.network),
+        settings,
+        30_000,
+    );
 
     let mut url_str = resolve_endpoint_url(&opts.endpoint, &project, &opts.env_id, &vars);
     let (mut req_headers, extra_query) =
         resolve_effective_headers_and_auth(&opts.endpoint, &project, &vars);
+    if settings.request.send_user_agent
+        && !settings.request.default_user_agent.trim().is_empty()
+        && !req_headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+    {
+        req_headers.push((
+            "User-Agent".to_owned(),
+            settings.request.default_user_agent.trim().to_owned(),
+        ));
+    }
+    if settings.request.send_no_cache
+        && !req_headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("cache-control"))
+    {
+        req_headers.push(("Cache-Control".to_owned(), "no-cache".to_owned()));
+    }
     if !extra_query.is_empty() {
         let sep = if url_str.contains('?') { '&' } else { '?' };
         let joined: Vec<String> = extra_query
@@ -64,18 +89,25 @@ pub async fn execute_http(opts: ExecuteRequestOptions) -> Result<UnaryResult, St
     let mut current_body = body.clone();
     let mut final_resp = None;
 
-    for hop in 0..=5 {
+    let max_hops = if settings.request.follow_redirects {
+        settings.request.max_redirects.min(20)
+    } else {
+        0
+    };
+
+    for hop in 0..=max_hops {
         let hop_res = send_single_http_hop(
             &current_method,
             &current_url,
             &req_headers,
             current_body.clone(),
             &network,
+            settings,
         )
         .await?;
 
         let is_redirect = matches!(hop_res.status_code, 301 | 302 | 303 | 307 | 308);
-        if is_redirect && hop < 5 {
+        if is_redirect && hop < max_hops {
             if let Some(loc) = hop_res
                 .headers
                 .iter()
@@ -211,6 +243,7 @@ async fn send_single_http_hop(
     req_headers: &[(String, String)],
     body_bytes: Bytes,
     network: &EnvNetworkConfig,
+    settings: &GlobalSettings,
 ) -> Result<UnaryResult, String> {
     let parsed = Url::parse(url_str).map_err(|e| format!("Invalid URL `{url_str}`: {e}"))?;
     let scheme = parsed.scheme();
@@ -230,7 +263,7 @@ async fn send_single_http_hop(
         Vec::new()
     };
 
-    let connected = connect_timed(host, port, use_tls, alpn, network).await?;
+    let connected = connect_timed_with_settings(host, port, use_tls, alpn, network, settings).await?;
     let mut timing = connected.timing;
     let remote_addr = connected.remote_addr;
     let tls_summary = connected.tls_summary;
@@ -283,8 +316,11 @@ async fn send_single_http_hop(
     if !has_host && !alpn_h2 {
         builder = builder.header("Host", &authority);
     }
-    if !has_ua {
-        builder = builder.header("User-Agent", "Wiredeck/1.0");
+    if !has_ua && settings.request.send_user_agent {
+        let ua = settings.request.default_user_agent.trim();
+        if !ua.is_empty() {
+            builder = builder.header("User-Agent", ua);
+        }
     }
 
     let req = builder

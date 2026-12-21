@@ -14,6 +14,7 @@ import {
   createNewProjectAt,
   openProjects,
   openTabs,
+  pendingCloseAfterArchiveTabId,
   project,
   projectHubOpen,
   projectHubTab as hubTab,
@@ -45,6 +46,7 @@ export function ProjectHubModal() {
     archiveRoot.set(null);
     archiveSlug.set("");
     archiveModalTabId.set(null);
+    pendingCloseAfterArchiveTabId.set(null);
     projectHubOpen.set(false);
   };
 

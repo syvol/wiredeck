@@ -29,12 +29,13 @@ use crate::{
         http::load_or_default_project,
         runtime_handle,
         session::{SessionCommand, SessionEmitter, StreamSession, create_session_channel},
-        transport::connect_timed,
+        transport::{connect_timed, resolve_effective_network},
     },
     env::{
         find_env, interpolate, resolve_effective_headers_and_auth, resolve_variables,
     },
     model::{EnvNetworkConfig, ExecuteRequestOptions, McpToolSnapshot},
+    storage,
 };
 
 /// Starts a live MCP client session (`stdio`, `streamable_http`, or `sse`).
@@ -44,13 +45,12 @@ pub fn start_mcp_session(opts: ExecuteRequestOptions) -> StreamSession {
     runtime_handle().spawn(async move {
         let project = load_or_default_project(&opts);
         let (vars, _) = resolve_variables(&project, &opts.env_id, &opts.extra_vars);
-        let network = find_env(&project, &opts.env_id)
-            .map(|e| e.network.clone())
-            .unwrap_or_else(|| EnvNetworkConfig {
-                proxy: "direct".to_owned(),
-                insecure_tls: true,
-                timeout_ms: 30_000,
-            });
+        let settings = storage::load_global_settings();
+        let network = resolve_effective_network(
+            find_env(&project, &opts.env_id).map(|e| &e.network),
+            &settings,
+            30_000,
+        );
 
         let transport = if opts.endpoint.mcp_transport_type.is_empty() {
             if !opts.endpoint.mcp_url.is_empty() {

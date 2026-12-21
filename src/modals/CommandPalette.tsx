@@ -3,12 +3,14 @@
 
 import { computed, signal, Text, View } from "nsh";
 import { Button, Command, Dialog, type CommandEntry, type CommandItem } from "nsh/base";
+import { resolveShortcut } from "../state/shortcuts";
 import {
   activeTab,
   checkExternalProjectChanges,
   commandOpen,
   createScratchpadTab,
   envModalOpen,
+  globalSettings,
   handleProgressiveClose,
   hasScratchpads,
   isHome,
@@ -16,6 +18,7 @@ import {
   importModalOpen,
   importModalTab,
   openEndpointTab,
+  openGlobalSettings,
   openProjectHub,
   openProjects,
   openResponseDiffWithHistory,
@@ -95,6 +98,12 @@ export function CommandPalette() {
       { id: "action:new-grpc", label: "新建 Scratchpad gRPC 速调", group: "快捷操作" },
       { id: "action:progressive-close", label: isHome() ? "退出 Wiredeck…" : "关闭当前标签页 / 项目", group: "快捷操作", shortcut: "mod+w" },
       { id: "action:project-hub", label: "打开 / 新建本地 YAML 项目", group: "快捷操作" },
+      {
+        id: "action:open-settings",
+        label: "打开全局设置 (代理 / 语言 / 主题 / 请求 / 快捷键 / 证书)",
+        group: "快捷操作",
+        shortcut: resolveShortcut(globalSettings().shortcuts, "openSettings"),
+      },
       { id: "action:open-import", label: p ? "导入 cURL / OpenAPI / Postman / Apifox / MCP" : "导入 cURL", group: "快捷操作" },
       { id: "action:theme", label: "切换浅色 / 深色主题", group: "快捷操作" },
     );
@@ -147,6 +156,9 @@ export function CommandPalette() {
     if (id === "action:progressive-close") handleProgressiveClose();
     if (id === "action:project-hub") {
       openProjectHub("open");
+    }
+    if (id === "action:open-settings") {
+      openGlobalSettings("proxy");
     }
     if (id === "action:reload-git") void checkExternalProjectChanges(true);
     if (id === "action:open-env") envModalOpen.set(true);

@@ -15,15 +15,15 @@ use crate::{
     engine::{
         http::load_or_default_project,
         session::{StreamSession, create_session_channel},
-        transport::connect_timed,
+        transport::{connect_timed, resolve_effective_network},
     },
     env::{
         find_env, interpolate, merge_prompt_vars, resolve_effective_headers_and_auth,
         resolve_endpoint_url, resolve_variables,
     },
     model::{
-        AiTelemetry, AiToolCallItem, EnvNetworkConfig, ExecuteRequestOptions, HistoryEntry,
-        McpToolSnapshot, ProtocolKind,
+        AiTelemetry, AiToolCallItem, ExecuteRequestOptions, HistoryEntry, McpToolSnapshot,
+        ProtocolKind,
     },
     storage,
 };
@@ -36,13 +36,12 @@ pub fn start_aisse_session(opts: ExecuteRequestOptions) -> StreamSession {
         let project = load_or_default_project(&opts);
         let (base_vars, _) = resolve_variables(&project, &opts.env_id, &opts.extra_vars);
         let vars = merge_prompt_vars(&opts.endpoint, &base_vars);
-        let network = find_env(&project, &opts.env_id)
-            .map(|e| e.network.clone())
-            .unwrap_or_else(|| EnvNetworkConfig {
-                proxy: "direct".to_owned(),
-                insecure_tls: true,
-                timeout_ms: 120_000,
-            });
+        let settings = storage::load_global_settings();
+        let network = resolve_effective_network(
+            find_env(&project, &opts.env_id).map(|e| &e.network),
+            &settings,
+            120_000,
+        );
 
         let url_str = resolve_endpoint_url(&opts.endpoint, &project, &opts.env_id, &vars);
         let (mut req_headers, _) =

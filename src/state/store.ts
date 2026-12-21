@@ -3,7 +3,8 @@
 //! 4-Mode Spec×Debug state, 3-layer SQLite Working Drafts, Unary results,
 //! 16ms-coalesced StreamSessions, AI SSE × MCP tool bridge, and Modals.
 
-import { batch, computed, setColorScheme, signal, type Signal } from "nsh";
+import { batch, colorScheme, computed, setColorScheme, setFontScale, signal, type Signal } from "nsh";
+import { setLocale } from "nsh/i18n";
 import {
   EngineApi,
   InteropApi,
@@ -12,6 +13,7 @@ import {
   type CollectionRunReport,
   type EndpointDoc,
   type EnvironmentDoc,
+  type GlobalSettings,
   type GrpcServiceInfo,
   type HistoryEntry,
   type KvParam,
@@ -28,10 +30,18 @@ import {
 } from "wiredeck-native";
 import { bodyType, type BodyType } from "../protocols/bodyTypes";
 import { runUserScript } from "../pipeline/scriptRunner";
+import { DEFAULT_SHORTCUTS } from "./shortcuts";
 
 export type WorkbenchMode = "blended" | "split" | "debug" | "doc";
 export type SidebarSection = "collections" | "schemas" | "runner" | "history";
 export type BottomDrawerTab = "console" | "terminal" | "wire";
+export type SettingsSection =
+  | "proxy"
+  | "general"
+  | "certificates"
+  | "appearance"
+  | "i18n"
+  | "shortcuts";
 
 export interface OpenTab {
   id: string;
@@ -197,9 +207,12 @@ export const hasScratchpads = computed(() => scratchpads.openTabs().length > 0);
 
 export const commandOpen = signal<boolean>(false);
 export const envModalOpen = signal<boolean>(false);
+export const settingsModalOpen = signal<boolean>(false);
+export const settingsModalSection = signal<SettingsSection>("proxy");
 export const projectHubOpen = signal<boolean>(false);
 export const projectHubTab = signal<"open" | "create">("open");
 export const archiveModalTabId = signal<string | null>(null);
+export const pendingCloseAfterArchiveTabId = signal<string | null>(null);
 export const knownProjectProtocols = signal<Record<string, ProtocolKind[]>>({});
 export const importModalOpen = signal<boolean>(false);
 export const importModalTab = signal<
@@ -207,8 +220,9 @@ export const importModalTab = signal<
 >("curl");
 export const newEndpointModalOpen = signal<boolean>(false);
 export const scratchpadModalOpen = signal<boolean>(false);
-export const closeConfirmKind = signal<"project" | "app" | "schema" | null>(null);
+export const closeConfirmKind = signal<"project" | "app" | "schema" | "request" | null>(null);
 export const closingSchema = signal<SchemaTab | null>(null);
+export const closingRequest = signal<OpenTab | null>(null);
 export const diffModal = signal<DiffModalState>({
   open: false,
   title: "",
@@ -221,9 +235,44 @@ export const diffModal = signal<DiffModalState>({
 export const toasts = signal<ToastNotice[]>([]);
 export const appAppearance = signal<"dark" | "light">("dark");
 
+export function defaultGlobalSettings(): GlobalSettings {
+  return {
+    theme: "dark",
+    fontScale: 1.0,
+    defaultWorkbenchMode: "blended",
+    language: "zh-CN",
+    proxy: {
+      mode: "direct",
+      url: "http://127.0.0.1:7890",
+      authEnabled: false,
+      username: "",
+      password: "",
+      bypass: "localhost, 127.0.0.1, ::1, *.local",
+    },
+    request: {
+      timeoutMs: 30000,
+      followRedirects: true,
+      maxRedirects: 5,
+      verifySsl: true,
+      sendUserAgent: true,
+      defaultUserAgent: "Wiredeck/0.1.0",
+      sendNoCache: false,
+      historyLimit: 80,
+    },
+    certificates: {
+      caCerts: [],
+      clientCerts: [],
+    },
+    shortcuts: { ...DEFAULT_SHORTCUTS },
+  };
+}
+
+export const globalSettings = signal<GlobalSettings>(defaultGlobalSettings());
+
 let toastSeq = 1;
 let navigationVersion = 0;
 const closingWorkspace = signal<Workspace | null>(null);
+const closingTabOwner = signal<Workspace | null>(null);
 export const closingProject = computed(() => closingWorkspace()?.project());
 
 // ---------------------------------------------------------------------------
@@ -348,10 +397,86 @@ export function appendConsole(line: string, owner = current()) {
   owner.consoleLogs.update((prev) => [...prev.slice(-250), `${ts} ${line}`]);
 }
 
+function mergeWithDefaultSettings(raw?: GlobalSettings | null): GlobalSettings {
+  const base = defaultGlobalSettings();
+  if (!raw) return base;
+  return {
+    theme: raw.theme || base.theme,
+    fontScale: raw.fontScale && raw.fontScale > 0 ? raw.fontScale : base.fontScale,
+    defaultWorkbenchMode: raw.defaultWorkbenchMode || base.defaultWorkbenchMode,
+    language: raw.language || base.language,
+    proxy: {
+      ...base.proxy,
+      ...(raw.proxy ?? {}),
+    },
+    request: {
+      ...base.request,
+      ...(raw.request ?? {}),
+    },
+    certificates: {
+      caCerts: raw.certificates?.caCerts ?? [],
+      clientCerts: raw.certificates?.clientCerts ?? [],
+    },
+    shortcuts: {
+      ...DEFAULT_SHORTCUTS,
+      ...(raw.shortcuts ?? {}),
+    },
+  };
+}
+
+export function applyVisualSettings(s: GlobalSettings) {
+  const theme = s.theme === "light" || s.theme === "system" ? s.theme : "dark";
+  setColorScheme(theme);
+  appAppearance.set(theme === "system" ? colorScheme() : theme);
+  const scale = s.fontScale && s.fontScale > 0 ? s.fontScale : 1;
+  setFontScale(scale);
+  setLocale(s.language || "zh-CN");
+}
+
+export function loadGlobalSettingsFromDb() {
+  try {
+    const loaded = WorkspaceApi.getGlobalSettings();
+    const merged = mergeWithDefaultSettings(loaded);
+    globalSettings.set(merged);
+    applyVisualSettings(merged);
+  } catch {
+    applyVisualSettings(globalSettings());
+  }
+}
+
+export function updateGlobalSettings(mutator: (prev: GlobalSettings) => GlobalSettings) {
+  const draft = mutator(deepClone(globalSettings()));
+  const merged = mergeWithDefaultSettings(draft);
+  globalSettings.set(merged);
+  applyVisualSettings(merged);
+  try {
+    const saved = WorkspaceApi.saveGlobalSettings(merged);
+    const normalized = mergeWithDefaultSettings(saved);
+    globalSettings.set(normalized);
+  } catch (err) {
+    notify(`保存全局设置失败: ${String(err)}`, "error");
+  }
+}
+
+export function resetGlobalSettings() {
+  const fresh = defaultGlobalSettings();
+  globalSettings.set(fresh);
+  applyVisualSettings(fresh);
+  try {
+    WorkspaceApi.saveGlobalSettings(fresh);
+  } catch (err) {
+    notify(`重置全局设置失败: ${String(err)}`, "error");
+  }
+}
+
+export function openGlobalSettings(section: SettingsSection = "proxy") {
+  settingsModalSection.set(section);
+  settingsModalOpen.set(true);
+}
+
 export function toggleTheme() {
-  const next = appAppearance() === "dark" ? "light" : "dark";
-  appAppearance.set(next);
-  setColorScheme(next);
+  const next = colorScheme() === "dark" ? "light" : "dark";
+  updateGlobalSettings((s) => ({ ...s, theme: next }));
 }
 
 function defaultStreamState(): StreamTabState {
@@ -407,9 +532,11 @@ function selectWorkspace(next: Workspace) {
     toasts.set([]);
     commandOpen.set(false);
     archiveModalTabId.set(null);
+    pendingCloseAfterArchiveTabId.set(null);
     projectHubOpen.set(false);
     projectHubTab.set("open");
     envModalOpen.set(false);
+    settingsModalOpen.set(false);
     importModalOpen.set(false);
     newEndpointModalOpen.set(false);
     scratchpadModalOpen.set(false);
@@ -452,7 +579,8 @@ function applyLoadedProject(owner: Workspace, p: ProjectData) {
     }
     try {
       recentProjects.set(WorkspaceApi.listRecentProjects());
-      owner.historyEntries.set(WorkspaceApi.listHistory(p.id ?? "", 80));
+      const limit = globalSettings().request?.historyLimit || 80;
+      owner.historyEntries.set(WorkspaceApi.listHistory(p.id ?? "", limit));
     } catch {
       // A project can still be opened without local history.
     }
@@ -507,6 +635,7 @@ async function openProject(load: () => Promise<ProjectData>, failure: string) {
 }
 
 export function bootstrapWorkspace() {
+  loadGlobalSettingsFromDb();
   try {
     recentProjects.set(WorkspaceApi.listRecentProjects());
   } catch {
@@ -539,6 +668,8 @@ export function dismissClose() {
   closeConfirmKind.set(null);
   closingWorkspace.set(null);
   closingSchema.set(null);
+  closingRequest.set(null);
+  closingTabOwner.set(null);
 }
 
 export function confirmCloseProject() {
@@ -672,12 +803,16 @@ export function openEndpointTab(ep: EndpointDoc, caseId = "", owner = current())
     }
   }
 
+  const rawMode = globalSettings().defaultWorkbenchMode;
+  const initialMode: WorkbenchMode =
+    rawMode === "split" || rawMode === "debug" || rawMode === "doc" ? rawMode : "blended";
+
   const tabId = `tab:${relPath || Date.now()}`;
   const tab: OpenTab = {
     id: tabId,
     relPath,
     isScratchpad: !relPath,
-    mode: "blended",
+    mode: initialMode,
     activeCaseId: caseId,
     hasDraft,
     hasSpecEdits: false,
@@ -770,21 +905,72 @@ export function createScratchpadTab(kind: ProtocolKind = "http", initialDoc?: En
 
 export function closeTab(tabId: string, owner = current()) {
   const tab = owner.openTabs().find((t) => t.id === tabId);
-  if (tab && !isRequest(tab)) {
+  if (!tab) return;
+  if (!isRequest(tab)) {
     if (tab.saving) return;
     if (tab.hasDraft) {
+      closingTabOwner.set(owner);
       closingSchema.set(tab);
       closeConfirmKind.set("schema");
       return;
     }
+  } else if (tab.hasDraft || tab.hasSpecEdits) {
+    closingTabOwner.set(owner);
+    closingRequest.set(tab);
+    closeConfirmKind.set("request");
+    return;
   }
   removeTab(tabId, owner);
 }
 
 export function discardSchemaTab() {
   const tab = closingSchema();
+  const owner = closingTabOwner() ?? current();
   dismissClose();
-  if (tab) removeTab(tab.id, current());
+  if (tab) removeTab(tab.id, owner);
+}
+
+export function discardRequestTab() {
+  const tab = closingRequest();
+  const owner = closingTabOwner() ?? current();
+  dismissClose();
+  if (!tab) return;
+  if (!tab.isScratchpad && tab.relPath) {
+    const pid = owner.project()?.id;
+    if (pid) {
+      try {
+        WorkspaceApi.deleteWorkingDraft(pid, tab.relPath, tab.activeCaseId);
+      } catch {
+        // ignore draft deletion failure
+      }
+    }
+  }
+  removeTab(tab.id, owner);
+}
+
+export async function saveAndCloseRequestTab() {
+  const tab = closingRequest();
+  const owner = closingTabOwner() ?? current();
+  dismissClose();
+  if (!tab) return;
+  if (tab.isScratchpad || !owner.project()?.rootPath) {
+    if (owner !== current()) selectWorkspace(owner);
+    pendingCloseAfterArchiveTabId.set(tab.id);
+    openArchiveScratchpadModal(tab.id);
+    return;
+  }
+  if (owner !== current()) selectWorkspace(owner);
+  if (tab.hasSpecEdits) {
+    await commitEndpointSpec(tab.id, tab.endpoint);
+    if (!requestTab(owner, tab.id)?.hasSpecEdits) {
+      removeTab(tab.id, owner);
+    }
+  } else {
+    await saveCurrentCase(tab.id);
+    if (!requestTab(owner, tab.id)?.hasDraft) {
+      removeTab(tab.id, owner);
+    }
+  }
 }
 
 function removeTab(tabId: string, owner: Workspace) {
@@ -1127,9 +1313,15 @@ export async function archiveScratchpadToProject(
     const created =
       (updated.endpoints ?? []).find((e) => e.name === ep.name && e.folderPath === targetFolder) ??
       (updated.endpoints ?? []).find((e) => e.name === ep.name);
-    // A standalone scratchpad stays independent of the saved copy.
+    const closeAfterArchive = pendingCloseAfterArchiveTabId() === tabId;
+    if (closeAfterArchive) pendingCloseAfterArchiveTabId.set(null);
+
+    // A standalone scratchpad stays independent of the saved copy (unless archiving from close prompt).
     if (owner !== target) {
       applyLoadedProject(target, updated);
+      if (closeAfterArchive) {
+        removeTab(tabId, owner);
+      }
       if (owner === current() && !target.closed) {
         selectWorkspace(target);
         if (created) openEndpointTab(created);
@@ -1156,6 +1348,9 @@ export async function archiveScratchpadToProject(
       projectHubOpen.set(false);
     }
     applyLoadedProject(owner, updated);
+    if (closeAfterArchive) {
+      removeTab(tabId, owner);
+    }
     notify(`已归档至项目: ${created?.relPath ?? ep.name}`, "success", owner);
   } catch (err) {
     notify(`归档失败: ${String(err)}`, "error", owner);
@@ -1170,7 +1365,7 @@ export async function deleteEndpointFromProject(relPath: string) {
     const updated = await WorkspaceApi.deleteEndpoint(p.rootPath, relPath, owner.activeEnvId());
     const tabToClose = requestByPath(owner, relPath);
     if (tabToClose) {
-      closeTab(tabToClose.id, owner);
+      removeTab(tabToClose.id, owner);
     }
     applyLoadedProject(owner, updated);
     notify(`已删除接口文件: ${relPath}`, "info", owner);

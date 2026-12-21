@@ -28,7 +28,7 @@ use crate::{
         http::load_or_default_project,
         runtime_handle,
         session::{SessionCommand, StreamSession, create_session_channel},
-        transport::connect_timed,
+        transport::{connect_timed, resolve_effective_network},
     },
     env::{
         effective_service_key, find_env, interpolate, resolve_effective_headers_and_auth,
@@ -306,9 +306,12 @@ pub async fn discover_grpc_services(
     if endpoint.grpc_schema_mode == "reflection" {
         let (vars, _) = resolve_variables(project, env_id, &BTreeMap::new());
         let target = resolve_grpc_target(endpoint, project, env_id, &vars);
-        let network = find_env(project, env_id)
-            .map(|e| e.network.clone())
-            .unwrap_or_default();
+        let settings = storage::load_global_settings();
+        let network = resolve_effective_network(
+            find_env(project, env_id).map(|e| &e.network),
+            &settings,
+            30_000,
+        );
         match discover_via_reflection(&target, &network).await {
             Ok((_, svcs)) => return Ok(svcs),
             Err(refl_err) => {
@@ -341,9 +344,12 @@ pub async fn discover_grpc_services(
 pub async fn execute_grpc_unary(opts: ExecuteRequestOptions) -> Result<UnaryResult, String> {
     let project = load_or_default_project(&opts);
     let (vars, _) = resolve_variables(&project, &opts.env_id, &opts.extra_vars);
-    let network = find_env(&project, &opts.env_id)
-        .map(|e| e.network.clone())
-        .unwrap_or_default();
+    let settings = storage::load_global_settings();
+    let network = resolve_effective_network(
+        find_env(&project, &opts.env_id).map(|e| &e.network),
+        &settings,
+        30_000,
+    );
 
     let target = resolve_grpc_target(&opts.endpoint, &project, &opts.env_id, &vars);
     let (pool, _) = load_descriptor_pool(&opts.endpoint, &project, &target, &network).await?;
@@ -512,9 +518,12 @@ pub fn start_grpc_session(opts: ExecuteRequestOptions) -> StreamSession {
     runtime_handle().spawn(async move {
         let project = load_or_default_project(&opts);
         let (vars, _) = resolve_variables(&project, &opts.env_id, &opts.extra_vars);
-        let network = find_env(&project, &opts.env_id)
-            .map(|e| e.network.clone())
-            .unwrap_or_default();
+        let settings = storage::load_global_settings();
+        let network = resolve_effective_network(
+            find_env(&project, &opts.env_id).map(|e| &e.network),
+            &settings,
+            30_000,
+        );
 
         let target = resolve_grpc_target(&opts.endpoint, &project, &opts.env_id, &vars);
         emitter.emit_state("connecting", "").await;

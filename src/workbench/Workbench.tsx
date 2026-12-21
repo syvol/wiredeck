@@ -417,12 +417,17 @@ export function MainWorkbench() {
                       >
                         {title() || "Untitled"}
                       </Text>
-                      <If when={tab().hasDraft}>
+                      <If
+                        when={
+                          tab().hasDraft ||
+                          ("hasSpecEdits" in tab() && (tab() as OpenTab).hasSpecEdits)
+                        }
+                      >
                         <Text class="text-[10px] text-primary">●</Text>
                       </If>
                     </Button>
                     <Button
-                      testID={activeTabId() === tab().id ? "close-active-tab-btn" : undefined}
+                      testID={activeTabId() === tab().id ? "close-active-tab-btn" : `close-tab-${tab().id}`}
                       onPress={() => closeTab(tab().id)}
                       class="size-4 rounded hover:bg-destructive/20 items-center justify-center"
                     >

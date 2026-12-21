@@ -14,14 +14,14 @@ use crate::{
     engine::{
         http::load_or_default_project,
         session::{SessionCommand, StreamSession, create_session_channel},
-        transport::connect_timed,
+        transport::{connect_timed_with_settings, resolve_effective_network},
     },
     env::{
         find_env, interpolate, resolve_effective_headers_and_auth, resolve_endpoint_url,
         resolve_variables,
     },
-    model::{EnvNetworkConfig, ExecuteRequestOptions, WsEventSpec},
-    pipeline,
+    model::{ExecuteRequestOptions, WsEventSpec},
+    pipeline, storage,
 };
 
 /// Starts a full-duplex WebSocket session backed by a [`StreamSession`].
@@ -31,13 +31,12 @@ pub fn start_ws_session(opts: ExecuteRequestOptions) -> StreamSession {
     crate::engine::runtime_handle().spawn(async move {
         let project = load_or_default_project(&opts);
         let (vars, _) = resolve_variables(&project, &opts.env_id, &opts.extra_vars);
-        let network = find_env(&project, &opts.env_id)
-            .map(|e| e.network.clone())
-            .unwrap_or_else(|| EnvNetworkConfig {
-                proxy: "direct".to_owned(),
-                insecure_tls: true,
-                timeout_ms: 30_000,
-            });
+        let settings = storage::load_global_settings();
+        let network = resolve_effective_network(
+            find_env(&project, &opts.env_id).map(|e| &e.network),
+            &settings,
+            30_000,
+        );
 
         let url_str = resolve_endpoint_url(&opts.endpoint, &project, &opts.env_id, &vars);
         let (req_headers, _) = resolve_effective_headers_and_auth(&opts.endpoint, &project, &vars);
@@ -61,7 +60,10 @@ pub fn start_ws_session(opts: ExecuteRequestOptions) -> StreamSession {
         };
         let port = parsed.port_or_known_default().unwrap_or(if use_tls { 443 } else { 80 });
 
-        let connected = match connect_timed(host, port, use_tls, Vec::new(), &network).await {
+        let connected =
+            match connect_timed_with_settings(host, port, use_tls, Vec::new(), &network, &settings)
+                .await
+            {
             Ok(c) => c,
             Err(e) => {
                 emitter.emit_state("error", e).await;

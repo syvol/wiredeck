@@ -1072,3 +1072,226 @@ pub struct ExecuteRequestOptions {
     #[prop(default)]
     pub injected_mcp_tools: Vec<McpToolSnapshot>,
 }
+
+/// Global proxy settings persisted in SQLite and inherited when an environment sets `proxy: "global"`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct GlobalProxyConfig {
+    /// `"direct"`, `"system"`, `"http"`, or `"socks5"`.
+    #[prop(default)]
+    pub mode: String,
+    /// Proxy server URL (`http://127.0.0.1:7890`, `socks5://127.0.0.1:1080`, or `host:port`).
+    #[prop(default)]
+    pub url: String,
+    /// Whether proxy authentication is enabled.
+    #[prop(default)]
+    pub auth_enabled: bool,
+    /// Proxy authentication username.
+    #[prop(default)]
+    pub username: String,
+    /// Proxy authentication password.
+    #[prop(default)]
+    pub password: String,
+    /// Comma-separated host bypass patterns (`localhost, 127.0.0.1, ::1, *.local`).
+    #[prop(default)]
+    pub bypass: String,
+}
+
+impl Default for GlobalProxyConfig {
+    fn default() -> Self {
+        Self {
+            mode: "direct".to_owned(),
+            url: "http://127.0.0.1:7890".to_owned(),
+            auth_enabled: false,
+            username: String::new(),
+            password: String::new(),
+            bypass: "localhost, 127.0.0.1, ::1, *.local".to_owned(),
+        }
+    }
+}
+
+/// Global general request defaults applied across protocols.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct GeneralRequestConfig {
+    /// Default request timeout in milliseconds.
+    #[prop(default)]
+    pub timeout_ms: u32,
+    /// Whether HTTP requests automatically follow 3xx redirects.
+    #[prop(default)]
+    pub follow_redirects: bool,
+    /// Maximum HTTP redirect hops (`0..=20`).
+    #[prop(default)]
+    pub max_redirects: u32,
+    /// Whether TLS certificate verification is enforced globally (`false` skips verification globally).
+    #[prop(default)]
+    pub verify_ssl: bool,
+    /// Whether to attach a default `User-Agent` header when absent.
+    #[prop(default)]
+    pub send_user_agent: bool,
+    /// Default `User-Agent` header value.
+    #[prop(default)]
+    pub default_user_agent: String,
+    /// Whether to attach `Cache-Control: no-cache` when absent.
+    #[prop(default)]
+    pub send_no_cache: bool,
+    /// Per-project history retention display limit.
+    #[prop(default)]
+    pub history_limit: u32,
+}
+
+impl Default for GeneralRequestConfig {
+    fn default() -> Self {
+        Self {
+            timeout_ms: 30_000,
+            follow_redirects: true,
+            max_redirects: 5,
+            verify_ssl: true,
+            send_user_agent: true,
+            default_user_agent: "Wiredeck/0.1.0".to_owned(),
+            send_no_cache: false,
+            history_limit: 80,
+        }
+    }
+}
+
+/// Custom CA root certificate entry (PEM format).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct CaCertificateEntry {
+    /// Unique entry ID.
+    #[prop(default)]
+    pub id: String,
+    /// User-facing label.
+    #[prop(default)]
+    pub name: String,
+    /// Source filename if imported via picker.
+    #[prop(default)]
+    pub file_name: String,
+    /// X.509 PEM certificate text.
+    #[prop(default)]
+    pub pem_content: String,
+    /// Whether this CA root is active during TLS handshakes.
+    #[prop(default)]
+    pub enabled: bool,
+}
+
+/// Domain-scoped client certificate entry for mutual TLS (mTLS).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct ClientCertificateEntry {
+    /// Unique entry ID.
+    #[prop(default)]
+    pub id: String,
+    /// Target host or wildcard pattern (e.g. `mtls.example.com` or `*.corp.local`).
+    #[prop(default)]
+    pub host_pattern: String,
+    /// Target port (`0` matches any port).
+    #[prop(default)]
+    pub port: u32,
+    /// Client certificate filename.
+    #[prop(default)]
+    pub cert_file_name: String,
+    /// Client certificate chain PEM text.
+    #[prop(default)]
+    pub cert_pem: String,
+    /// Client private key filename.
+    #[prop(default)]
+    pub key_file_name: String,
+    /// Client private key PEM text (PKCS#8 / PKCS#1 / SEC1).
+    #[prop(default)]
+    pub key_pem: String,
+    /// Whether this mTLS identity is enabled.
+    #[prop(default)]
+    pub enabled: bool,
+}
+
+/// Certificate store settings containing custom CA roots and mTLS client identities.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct CertificateConfig {
+    /// Custom trusted CA root certificates.
+    #[prop(default)]
+    pub ca_certs: Vec<CaCertificateEntry>,
+    /// Domain-scoped mTLS client certificates.
+    #[prop(default)]
+    pub client_certs: Vec<ClientCertificateEntry>,
+}
+
+/// Application-wide global settings persisted in local SQLite (`app_settings`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct GlobalSettings {
+    /// `"dark"`, `"light"`, or `"system"`.
+    #[prop(default)]
+    pub theme: String,
+    /// UI font scale factor (`0.8..=1.5`, default `1.0`).
+    #[prop(default)]
+    pub font_scale: f64,
+    /// Default workbench mode for newly opened project endpoints (`"blended"`, `"split"`, `"debug"`, `"doc"`).
+    #[prop(default)]
+    pub default_workbench_mode: String,
+    /// UI language tag (`"zh-CN"` or `"en-US"`).
+    #[prop(default)]
+    pub language: String,
+    /// Global proxy configuration.
+    #[prop(default)]
+    pub proxy: GlobalProxyConfig,
+    /// General request defaults.
+    #[prop(default)]
+    pub request: GeneralRequestConfig,
+    /// Custom CA root and client mTLS certificates.
+    #[prop(default)]
+    pub certificates: CertificateConfig,
+    /// Custom keyboard shortcut overrides keyed by action ID.
+    #[prop(default)]
+    pub shortcuts: BTreeMap<String, String>,
+}
+
+impl Default for GlobalSettings {
+    fn default() -> Self {
+        Self {
+            theme: "dark".to_owned(),
+            font_scale: 1.0,
+            default_workbench_mode: "blended".to_owned(),
+            language: "zh-CN".to_owned(),
+            proxy: GlobalProxyConfig::default(),
+            request: GeneralRequestConfig::default(),
+            certificates: CertificateConfig::default(),
+            shortcuts: BTreeMap::new(),
+        }
+    }
+}
+
+impl GlobalSettings {
+    /// Normalizes empty or out-of-range fields so settings stay safe across upgrades.
+    pub fn normalized(mut self) -> Self {
+        match self.theme.trim() {
+            "dark" | "light" | "system" => {}
+            _ => self.theme = "dark".to_owned(),
+        }
+        if !self.font_scale.is_finite() || self.font_scale <= 0.0 {
+            self.font_scale = 1.0;
+        } else {
+            self.font_scale = self.font_scale.clamp(0.8, 1.5);
+        }
+        match self.default_workbench_mode.trim() {
+            "blended" | "split" | "debug" | "doc" => {}
+            _ => self.default_workbench_mode = "blended".to_owned(),
+        }
+        if self.language.trim().is_empty() {
+            self.language = "zh-CN".to_owned();
+        }
+        match self.proxy.mode.trim() {
+            "direct" | "system" | "http" | "socks5" => {}
+            _ => self.proxy.mode = "direct".to_owned(),
+        }
+        self.request.max_redirects = self.request.max_redirects.min(20);
+        if self.request.history_limit == 0 {
+            self.request.history_limit = 80;
+        } else {
+            self.request.history_limit = self.request.history_limit.clamp(10, 500);
+        }
+        self
+    }
+}

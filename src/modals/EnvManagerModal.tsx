@@ -4,16 +4,44 @@
 import { computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Dialog, Input, Tab, Tabs } from "nsh/base";
 import type { EnvironmentDoc } from "wiredeck-native";
+import { AppSelect, type AppSelectOption } from "../editors/AppSelect";
+import { tr } from "../i18n";
+import { TitleIcon } from "../shell/TitleIcon";
 import {
   activeEnvId,
   deleteRuntimeVariable,
   envModalOpen,
+  globalSettings,
+  openGlobalSettings,
   project,
   saveEnvironmentDoc,
   saveLocalSecretsMap,
   setRuntimeVariable,
   switchEnvironment,
 } from "../state/store";
+
+type EnvProxyMode = "global" | "direct" | "system" | "http" | "socks5";
+
+function detectEnvProxyMode(raw: string): EnvProxyMode {
+  const v = raw.trim().toLowerCase();
+  if (!v || v === "global" || v === "inherit") return "global";
+  if (v === "direct") return "direct";
+  if (v === "system") return "system";
+  if (v.startsWith("socks5://") || v.startsWith("socks5h://")) return "socks5";
+  return "http";
+}
+
+function normalizeProxyForSave(mode: EnvProxyMode, raw: string): string {
+  if (mode === "global") return "global";
+  if (mode === "direct") return "direct";
+  if (mode === "system") return "system";
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return mode === "socks5" ? "socks5://127.0.0.1:1080" : "http://127.0.0.1:7890";
+  }
+  if (trimmed.includes("://")) return trimmed;
+  return mode === "socks5" ? `socks5://${trimmed}` : `http://${trimmed}`;
+}
 
 export function EnvManagerModal() {
   const modalTab = signal<"services" | "secrets" | "runtime">("services");
@@ -34,6 +62,53 @@ export function EnvManagerModal() {
   // Editable buffers automatically linked to selectedEnv / project (zero signal writes inside effect!)
   const editName = linkedSignal<string>(() => selectedEnv()?.name ?? selectedEnv()?.id ?? "");
   const editProxy = linkedSignal<string>(() => selectedEnv()?.network?.proxy ?? "direct");
+  const lastHttpProxy = signal("http://127.0.0.1:7890");
+  const lastSocksProxy = signal("socks5://127.0.0.1:1080");
+  const proxyMode = computed<EnvProxyMode>(() => detectEnvProxyMode(editProxy()));
+  const globalProxySummary = computed(() => {
+    const gp = globalSettings().proxy;
+    const m = gp?.mode || "direct";
+    if (m === "system") return tr("当前全局: 跟随系统代理", "Global: System Proxy");
+    if (m === "http" || m === "socks5") {
+      return `${tr("当前全局", "Global")}: ${gp?.url || m}`;
+    }
+    return tr("当前全局: 直连", "Global: Direct");
+  });
+  const proxyOptions = computed<AppSelectOption[]>(() => [
+    {
+      value: "global",
+      title: tr("跟随全局代理设置", "Follow Global Proxy"),
+      subtitle: globalProxySummary(),
+      dotColor: "#3b82f6",
+    },
+    {
+      value: "direct",
+      title: tr("直连 (不使用代理)", "Direct (No Proxy)"),
+      subtitle: "direct",
+      dotColor: "#22c55e",
+    },
+    {
+      value: "system",
+      title: tr("跟随系统代理", "System Proxy"),
+      subtitle: "system",
+      dotColor: "#0ea5e9",
+    },
+    {
+      value: "http",
+      title: tr("自定义 HTTP 代理", "Custom HTTP Proxy"),
+      subtitle: "http://host:port",
+      dotColor: "#f59e0b",
+    },
+    {
+      value: "socks5",
+      title: tr("自定义 SOCKS5 代理", "Custom SOCKS5 Proxy"),
+      subtitle: "socks5://host:port",
+      dotColor: "#a855f7",
+    },
+  ]);
+  const currentProxyOption = computed(
+    () => proxyOptions().find((o) => o.value === proxyMode()) ?? proxyOptions()[1],
+  );
   const editInsecureTls = linkedSignal<boolean>(
     () => selectedEnv()?.network?.insecureTls ?? true,
   );
@@ -67,9 +142,9 @@ export function EnvManagerModal() {
       name: editName().trim() || selectedEnvId(),
       color: currentEnvColor(),
       network: {
-        proxy: editProxy().trim() || "direct",
+        proxy: normalizeProxyForSave(proxyMode(), editProxy()),
         insecureTls: editInsecureTls(),
-        timeoutMs: 30000,
+        timeoutMs: selectedEnv()?.network?.timeoutMs ?? 0,
       },
       services,
       variables,
@@ -90,9 +165,9 @@ export function EnvManagerModal() {
       name: label,
       color: "#06b6d4",
       network: {
-        proxy: "direct",
+        proxy: "global",
         insecureTls: true,
-        timeoutMs: 30000,
+        timeoutMs: 0,
       },
       services: {
         default: "http://127.0.0.1:8080",
@@ -306,16 +381,67 @@ export function EnvManagerModal() {
 
               {/* Network Policy */}
               <View class="p-2.5 rounded-md bg-muted/40 border border-border gap-2">
-                <Text class="text-xs font-semibold text-foreground">网络代理与 TLS 策略</Text>
+                <View class="flex-row items-center justify-between gap-2">
+                  <Text class="text-xs font-semibold text-foreground">
+                    {tr("网络代理与 TLS 策略", "Network Proxy & TLS Policy")}
+                  </Text>
+                  <If when={proxyMode() === "global"}>
+                    <Button
+                      testID="env-open-global-proxy-btn"
+                      onPress={() => {
+                        envModalOpen.set(false);
+                        openGlobalSettings("proxy");
+                      }}
+                      class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
+                    >
+                      <Text class="text-[11px] font-medium text-primary">
+                        {tr("配置全局代理…", "Configure Global Proxy…")}
+                      </Text>
+                    </Button>
+                  </If>
+                </View>
                 <View class="flex-row items-center gap-3">
-                  <Text class="text-xs text-muted-foreground shrink-0">代理:</Text>
-                  <Input
-                    value={editProxy()}
-                    placeholder="direct | system | http://127.0.0.1:7890 | socks5://127.0.0.1:1080"
-                    onChange={(e) => editProxy.set(e.value)}
-                    class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
-                  />
+                  <Text class="text-xs text-muted-foreground shrink-0">{tr("代理:", "Proxy:")}</Text>
+                  <View class="flex-1 min-w-0">
+                    <AppSelect
+                      testID="env-proxy-select"
+                      value={proxyMode()}
+                      options={proxyOptions()}
+                      subtitleBelow={true}
+                      popupClass="w-72"
+                      onChange={(val) => {
+                        const next = (val || "direct") as EnvProxyMode;
+                        if (next === "global" || next === "direct" || next === "system") {
+                          editProxy.set(next);
+                        } else if (next === "http") {
+                          editProxy.set(lastHttpProxy());
+                        } else if (next === "socks5") {
+                          editProxy.set(lastSocksProxy());
+                        }
+                      }}
+                      trigger={
+                        <View class="h-8 px-2.5 rounded border border-input bg-background hover:border-primary/50 flex-row items-center justify-between gap-2">
+                          <View class="flex-row items-center gap-2 min-w-0 flex-1">
+                            <View
+                              style={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: 4,
+                                backgroundColor: currentProxyOption().dotColor || "#22c55e",
+                              }}
+                              class="shrink-0"
+                            />
+                            <Text class="text-xs font-medium text-foreground line-clamp-1 min-w-0 shrink">
+                              {currentProxyOption().title}
+                            </Text>
+                          </View>
+                          <TitleIcon name="chevron" size={13} />
+                        </View>
+                      }
+                    />
+                  </View>
                   <Checkbox
+                    testID="env-insecure-tls-checkbox"
                     checked={editInsecureTls()}
                     onChange={(e) => editInsecureTls.set(e.checked)}
                     class="flex-row items-center gap-1.5 shrink-0"
@@ -326,9 +452,32 @@ export function EnvManagerModal() {
                       </If>
                     }
                   >
-                    <Text class="text-xs text-foreground">跳过自签名证书校验</Text>
+                    <Text class="text-xs text-foreground">
+                      {tr("跳过自签名证书校验", "Skip SSL Cert Verification")}
+                    </Text>
                   </Checkbox>
                 </View>
+
+                <If when={proxyMode() === "http" || proxyMode() === "socks5"}>
+                  <View class="flex-row items-center gap-3 pt-0.5">
+                    <Text class="text-xs text-muted-foreground shrink-0">{tr("地址:", "URL:")}</Text>
+                    <Input
+                      testID="env-proxy-url-input"
+                      value={editProxy()}
+                      placeholder={
+                        proxyMode() === "socks5"
+                          ? "socks5://127.0.0.1:1080"
+                          : "http://127.0.0.1:7890"
+                      }
+                      onChange={(e) => {
+                        editProxy.set(e.value);
+                        if (proxyMode() === "socks5") lastSocksProxy.set(e.value);
+                        else lastHttpProxy.set(e.value);
+                      }}
+                      class="flex-1 h-7 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
+                    />
+                  </View>
+                </If>
               </View>
 
               {/* Multi-Service Base URLs */}
