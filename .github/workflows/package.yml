@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.prepare.outputs.version }}
+      sign_macos: ${{ steps.prepare.outputs.sign_macos }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,8 +21,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Validate tag and select package version
+      - name: Validate version and macOS signing configuration
         id: prepare
+        # Only the macOS runner needs the certificate and account credentials.
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE && 'configured' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD && 'configured' }}
+          APPLE_ID: ${{ secrets.APPLE_ID && 'configured' }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD && 'configured' }}
         run: python scripts/package.py prepare >> "$GITHUB_OUTPUT"
 
   checks:
@@ -48,7 +57,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_RUNNER_LTO: thin
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
-      APPLE_SIGNING_IDENTITY: ${{ matrix.target == 'macos-arm64' && github.event_name == 'push' && vars.APPLE_SIGNING_IDENTITY || '' }}
+      SIGN_MACOS: ${{ matrix.target == 'macos-arm64' && needs.prepare.outputs.sign_macos == 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,8 +98,18 @@ jobs:
             Get-Command ISCC.exe -ErrorAction Stop
           }
 
+      - name: Validate Apple notarization credentials
+        if: env.SIGN_MACOS == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          xcrun notarytool history --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --output-format json > /dev/null
+
       - name: Import Developer ID certificate
-        if: env.APPLE_SIGNING_IDENTITY != ''
+        if: env.SIGN_MACOS == 'true'
         uses: apple-actions/import-codesign-certs@v3
         with:
           p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
@@ -99,30 +118,21 @@ jobs:
       - name: Build installers
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          APPLE_SIGNING_IDENTITY: ${{ env.SIGN_MACOS == 'true' && vars.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_TEAM_ID: ${{ env.SIGN_MACOS == 'true' && secrets.APPLE_TEAM_ID || '' }}
         shell: bash
         run: |
           python scripts/package.py build --target "${{ matrix.target }}" \
             --version "$VERSION" --build "$GITHUB_RUN_NUMBER" --out "$RUNNER_TEMP/packages"
 
-      - name: Notarize the DMG and staple both copies of the app
-        if: env.APPLE_SIGNING_IDENTITY != ''
+      - name: Notarize macOS installer and update archive
+        if: env.SIGN_MACOS == 'true'
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          dmg="$RUNNER_TEMP/packages/Wiredeck-$VERSION-macos-arm64.dmg"
-          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
-          xcrun stapler staple "$dmg"
-          xcrun stapler validate "$dmg"
-          archive="$RUNNER_TEMP/packages/Wiredeck-$VERSION-macos-aarch64.tar.gz"
-          dir=$(mktemp -d)
-          tar -xzf "$archive" -C "$dir"
-          xcrun stapler staple "$dir/Wiredeck.app"
-          xcrun stapler validate "$dir/Wiredeck.app"
-          codesign --verify --deep --strict "$dir/Wiredeck.app"
-          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$dir" Wiredeck.app
+        run: bash scripts/notarize-macos.sh "$RUNNER_TEMP/packages" "$VERSION"
 
       - uses: actions/upload-artifact@v4
         with:
