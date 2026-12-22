@@ -18,9 +18,8 @@ import { tr } from "../i18n";
 import {
   createScratchpadTab,
   hasScratchpads,
-  importModalOpen,
-  importModalTab,
   knownProjectProtocols,
+  openImportModal,
   openProjectHub,
   openScratchpadFromHome,
   openWorkspaceItems,
@@ -182,10 +181,7 @@ export function HomePage() {
                 <Button
                   testID="home-import-btn"
                   accessibilityLabel="导入 cURL"
-                  onPress={() => {
-                    importModalTab.set("curl");
-                    importModalOpen.set(true);
-                  }}
+                  onPress={() => openImportModal("collections", "curl")}
                   class="h-8 px-3 rounded-lg bg-card hover:bg-accent focus-visible:bg-accent border border-border flex-row items-center gap-1.5"
                 >
                   <TitleIcon name="transfer" size={14} />

@@ -1,3 +1,5 @@
+import { Buffer } from "buffer";
+import { unlink } from "fs/promises";
 import { expect, open, test } from "nsh/test";
 
 test("loads multi-protocol YAML project and switches all 4 workbench modes", async () => {
@@ -23,6 +25,8 @@ test("loads multi-protocol YAML project and switches all 4 workbench modes", asy
     timeout: 3000,
   });
   expect(app.texts().join("\n")).toContain("请求参数与 Header 规范");
+  expect(app.shows("schema-doc-tree")).toBe(true);
+  expect(app.texts().join("\n")).not.toContain('"properties":');
 
   // Switch to Split mode (◫ 分屏): both Doc Studio & Send button visible side-by-side
   await app.press("mode-split");
@@ -98,7 +102,13 @@ test("imports streaming AI SSE cURL command into Scratchpad tab", async () => {
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
 
   await app.press("import-btn");
-  await app.waitUntil(() => app.texts().includes("解析并导入"), { timeout: 3000 });
+  await app.waitUntil(() => app.shows("import-submit-btn"), { timeout: 3000 });
+  // Folder picker defaults to root folder (`根目录 (collections/)`) when a project is open
+  expect(app.shows("import-folder-select")).toBe(true);
+  expect(app.texts().join("\n")).toContain("根目录 (collections/)");
+  await app.press("import-folder-select");
+  await app.waitUntil(() => app.shows("text:仅打开为临时速调 (不落盘)"), { timeout: 3000 });
+  await app.press("text:仅打开为临时速调 (不落盘)");
 
   await app.type(
     "import-text-input",
@@ -404,11 +414,13 @@ test("switches projects without resetting drafts and closes only the selected pr
   const root = app.texts().find((line) => line.endsWith("demo-project"));
   expect(Boolean(root)).toBe(true);
 
-  // Use an existing subdirectory as a separate, empty workspace. No project
-  // files need to be created and no saved demo endpoint is edited.
+  // Use an existing subdirectory as a separate, empty workspace via the native folder picker.
+  // No project files need to be created and no saved demo endpoint is edited.
   await app.press("open-another-project");
-  await app.type("open-project-path-input", `${root}/collections/order`);
-  await app.press("open-project-submit-btn");
+  await app.waitUntil(() => app.shows("open-project-browse-btn"), { timeout: 3000 });
+  await app.fake("wiredeck-native/folder-picker", "setNextFolder", [`${root}/collections/order`]);
+  await app.press("open-project-browse-btn");
+  await app.waitUntil(() => !app.shows("project-hub-dialog"), { timeout: 3000 });
   await app.waitUntil(() => app.texts().includes("order"), { timeout: 3000 });
   expect(app.texts().join("\n")).not.toContain("first-workspace-draft");
   await app.press("sidebar-create-menu-btn");
@@ -488,9 +500,34 @@ test("renders single-column Layout A home page with quick protocols, scratchpads
   expect(homeTexts).not.toContain("已打开");
   expect(homeTexts).not.toContain("打开 Tab");
 
-  // "新建" opens ProjectHubModal directly on Create tab
+  // "新建" opens ProjectHubModal directly on Create tab with folder picker & subfolder slug helper
   await app.press("home-create-project-btn");
-  await app.waitUntil(() => app.shows("new-project-name-input"), { timeout: 3000 });
+  await app.waitUntil(() => app.shows("new-project-browse-btn"), { timeout: 3000 });
+  // Cancelling folder dialog keeps modal open without changing fields
+  await app.fake("wiredeck-native/folder-picker", "setNextFolder", [null]);
+  await app.press("new-project-browse-btn");
+  expect(app.shows("project-hub-dialog")).toBe(true);
+  // Picking a folder when project name is blank fills both path and project name
+  await app.fake("wiredeck-native/folder-picker", "setNextFolder", [
+    "/Users/demo/Projects/billing-service",
+  ]);
+  await app.press("new-project-browse-btn");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("/Users/demo/Projects/billing-service/project.yaml"),
+    { timeout: 3000 },
+  );
+  expect(app.texts().join("\n")).toContain("billing-service");
+  // Picking a parent folder after naming offers 1-click "+ 追加子目录 /order-gateway"
+  await app.clear("new-project-name-input");
+  await app.type("new-project-name-input", "Order Gateway");
+  await app.fake("wiredeck-native/folder-picker", "setNextFolder", ["/Users/demo/Projects"]);
+  await app.press("new-project-browse-btn");
+  await app.waitUntil(() => app.shows("new-project-append-slug-btn"), { timeout: 3000 });
+  await app.press("new-project-append-slug-btn");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("/Users/demo/Projects/order-gateway/project.yaml"),
+    { timeout: 3000 },
+  );
   await app.press("关闭");
   await app.waitUntil(() => !app.shows("project-hub-dialog"), { timeout: 3000 });
 
@@ -599,10 +636,28 @@ test("shared models open once per tab, preserve edits and guard unsaved changes"
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
   await app.press("nav-schemas");
+  await app.waitUntil(() => app.shows("schema-filter-input"), { timeout: 3000 });
+
+  // Search filter narrows the virtualized model list and clears cleanly
+  await app.type("schema-filter-input", "ApiError");
+  await app.waitUntil(
+    () => !app.shows("schema-item-schemas/CreateOrderReq.schema.yaml"),
+    { timeout: 3000 },
+  );
+  expect(app.shows("schema-item-schemas/ApiError.schema.yaml")).toBe(true);
+  await app.press("schema-filter-clear-btn");
+  await app.waitUntil(
+    () => app.shows("schema-item-schemas/CreateOrderReq.schema.yaml"),
+    { timeout: 3000 },
+  );
+
+  // Model detail defaults to visual structured editor without raw JSON editor
   await app.press("schema-item-schemas/ApiError.schema.yaml");
-  expect(app.shows("schema-json-editor")).toBe(true);
+  expect(app.shows("schema-visual-editor")).toBe(true);
+  expect(app.shows("schema-json-editor")).toBe(false);
   await app.press("text:◫ 双页对比");
-  expect(app.shows("schema-json-editor")).toBe(true);
+  expect(app.shows("schema-visual-editor")).toBe(true);
+  expect(app.shows("schema-json-editor")).toBe(false);
   expect(app.shows("compact-mode-picker")).toBe(true);
   expect(app.shows("send-http-btn")).toBe(true);
   await app.press("text:◫ 双页对比");
@@ -624,7 +679,31 @@ test("shared models open once per tab, preserve edits and guard unsaved changes"
 
   await app.press("new-schema-btn");
   expect(app.shows("schema-name-input")).toBe(true);
+  expect(app.shows("schema-visual-editor")).toBe(true);
   expect(app.texts()).toContain("未保存");
+  await app.press("schema-add-field-btn");
+  await app.waitUntil(() => app.texts().join("\n").includes("2 个字段"), { timeout: 3000 });
+
+  // Compose nested `map<integer, array<ApiError>>` via base `map`/`array` + subtype picker
+  await app.press("schema-field-type-field_2");
+  await app.waitUntil(() => app.shows("type-opt-root-map"), { timeout: 3000 });
+  expect(app.shows("type-opt-root-array")).toBe(true);
+  expect(app.texts()).not.toContain("array<string>");
+  expect(app.texts()).not.toContain("array<$ref>");
+  await app.press("type-opt-root-map");
+  await app.waitUntil(() => app.shows("type-key-opt-root-integer"), { timeout: 3000 });
+  await app.press("type-key-opt-root-integer");
+  await app.press("type-opt-root.val-array");
+  await app.waitUntil(() => app.shows("type-opt-root.val.item-$ref"), { timeout: 3000 });
+  await app.press("type-opt-root.val.item-$ref");
+  await app.waitUntil(() => app.shows("type-ref-opt-root.val.item-ApiError"), { timeout: 3000 });
+  await app.press("type-ref-opt-root.val.item-ApiError");
+  await app.press("type-picker-done-btn");
+  await app.waitUntil(() => app.shows("schema-embedded-row-field_2.code"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("map<integer, array<ApiError>>");
+
+  await app.press("schema-raw-toggle-btn");
+  await app.waitUntil(() => app.shows("schema-json-editor"), { timeout: 3000 });
   await app.type("schema-json-editor", "!");
   await app.keyboard.press("mod+s");
   expect(app.texts().join("\n")).toContain("JSON Schema 格式错误");
@@ -886,7 +965,157 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   await app.waitUntil(() => app.shows("folder-settings-editor"), { timeout: 3000 });
   expect(app.shows("id:workbench-tab-folder:collections/order")).toBe(true);
 
-  // 7. Clean up temporary subfolder via 2-step safe delete so demo-project stays spotless on disk
+  // 7. Verify Import inside `+ ▾` menu defaults to root folder, and importing into a target folder places endpoints under that folder
+  await app.press("sidebar-create-menu-btn");
+  await app.waitUntil(() => app.shows("sidebar-import-btn"), { timeout: 3000 });
+  await app.press("sidebar-import-btn");
+  await app.waitUntil(() => app.shows("import-folder-select"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("根目录 (collections/)");
+  await app.press("关闭");
+  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 3000 });
+
+  await app.press(tmpFolderTabId);
+  await app.waitUntil(() => app.shows("folder-import-btn"), { timeout: 3000 });
+  await app.press("folder-import-btn");
+  await app.waitUntil(() => app.shows("import-folder-select"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain(`${tmpFolderPath}/`);
+  await app.type(
+    "import-text-input",
+    `curl -X POST https://httpbin.org/post -H "X-Import: ok" -d '{"refund":1}'`,
+  );
+  await app.press("import-submit-btn");
+  await app.waitUntil(() => app.shows("import-diff-preview"), { timeout: 4000 });
+  expect(app.texts().join("\n")).toContain("新增 +1");
+  await app.press("import-confirm-btn");
+  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 4000 });
+  await app.waitUntil(
+    () => app.shows(`id:tree-item-ep:${tmpFolderPath}/post_post.http.yaml`),
+    { timeout: 4000 },
+  );
+
+  // 7b. Verify File Upload import mode with Swagger 2.0 YAML (definitions + paths) auto-detection into target subfolder
+  const sampleSwaggerYaml = [
+    'swagger: "2.0"',
+    "info:",
+    "  title: Refund Status API",
+    "  version: 1.0.0",
+    "definitions:",
+    "  RefundItemE2eTmp:",
+    "    type: object",
+    "    properties:",
+    "      itemCode:",
+    "        type: string",
+    "        description: 退款明细项编码",
+    "  RefundStatusRespE2eTmp:",
+    "    type: object",
+    "    properties:",
+    "      items:",
+    "        type: array",
+    "        description: 退款明细列表",
+    "        items:",
+    "          $ref: '#/definitions/RefundItemE2eTmp'",
+    "          type: object",
+    "      status:",
+    "        type: string",
+    "paths:",
+    "  /v2/refund-status:",
+    "    get:",
+    "      summary: 查询退款状态",
+    "      responses:",
+    "        '200':",
+    "          description: OK",
+    "          schema:",
+    "            $ref: '#/definitions/RefundStatusRespE2eTmp'",
+  ].join("\n");
+  app.onPick(() => [
+    {
+      name: "openapi.yaml",
+      type: "application/yaml",
+      data: new Uint8Array(Buffer.from(sampleSwaggerYaml, "utf-8")),
+    },
+  ]);
+
+  await app.press(tmpFolderTabId);
+  await app.waitUntil(() => app.shows("folder-import-btn"), { timeout: 3000 });
+  await app.press("folder-import-btn");
+  await app.waitUntil(() => app.shows("import-source-file"), { timeout: 3000 });
+  await app.press("import-source-file");
+  await app.waitUntil(() => app.shows("import-pick-file-btn"), { timeout: 3000 });
+  await app.press("import-pick-file-btn");
+  await app.waitUntil(() => app.texts().includes("openapi.yaml"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("已自动切换为 OpenAPI 3.x");
+  await app.press("import-submit-btn");
+  await app.waitUntil(() => app.shows("import-diff-preview"), { timeout: 4000 });
+  expect(app.texts().join("\n")).toContain("数据模型 (2)");
+  expect(app.texts().join("\n")).toContain("新增 +");
+  await app.press("import-confirm-btn");
+  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 4000 });
+  await app.waitUntil(
+    () => app.shows(`id:tree-item-ep:${tmpFolderPath}/get_v2_refund_status.http.yaml`),
+    { timeout: 4000 },
+  );
+  // Verify Swagger 2.0 `definitions` models + nested `array<$ref>` embedded fields & jump link
+  await app.press("nav-schemas");
+  await app.waitUntil(
+    () => app.shows("schema-item-schemas/refundstatusrespe2etmp.schema.yaml"),
+    { timeout: 3000 },
+  );
+  await app.press("schema-item-schemas/refundstatusrespe2etmp.schema.yaml");
+  await app.waitUntil(() => app.shows("schema-embedded-row-items.itemCode"), { timeout: 3000 });
+  const nestedModelText = app.texts().join("\n");
+  expect(app.shows("schema-visual-editor")).toBe(true);
+  expect(nestedModelText).toContain("array<RefundItemE2eTmp>");
+  expect(nestedModelText).toContain("itemCode");
+  expect(nestedModelText).toContain("退款明细项编码");
+  await app.press("schema-ref-jump-items");
+  await app.waitUntil(
+    () => app.shows("id:workbench-tab-schema:schemas/refunditeme2etmp.schema.yaml"),
+    { timeout: 3000 },
+  );
+  await app.press("close-active-tab-btn");
+  await app.press("close-active-tab-btn");
+  await app.press("nav-collections");
+  await app.waitUntil(() => app.shows("sidebar-collections-header"), { timeout: 3000 });
+
+  // 7c. Verify URL Import mode UI & error banner on invalid URL scheme
+  await app.press(tmpFolderTabId);
+  await app.waitUntil(() => app.shows("folder-import-btn"), { timeout: 3000 });
+  await app.press("folder-import-btn");
+  await app.waitUntil(() => app.shows("import-source-url"), { timeout: 3000 });
+  await app.press("import-source-url");
+  await app.waitUntil(() => app.shows("import-url-input"), { timeout: 3000 });
+  expect(app.shows("import-fetch-url-btn")).toBe(true);
+  expect(app.shows("import-url-header-key")).toBe(true);
+  expect(app.shows("import-url-insecure-tls")).toBe(true);
+  await app.type("import-url-input", "ftp://invalid.local/spec.yaml");
+  await app.press("import-fetch-url-btn");
+  await app.waitUntil(() => app.shows("import-error-banner"), { timeout: 4000 });
+  expect(app.texts().join("\n")).toContain("http://");
+  await app.press("关闭");
+  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 3000 });
+
+  // 7d. Verify Import History persists prior imports and opens Diff Preview for one-click re-import
+  await app.press(tmpFolderTabId);
+  await app.waitUntil(() => app.shows("folder-import-btn"), { timeout: 3000 });
+  await app.press("folder-import-btn");
+  await app.waitUntil(() => app.shows("import-tab-history"), { timeout: 3000 });
+  await app.press("import-tab-history");
+  await app.waitUntil(() => app.shows("import-history-item-0"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("openapi.yaml");
+  await app.press("import-history-reimport-0");
+  await app.waitUntil(() => app.shows("import-diff-preview"), { timeout: 4000 });
+  expect(app.texts().join("\n")).toContain("未变更");
+  await app.press("关闭");
+  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 3000 });
+
+  // 8. Clean up temporary subfolder & temporary imported schema so demo-project stays spotless on disk
+  await app.press("project-switcher");
+  const demoRoot = app.texts().find((line) => line.endsWith("demo-project"));
+  await app.keyboard.press("Escape");
+  if (demoRoot) {
+    await unlink(`${demoRoot}/schemas/refundstatusrespe2etmp.schema.yaml`).catch(() => {});
+    await unlink(`${demoRoot}/schemas/refunditeme2etmp.schema.yaml`).catch(() => {});
+  }
   await app.press(tmpFolderTabId);
   await app.waitUntil(() => app.shows("folder-delete-btn"), { timeout: 3000 });
   await app.press("folder-delete-btn");

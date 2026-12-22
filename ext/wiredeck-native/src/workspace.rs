@@ -1002,7 +1002,88 @@ fn write_text(path: &Path, content: &str) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 /// Loads a full `ProjectData` from disk, combining SQLite runtime variables and `.env.local`.
+static PROJECT_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<ProjectData>>>,
+> = std::sync::OnceLock::new();
+
+fn project_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<ProjectData>>> {
+    PROJECT_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn canonical_key(root: &Path) -> PathBuf {
+    root.canonicalize().unwrap_or_else(|_| root.to_path_buf())
+}
+
+/// Invalidates the in-memory `ProjectData` cache entry for `root`.
+pub fn invalidate_project_cache(root: &Path) {
+    let key = canonical_key(root);
+    if let Ok(mut guard) = project_cache().lock() {
+        guard.remove(&key);
+        guard.remove(root);
+    }
+}
+
+/// Clears all cached `ProjectData` entries (e.g. after runtime variable SQLite mutations).
+pub fn clear_all_project_caches() {
+    if let Ok(mut guard) = project_cache().lock() {
+        guard.clear();
+    }
+}
+
+/// Returns a cached `Arc<ProjectData>` for fast synchronous read-only previews/validations
+/// without re-reading hundreds of YAML files from disk, falling back to `load_project` on cache miss.
+pub fn get_cached_or_load_project(
+    root: &Path,
+    requested_env: Option<&str>,
+) -> Result<std::sync::Arc<ProjectData>, String> {
+    let key = canonical_key(root);
+    let cached_opt = project_cache()
+        .lock()
+        .ok()
+        .and_then(|g| g.get(&key).cloned());
+    if let Some(cached) = cached_opt {
+        let req = requested_env.map(str::trim).filter(|s| !s.is_empty());
+        if req.is_none() || req == Some(cached.active_environment.as_str()) {
+            return Ok(cached);
+        }
+        if let Some(env_id) = req {
+            let mut adjusted = (*cached).clone();
+            adjusted.active_environment = env_id.to_owned();
+            adjusted.runtime_vars = storage::with_storage(|db| {
+                db.get_runtime_vars(&adjusted.id, env_id)
+            })
+            .unwrap_or_default();
+            return Ok(std::sync::Arc::new(adjusted));
+        }
+    }
+    let loaded = load_project(root, requested_env)?;
+    Ok(std::sync::Arc::new(loaded))
+}
+
+/// Loads a YAML project directory from disk without recording it to `projects_recent` or polluting
+/// the global cache (used for ephemeral dry-run import staging previews).
+pub fn load_project_readonly(
+    root: &Path,
+    requested_env: Option<&str>,
+) -> Result<ProjectData, String> {
+    load_project_inner(root, requested_env, false)
+}
+
+/// Loads a YAML project directory from disk and records it in SQLite `projects_recent`.
 pub fn load_project(root: &Path, requested_env: Option<&str>) -> Result<ProjectData, String> {
+    let proj = load_project_inner(root, requested_env, true)?;
+    let key = canonical_key(root);
+    if let Ok(mut guard) = project_cache().lock() {
+        guard.insert(key, std::sync::Arc::new(proj.clone()));
+    }
+    Ok(proj)
+}
+
+fn load_project_inner(
+    root: &Path,
+    requested_env: Option<&str>,
+    record_recent: bool,
+) -> Result<ProjectData, String> {
     if !root.exists() {
         return Err(format!("Project directory does not exist: {}", root.display()));
     }
@@ -1099,17 +1180,21 @@ pub fn load_project(root: &Path, requested_env: Option<&str>) -> Result<ProjectD
         .filter(|id| environments.iter().any(|e| e.id == *id))
         .unwrap_or_else(|| environments[0].id.clone());
 
-    // Record project in recent list & load SQLite runtime vars
-    let runtime_vars = storage::with_storage(|db| {
-        let _ = db.record_recent_project(
-            &project_id,
-            &proj_yaml.name,
-            &root_canon.to_string_lossy(),
-            &active_environment,
-        );
-        db.get_runtime_vars(&project_id, &active_environment)
-    })
-    .unwrap_or_default();
+    // Record project in recent list (unless read-only staging preview) & load SQLite runtime vars
+    let runtime_vars = if record_recent {
+        storage::with_storage(|db| {
+            let _ = db.record_recent_project(
+                &project_id,
+                &proj_yaml.name,
+                &root_canon.to_string_lossy(),
+                &active_environment,
+            );
+            db.get_runtime_vars(&project_id, &active_environment)
+        })
+        .unwrap_or_default()
+    } else {
+        BTreeMap::new()
+    };
 
     // Load schemas/*.schema.yaml
     let mut schemas = Vec::new();
@@ -1142,6 +1227,8 @@ pub fn load_project(root: &Path, requested_env: Option<&str>) -> Result<ProjectD
             }
         }
     }
+
+    let schema_idx = schema::SchemaIndex::new(&schemas);
 
     // Load collections/ and mcp/
     let mut folders = Vec::new();
@@ -1194,7 +1281,7 @@ pub fn load_project(root: &Path, requested_env: Option<&str>) -> Result<ProjectD
                             .parent()
                             .map(|par| relative_unix(&root_canon, par))
                             .unwrap_or_default();
-                        endpoints.push(yaml_to_endpoint(dto, rel, folder_path, &schemas));
+                        endpoints.push(yaml_to_endpoint(dto, rel, folder_path, &schema_idx));
                     }
                 }
             }
@@ -1341,7 +1428,7 @@ fn yaml_to_endpoint(
     dto: EndpointFileYaml,
     rel_path: String,
     folder_path: String,
-    schemas: &[SchemaDoc],
+    schema_idx: &schema::SchemaIndex,
 ) -> EndpointDoc {
     let headers: Vec<KvParam> = dto.spec.headers.into_iter().map(spec_param_to_kv).collect();
     let query_source = if dto.kind == ProtocolKind::Aisse && !dto.spec.prompt_variables.is_empty() {
@@ -1372,7 +1459,7 @@ fn yaml_to_endpoint(
                         .and_then(JsonValue::as_str)
                         .unwrap_or("")
                         .to_owned();
-                    let resolved = schema::deref_schema(&v, schemas, 0);
+                    let resolved = schema::deref_schema_indexed(&v, schema_idx, 0);
                     (
                         r,
                         serde_json::to_string_pretty(&resolved).unwrap_or_default(),
@@ -1388,7 +1475,7 @@ fn yaml_to_endpoint(
     let mut response_schemas = BTreeMap::new();
     for (code, resp) in dto.spec.responses {
         if let Some(s) = resp.schema {
-            let resolved = schema::deref_schema(&s, schemas, 0);
+            let resolved = schema::deref_schema_indexed(&s, schema_idx, 0);
             if let Ok(pretty) = serde_json::to_string_pretty(&resolved) {
                 response_schemas.insert(code, pretty);
             }
@@ -1787,6 +1874,7 @@ pub fn save_endpoint_spec(root: &Path, endpoint: &EndpointDoc) -> Result<String,
     };
     let yaml = serialize_endpoint_yaml(endpoint)?;
     write_text(&root.join(&rel), &yaml)?;
+    invalidate_project_cache(root);
     Ok(rel)
 }
 
@@ -1833,7 +1921,9 @@ pub fn save_endpoint_case(
     }
 
     let updated = serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())?;
-    write_text(&path, &updated)
+    let res = write_text(&path, &updated);
+    invalidate_project_cache(root);
+    res
 }
 
 /// Deletes an endpoint file from disk.
@@ -1842,6 +1932,7 @@ pub fn delete_endpoint(root: &Path, rel_path: &str) -> Result<(), String> {
     if target.exists() {
         fs::remove_file(&target).map_err(|e| e.to_string())?;
     }
+    invalidate_project_cache(root);
     Ok(())
 }
 
@@ -1857,7 +1948,9 @@ pub fn save_environment(root: &Path, env: &EnvironmentDoc) -> Result<(), String>
         variables: env.variables.clone(),
     };
     let yaml = serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())?;
-    write_text(&root.join("environments").join(format!("{slug}.yaml")), &yaml)
+    let res = write_text(&root.join("environments").join(format!("{slug}.yaml")), &yaml);
+    invalidate_project_cache(root);
+    res
 }
 
 /// Loads private local secrets from `environments/.env.local`.
@@ -1877,7 +1970,9 @@ pub fn save_local_secrets(root: &Path, secrets: &BTreeMap<String, String>) -> Re
         next.push_str("environments/.env.local\n");
         let _ = write_text(&gitignore, &next);
     }
-    write_dotenv(&root.join("environments/.env.local"), secrets)
+    let res = write_dotenv(&root.join("environments/.env.local"), secrets);
+    invalidate_project_cache(root);
+    res
 }
 
 fn build_project_yaml(doc: &ProjectSettingsDoc) -> ProjectYaml {
@@ -1988,7 +2083,9 @@ pub fn save_project_settings(root: &Path, doc: &ProjectSettingsDoc) -> Result<()
         return Err("项目名称不能为空".to_owned());
     }
     let yaml = project_settings_to_yaml_string(doc)?;
-    write_text(&root.join("project.yaml"), &yaml)
+    let res = write_text(&root.join("project.yaml"), &yaml);
+    invalidate_project_cache(root);
+    res
 }
 
 /// Saves a folder metadata document (`<folder_rel_path>/_folder.yaml`).
@@ -1997,6 +2094,7 @@ pub fn save_folder_doc(root: &Path, folder: &FolderDoc) -> Result<String, String
     let yaml = folder_doc_to_yaml_string(folder)?;
     let target = format!("{rel}/_folder.yaml");
     write_text(&root.join(&target), &yaml)?;
+    invalidate_project_cache(root);
     Ok(target)
 }
 
@@ -2054,6 +2152,7 @@ pub fn delete_folder(root: &Path, folder_rel_path: &str) -> Result<(), String> {
     if target.exists() {
         fs::remove_dir_all(&target).map_err(|e| format!("删除目录失败: {e}"))?;
     }
+    invalidate_project_cache(root);
     Ok(())
 }
 
@@ -2076,7 +2175,9 @@ pub fn merge_project_globals(
         dto.globals.entry(k.clone()).or_insert_with(|| v.clone());
     }
     let updated = serde_yaml_ng::to_string(&dto).map_err(|e| e.to_string())?;
-    write_text(&proj_path, &updated)
+    let res = write_text(&proj_path, &updated);
+    invalidate_project_cache(root);
+    res
 }
 
 /// Computes a fast metadata fingerprint (`count:bytes:max_mtime_ns`) for external Git/disk hot-reload.
@@ -2243,6 +2344,7 @@ pub fn save_schema(root: &Path, schema_doc: &SchemaDoc) -> Result<String, String
     } else {
         write_text(&root.join(&rel), &yaml)?;
     }
+    invalidate_project_cache(root);
     Ok(rel)
 }
 
@@ -2314,19 +2416,55 @@ pub fn default_rel_path_for(endpoint: &EndpointDoc) -> String {
     format!("{folder}/{slug}.{ext}")
 }
 
+/// Expands a leading `~` or `~/` (`~\`) against `$HOME` / `%USERPROFILE%`.
+pub fn expand_tilde(raw: &str) -> std::path::PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        return std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(trimmed));
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            return std::path::PathBuf::from(home).join(rest);
+        }
+    }
+    std::path::PathBuf::from(trimmed)
+}
+
 /// Converts a display name into a filesystem-safe slug.
+/// Produces a deterministic hash slug for non-empty non-ASCII names (e.g. Chinese tags/schemas)
+/// so repeated imports group into the same folder and overwrite schemas idempotently.
 pub fn sanitize_slug(input: &str) -> String {
     let mut out = String::new();
     for ch in input.chars() {
         if ch.is_ascii_alphanumeric() {
             out.push(ch.to_ascii_lowercase());
-        } else if (ch == '-' || ch == '_' || ch == ' ' || ch == '/') && !out.ends_with('_') {
+        } else if matches!(
+            ch,
+            '-' | '_' | ' ' | '/' | '.' | ':' | '<' | '>' | '[' | ']' | '«' | '»'
+        ) && !out.ends_with('_')
+        {
             out.push('_');
         }
     }
     let trimmed = out.trim_matches('_');
     if trimmed.is_empty() {
-        format!("item_{}", &uuid::Uuid::new_v4().simple().to_string()[..6])
+        let clean = input.trim();
+        if clean.is_empty() {
+            format!("item_{}", &uuid::Uuid::new_v4().simple().to_string()[..6])
+        } else {
+            use sha2::{Digest, Sha256};
+            let digest = Sha256::digest(clean.as_bytes());
+            format!(
+                "item_{:02x}{:02x}{:02x}{:02x}",
+                digest[0], digest[1], digest[2], digest[3]
+            )
+        }
     } else {
         trimmed.to_owned()
     }

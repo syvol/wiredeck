@@ -1,10 +1,11 @@
 //! Left Activity Bar + Multi-Protocol Asset Explorer (`<Tree>`),
 //! Shared Schemas (`schemas/*.schema.yaml`), Collection Runner (M7), and SQLite History (M8).
 
-import { Clipboard, colorScheme, computed, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, colorScheme, computed, List, Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Input, Popover, Tooltip, Tree, type TreeEntry, type TreeItem } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { InteropApi, type EndpointDoc, type ProtocolKind } from "wiredeck-native";
+import { summarizeSchemaDoc } from "../editors/VisualSchemaTree";
 import { formatKeystroke, resolveShortcut } from "../state/shortcuts";
 import { TitleIcon, type TitleIconName } from "./TitleIcon";
 import {
@@ -24,6 +25,7 @@ import {
   notify,
   openEndpointTab,
   openFolderSettingsTab,
+  openImportModal,
   openNewFolderModal,
   openProjectSettingsTab,
   openResponseDiffWithHistory,
@@ -70,6 +72,7 @@ export function AppSidebar() {
   });
   const {
     userExpandedIds,
+    schemaFilter,
     runnerFolder,
     runnerConcurrency,
     runnerIncludeCases,
@@ -77,6 +80,21 @@ export function AppSidebar() {
     showDatasetInput,
     historyFilter,
   } = sidebarState();
+  const filteredSchemas = computed(() => {
+    const q = schemaFilter().trim().toLowerCase();
+    const list = project()?.schemas ?? [];
+    const matched = q
+      ? list.filter(
+          (s) =>
+            (s.name ?? "").toLowerCase().includes(q) ||
+            (s.description ?? "").toLowerCase().includes(q),
+        )
+      : list;
+    return matched.map((doc) => ({
+      doc,
+      meta: summarizeSchemaDoc(doc.schemaJson),
+    }));
+  });
   const filteredHistory = computed(() => {
     const q = historyFilter().trim().toLowerCase();
     const list = historyEntries();
@@ -108,24 +126,30 @@ export function AppSidebar() {
       }
     >();
 
+    const rootEndpoints: EndpointDoc[] = [];
     const folderBuckets = new Map<string, EndpointDoc[]>();
     for (const ep of endpoints) {
       const hay = `${ep.name ?? ""} ${ep.path ?? ""} ${ep.kind ?? ""} ${ep.method ?? ""}`.toLowerCase();
       if (filter && !hay.includes(filter)) continue;
-      const fp = ep.folderPath || (ep.kind === "mcp" ? "mcp" : "collections");
-      const list = folderBuckets.get(fp) ?? [];
-      list.push(ep);
-      folderBuckets.set(fp, list);
+      const fp = (ep.folderPath || (ep.kind === "mcp" ? "mcp" : "collections")).replace(/^\/+|\/+$/g, "");
+      if (fp === "collections" || fp === "") {
+        rootEndpoints.push(ep);
+      } else {
+        const list = folderBuckets.get(fp) ?? [];
+        list.push(ep);
+        folderBuckets.set(fp, list);
+      }
     }
 
     const folderMap = new Map<string, { fp: string; title: string; order: number }>();
     for (const f of folders) {
       const fp = (f.relPath ?? "").replace(/^\/+|\/+$/g, "");
-      if (!fp) continue;
+      if (!fp || fp === "collections") continue;
       folderMap.set(fp, { fp, title: f.name || fp, order: f.order ?? 0 });
     }
     for (const fp of folderBuckets.keys()) {
       const clean = fp.replace(/^\/+|\/+$/g, "");
+      if (!clean || clean === "collections") continue;
       if (!folderMap.has(clean)) {
         folderMap.set(clean, {
           fp: clean,
@@ -152,6 +176,33 @@ export function AppSidebar() {
       }
     }
 
+    const buildEndpointNode = (ep: EndpointDoc): TreeItem => {
+      const eid = `ep:${ep.relPath}`;
+      metaMap.set(eid, {
+        type: "endpoint",
+        endpoint: ep,
+        badge: protocolBadgeStyle(ep.kind, ep.method),
+      });
+      const cases = ep.cases ?? [];
+      const children: TreeItem[] = cases.map((c) => {
+        const cid = `case:${ep.relPath}::${c.id}`;
+        metaMap.set(cid, {
+          type: "case",
+          endpoint: ep,
+          caseId: c.id ?? "",
+        });
+        return {
+          id: cid,
+          label: c.name ?? c.id ?? "Case",
+        };
+      });
+      return {
+        id: eid,
+        label: ep.name ?? ep.relPath ?? "Endpoint",
+        children: children.length > 0 ? children : undefined,
+      };
+    };
+
     const buildFolderNode = (fp: string): TreeItem | null => {
       const info = folderMap.get(fp);
       if (!info) return null;
@@ -165,32 +216,7 @@ export function AppSidebar() {
 
       const fid = `folder:${fp}`;
       metaMap.set(fid, { type: "folder", folderPath: fp });
-      const epNodes: TreeItem[] = eps.map((ep) => {
-        const eid = `ep:${ep.relPath}`;
-        metaMap.set(eid, {
-          type: "endpoint",
-          endpoint: ep,
-          badge: protocolBadgeStyle(ep.kind, ep.method),
-        });
-        const cases = ep.cases ?? [];
-        const children: TreeItem[] = cases.map((c) => {
-          const cid = `case:${ep.relPath}::${c.id}`;
-          metaMap.set(cid, {
-            type: "case",
-            endpoint: ep,
-            caseId: c.id ?? "",
-          });
-          return {
-            id: cid,
-            label: c.name ?? c.id ?? "Case",
-          };
-        });
-        return {
-          id: eid,
-          label: ep.name ?? ep.relPath ?? "Endpoint",
-          children: children.length > 0 ? children : undefined,
-        };
-      });
+      const epNodes: TreeItem[] = eps.map(buildEndpointNode);
 
       return {
         id: fid,
@@ -204,6 +230,9 @@ export function AppSidebar() {
     for (const fp of rootFolderPaths) {
       const node = buildFolderNode(fp);
       if (node) items.push(node);
+    }
+    for (const ep of rootEndpoints) {
+      items.push(buildEndpointNode(ep));
     }
 
     return { items, metaMap };
@@ -369,8 +398,21 @@ export function AppSidebar() {
                           新建目录
                         </Text>
                       </Button>
-                      <View class="h-px bg-border/70 my-0.5 mx-1" />
                     </If>
+                    <Button
+                      testID="sidebar-import-btn"
+                      onPress={() => {
+                        createMenuOpen.set(false);
+                        openImportModal("collections", "curl");
+                      }}
+                      class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2"
+                    >
+                      <TitleIcon name="import" size={14} />
+                      <Text class="text-xs font-medium text-popover-foreground flex-1">
+                        {project() ? "导入接口…" : "导入 cURL…"}
+                      </Text>
+                    </Button>
+                    <View class="h-px bg-border/70 my-0.5 mx-1" />
                     <Button
                       testID="new-scratchpad-btn"
                       onPress={() => {
@@ -491,6 +533,14 @@ export function AppSidebar() {
                                   },
                                 ]
                               : []),
+                            {
+                              label: "导入到此目录...",
+                              onSelect: () =>
+                                openImportModal(
+                                  fp,
+                                  fp === "mcp" || fp.startsWith("mcp/") ? "mcp" : "curl",
+                                ),
+                            },
                             {
                               label: "▶ 运行此目录集合测试",
                               onSelect: () => {
@@ -625,40 +675,138 @@ export function AppSidebar() {
           </View>
         </If>
 
-        {/* Shared Schemas Section */}
+        {/* Shared Schemas Section — Compact Searchable Virtualized List */}
         <If when={sidebarSection() === "schemas"}>
-          <View class="flex-1 flex-col p-2 gap-2 min-h-0 overflow-hidden">
-            <View class="flex-row items-center justify-between">
-              <Text class="text-xs font-semibold text-foreground">公共数据模型 ($ref)</Text>
-              <Button
-                testID="new-schema-btn"
-                onPress={() => openSchemaTab()}
-                class="px-2 py-0.5 rounded bg-primary"
-              >
-                <Text class="text-[10px] text-primary-foreground">+ 模型</Text>
-              </Button>
-            </View>
-            <Scroll class="flex-1">
-              <View class="gap-1.5">
-                <Each of={project()?.schemas ?? []} key={(s) => s.relPath ?? s.name ?? ""}>
-                  {(s) => (
-                    <Button
-                      testID={`schema-item-${s().relPath}`}
-                      onPress={() => openSchemaTab(s())}
-                      selected={activeSchemaPath() === s().relPath}
-                      class="p-2 rounded bg-card border border-border hover:bg-accent/50 hover:border-primary/50 selected:bg-primary/10 selected:border-primary/50 items-start gap-0.5"
-                    >
-                      <Text class="text-xs font-semibold font-mono text-foreground">
-                        {s().name}
-                      </Text>
-                      <Text class="text-[10px] text-muted-foreground line-clamp-2">
-                        {s().description || s().relPath}
-                      </Text>
-                    </Button>
-                  )}
-                </Each>
+          <View class="flex-1 flex-col min-h-0 overflow-hidden">
+            <View class="p-2 border-b border-border gap-1.5">
+              <View class="flex-row items-center justify-between gap-1.5 min-w-0">
+                <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
+                  <Text class="text-xs font-semibold text-foreground line-clamp-1">
+                    数据模型
+                  </Text>
+                  <View class="px-1.5 py-0.5 rounded bg-muted">
+                    <Text class="text-[10px] font-mono text-muted-foreground">
+                      {schemaFilter().trim()
+                        ? `${filteredSchemas().length}/${(project()?.schemas ?? []).length}`
+                        : `${(project()?.schemas ?? []).length}`}
+                    </Text>
+                  </View>
+                </View>
+                <Button
+                  testID="new-schema-btn"
+                  accessibilityLabel="新建数据模型"
+                  tooltip={
+                    <Tooltip placement="bottom" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
+                      <Text class="text-xs text-popover-foreground">新建数据模型</Text>
+                    </Tooltip>
+                  }
+                  onPress={() => openSchemaTab()}
+                  class="size-[26px] rounded-md bg-primary hover:bg-primary/90 items-center justify-center shrink-0"
+                >
+                  <TitleIcon name="plus" size={14} color="#ffffff" />
+                </Button>
               </View>
-            </Scroll>
+
+              <View class="h-7 px-2 rounded-md bg-background border border-input flex-row items-center gap-1.5">
+                <TitleIcon name="search" size={12} />
+                <Input
+                  testID="schema-filter-input"
+                  value={schemaFilter()}
+                  placeholder="搜索模型名称 / 描述..."
+                  onChange={(e) => schemaFilter.set(e.value)}
+                  class="flex-1 h-7 text-xs bg-transparent text-foreground"
+                />
+                <If when={Boolean(schemaFilter())}>
+                  <Button
+                    testID="schema-filter-clear-btn"
+                    onPress={() => schemaFilter.set("")}
+                    class="size-4 rounded hover:bg-accent items-center justify-center shrink-0"
+                  >
+                    <Text class="text-[10px] text-muted-foreground">×</Text>
+                  </Button>
+                </If>
+              </View>
+            </View>
+
+            <List
+              each={filteredSchemas()}
+              keyExtractor={(item) => item.doc.relPath || item.doc.name || ""}
+              contentClass="p-1.5 gap-0.5"
+              class="flex-1 min-h-0"
+              empty={
+                <View class="p-6 items-center justify-center gap-1">
+                  <Text class="text-xs text-muted-foreground">
+                    {schemaFilter().trim() ? "未找到匹配的数据模型" : "暂无公共数据模型"}
+                  </Text>
+                </View>
+              }
+            >
+              {(entry) => (
+                <Button
+                  testID={`schema-item-${entry().doc.relPath}`}
+                  selected={activeSchemaPath() === entry().doc.relPath}
+                  onPress={() => openSchemaTab(entry().doc)}
+                  onContextMenu={(ev) => {
+                    const doc = entry().doc;
+                    Menu.popup(
+                      [
+                        {
+                          label: "打开数据模型",
+                          onSelect: () => openSchemaTab(doc),
+                        },
+                        {
+                          label: "复制 $ref 引用路径",
+                          onSelect: async () => {
+                            await Clipboard.writeText(`#/components/schemas/${doc.name || doc.relPath}`);
+                            notify(`已复制 #/components/schemas/${doc.name || doc.relPath}`, "success");
+                          },
+                        },
+                      ],
+                      ev.pagePosition,
+                    );
+                  }}
+                  class="px-2 py-1.5 rounded-md hover:bg-accent/70 selected:bg-primary/15 flex-row items-center gap-2"
+                >
+                  <View
+                    style={{
+                      backgroundColor: `${entry().meta.kindColor}1a`,
+                      borderColor: `${entry().meta.kindColor}44`,
+                      borderWidth: 1,
+                    }}
+                    class="w-9 py-0.5 rounded items-center justify-center shrink-0"
+                  >
+                    <Text
+                      style={{ color: entry().meta.kindColor }}
+                      class="text-[9px] font-bold font-mono"
+                    >
+                      {entry().meta.kindLabel}
+                    </Text>
+                  </View>
+                  <View class="flex-1 min-w-0">
+                    <Text
+                      class={
+                        activeSchemaPath() === entry().doc.relPath
+                          ? "text-xs font-semibold text-primary line-clamp-1"
+                          : "text-xs font-medium text-foreground line-clamp-1"
+                      }
+                      style={{ textOverflow: "ellipsis-middle" }}
+                    >
+                      {entry().doc.name}
+                    </Text>
+                    <If when={Boolean(entry().doc.description)}>
+                      <Text class="text-[10px] text-muted-foreground line-clamp-1">
+                        {entry().doc.description}
+                      </Text>
+                    </If>
+                  </View>
+                  <If when={entry().meta.fieldCount > 0}>
+                    <Text class="text-[10px] font-mono text-muted-foreground shrink-0">
+                      {entry().meta.fieldCount}
+                    </Text>
+                  </If>
+                </Button>
+              )}
+            </List>
           </View>
         </If>
 

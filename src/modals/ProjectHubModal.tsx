@@ -6,12 +6,15 @@
 
 import { computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Tab, Tabs } from "nsh/base";
+import { WorkspaceApi } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
+import { TitleIcon } from "../shell/TitleIcon";
 import {
   archiveModalTabId,
   archiveScratchpadToProject,
   checkExternalProjectChanges,
   createNewProjectAt,
+  notify,
   openProjects,
   openTabs,
   pendingCloseAfterArchiveTabId,
@@ -22,10 +25,42 @@ import {
   switchProject,
 } from "../state/store";
 
+function fileUriToPath(uri: string): string {
+  let path = uri.trim();
+  if (path.startsWith("file://")) {
+    path = path.slice("file://".length);
+    if (path.startsWith("localhost/")) path = path.slice("localhost".length);
+    if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1);
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      // Keep raw path if percent-encoding is malformed.
+    }
+  }
+  if (path.length > 1) path = path.replace(/[\\/]+$/, "");
+  return path;
+}
+
+function folderBasename(dirPath: string): string {
+  const trimmed = dirPath.trim().replace(/[\\/]+$/, "");
+  if (!trimmed) return "";
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? "";
+}
+
+function slugifyProjectFolder(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export function ProjectHubModal() {
   const openDirPath = signal("");
   const newProjName = signal("");
   const newProjPath = signal("");
+  const pickingFolder = signal(false);
   const archiveRoot = signal<string | null>(null);
   const destination = computed(() =>
     project() ?? openProjects().find((p) => p.rootPath === archiveRoot()),
@@ -41,6 +76,13 @@ export function ProjectHubModal() {
 
   const archiveName = linkedSignal<string>(() => archivingTab()?.endpoint.name ?? "");
 
+  const suggestedSubfolderSlug = computed(() => {
+    const slug = slugifyProjectFolder(newProjName());
+    const cur = newProjPath().trim().replace(/[\\/]+$/, "");
+    if (!slug || !cur) return "";
+    return folderBasename(cur).toLowerCase() === slug ? "" : slug;
+  });
+
   const closeModal = () => {
     hubTab.set("open");
     archiveRoot.set(null);
@@ -48,6 +90,81 @@ export function ProjectHubModal() {
     archiveModalTabId.set(null);
     pendingCloseAfterArchiveTabId.set(null);
     projectHubOpen.set(false);
+  };
+
+  const handleOpenSubmit = async () => {
+    const p = openDirPath().trim();
+    if (!p) return;
+    const ok = await switchProject(p);
+    if (ok) {
+      openDirPath.set("");
+      closeModal();
+    }
+  };
+
+  const handleBrowseOpenFolder = async () => {
+    if (pickingFolder()) return;
+    pickingFolder.set(true);
+    try {
+      const picked = await WorkspaceApi.pickFolder(
+        "选择本地 YAML 项目目录",
+        "打开项目",
+        openDirPath().trim() || project()?.rootPath || null,
+      );
+      if (!picked) return;
+      openDirPath.set(picked);
+      const ok = await switchProject(picked);
+      if (ok) {
+        openDirPath.set("");
+        closeModal();
+      }
+    } catch (err) {
+      notify(`选择文件夹失败: ${String(err)}`, "error");
+    } finally {
+      pickingFolder.set(false);
+    }
+  };
+
+  const handleBrowseCreateFolder = async () => {
+    if (pickingFolder()) return;
+    pickingFolder.set(true);
+    try {
+      const picked = await WorkspaceApi.pickFolder(
+        "选择新项目的存放目录（可在弹窗中新建文件夹）",
+        "选择此目录",
+        newProjPath().trim() || project()?.rootPath || null,
+      );
+      if (!picked) return;
+      newProjPath.set(picked);
+      if (!newProjName().trim()) {
+        const base = folderBasename(picked);
+        if (base) newProjName.set(base);
+      }
+    } catch (err) {
+      notify(`选择文件夹失败: ${String(err)}`, "error");
+    } finally {
+      pickingFolder.set(false);
+    }
+  };
+
+  const handleAppendSlug = () => {
+    const slug = suggestedSubfolderSlug();
+    const base = newProjPath().trim().replace(/[\\/]+$/, "");
+    if (!slug || !base) return;
+    const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
+    newProjPath.set(`${base}${sep}${slug}`);
+  };
+
+  const handleCreateSubmit = async () => {
+    const dir = newProjPath().trim();
+    if (!dir) return;
+    const nm = newProjName().trim() || folderBasename(dir) || "Wiredeck API Project";
+    const ok = await createNewProjectAt(dir, nm);
+    if (ok) {
+      newProjPath.set("");
+      newProjName.set("");
+      closeModal();
+    }
   };
 
   return (
@@ -196,6 +313,7 @@ export function ProjectHubModal() {
         <View class="px-4 py-2 border-b border-border bg-muted/30 flex-row items-center justify-between gap-2">
           <Tabs orientation="horizontal" class="flex-row gap-1">
             <Tab
+              testID="project-hub-open"
               selected={hubTab() === "open"}
               onPress={() => hubTab.set("open")}
               class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
@@ -238,27 +356,46 @@ export function ProjectHubModal() {
         </View>
 
         <If when={hubTab() === "open"}>
-          <View class="flex-1 p-4 gap-3 min-h-0 overflow-hidden">
+          <View
+            class="flex-1 p-4 gap-3 min-h-0 overflow-hidden"
+            onFileDrop={(e) => {
+              const uri = e.uris?.[0];
+              if (!uri) return;
+              const localPath = fileUriToPath(uri);
+              if (!localPath) return;
+              openDirPath.set(localPath);
+              void (async () => {
+                const ok = await switchProject(localPath);
+                if (ok) {
+                  openDirPath.set("");
+                  closeModal();
+                }
+              })();
+            }}
+          >
             <View class="gap-1.5">
               <Text class="text-xs font-semibold text-foreground">打开本地项目目录（包含 project.yaml）</Text>
-              <View class="flex-row gap-2">
+              <View class="flex-row items-center gap-2">
                 <Input
                   testID="open-project-path-input"
                   value={openDirPath()}
                   placeholder="/path/to/your-repo/api-docs"
                   onChange={(e) => openDirPath.set(e.value)}
+                  onSubmit={() => void handleOpenSubmit()}
                   class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
                 />
                 <Button
+                  testID="open-project-browse-btn"
+                  disabled={pickingFolder()}
+                  onPress={() => void handleBrowseOpenFolder()}
+                  class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border flex-row items-center gap-1.5 shrink-0 disabled:opacity-50"
+                >
+                  <TitleIcon name="folder" size={14} />
+                  <Text class="text-xs font-medium text-secondary-foreground">选择文件夹</Text>
+                </Button>
+                <Button
                   testID="open-project-submit-btn"
-                  onPress={() => {
-                    const p = openDirPath().trim();
-                    if (p) {
-                      void switchProject(p);
-                      openDirPath.set("");
-                      closeModal();
-                    }
-                  }}
+                  onPress={() => void handleOpenSubmit()}
                   class="h-8 px-3.5 rounded bg-primary items-center justify-center shrink-0"
                 >
                   <Text class="text-xs font-semibold text-primary-foreground">加载目录</Text>
@@ -310,7 +447,20 @@ export function ProjectHubModal() {
         </If>
 
         <If when={hubTab() === "create"}>
-          <View class="flex-1 p-4 gap-3">
+          <View
+            class="flex-1 p-4 gap-3"
+            onFileDrop={(e) => {
+              const uri = e.uris?.[0];
+              if (!uri) return;
+              const localPath = fileUriToPath(uri);
+              if (!localPath) return;
+              newProjPath.set(localPath);
+              if (!newProjName().trim()) {
+                const base = folderBasename(localPath);
+                if (base) newProjName.set(base);
+              }
+            }}
+          >
             <View class="gap-1">
               <Text class="text-xs font-semibold text-foreground">项目名称</Text>
               <Input
@@ -321,32 +471,57 @@ export function ProjectHubModal() {
                 class="h-8 px-2.5 text-xs bg-background text-foreground border border-input rounded"
               />
             </View>
-            <View class="gap-1">
+            <View class="gap-1.5">
               <Text class="text-xs font-semibold text-foreground">目标磁盘目录路径</Text>
-              <Input
-                testID="new-project-path-input"
-                value={newProjPath()}
-                placeholder="/Users/you/Projects/my-api-wiredeck"
-                onChange={(e) => newProjPath.set(e.value)}
-                class="h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
-              />
-              <Text class="text-[11px] text-muted-foreground">
-                将自动生成 project.yaml、environments/local.yaml、.gitignore、collections/、schemas/、mcp/ 与 protos/。
-              </Text>
+              <View class="flex-row items-center gap-2">
+                <Input
+                  testID="new-project-path-input"
+                  value={newProjPath()}
+                  placeholder="/Users/you/Projects/my-api-wiredeck"
+                  onChange={(e) => newProjPath.set(e.value)}
+                  onSubmit={() => void handleCreateSubmit()}
+                  class="flex-1 h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
+                />
+                <Button
+                  testID="new-project-browse-btn"
+                  disabled={pickingFolder()}
+                  onPress={() => void handleBrowseCreateFolder()}
+                  class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border flex-row items-center gap-1.5 shrink-0 disabled:opacity-50"
+                >
+                  <TitleIcon name="folder" size={14} />
+                  <Text class="text-xs font-medium text-secondary-foreground">选择文件夹</Text>
+                </Button>
+              </View>
+              <View class="flex-row items-center justify-between gap-2">
+                <Text
+                  class={
+                    newProjPath().trim()
+                      ? "text-[11px] font-mono text-muted-foreground flex-1 min-w-0 line-clamp-1"
+                      : "text-[11px] text-muted-foreground flex-1 min-w-0"
+                  }
+                  style={{ textOverflow: "ellipsis-middle" }}
+                >
+                  {newProjPath().trim()
+                    ? `→ ${newProjPath().trim().replace(/[\\/]+$/, "")}/project.yaml`
+                    : "将自动生成 project.yaml、environments/local.yaml、.gitignore、collections/、schemas/、mcp/ 与 protos/。"}
+                </Text>
+                <If when={Boolean(suggestedSubfolderSlug())}>
+                  <Button
+                    testID="new-project-append-slug-btn"
+                    onPress={handleAppendSlug}
+                    class="h-6 px-2 rounded bg-primary/10 hover:bg-primary/20 border border-primary/30 items-center justify-center shrink-0"
+                  >
+                    <Text class="text-[11px] font-mono font-medium text-primary">
+                      + 追加子目录 /{suggestedSubfolderSlug()}
+                    </Text>
+                  </Button>
+                </If>
+              </View>
             </View>
             <View class="flex-row justify-end pt-2">
               <Button
                 testID="create-project-submit-btn"
-                onPress={() => {
-                  const dir = newProjPath().trim();
-                  const nm = newProjName().trim() || "Wiredeck API Project";
-                  if (dir) {
-                    void createNewProjectAt(dir, nm);
-                    newProjPath.set("");
-                    newProjName.set("");
-                    closeModal();
-                  }
-                }}
+                onPress={() => void handleCreateSubmit()}
                 class="h-8 px-4 rounded bg-primary items-center justify-center"
               >
                 <Text class="text-xs font-semibold text-primary-foreground">初始化 YAML 项目</Text>

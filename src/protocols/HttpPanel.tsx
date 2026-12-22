@@ -20,6 +20,7 @@ import { bodyType } from "./bodyTypes";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
+import { SchemaDocTreeView } from "../editors/VisualSchemaTree";
 import { TitleIcon } from "../shell/TitleIcon";
 import {
   activeEnvironment,
@@ -1174,15 +1175,22 @@ export function HttpPanel(props: HttpPanelProps) {
                 </If>
 
                 <If when={respSubTab() === "spec"}>
-                  <SmartCodeEditor
-                    value={() =>
-                      props.tab().endpoint.responseSchemas?.[String(res().statusCode ?? 200)] ??
-                      "// 尚未定义此状态码的响应文档 Schema"
-                    }
-                    language={() => "json"}
-                    readOnly={true}
-                    toolbarLabel={`期望 HTTP ${res().statusCode} 响应 Schema`}
-                  />
+                  <Scroll class="flex-1 bg-card border border-border rounded-md p-3">
+                    <If
+                      when={Boolean(props.tab().endpoint.responseSchemas?.[String(res().statusCode ?? 200)])}
+                      else={
+                        <Text class="text-xs text-muted-foreground">
+                          尚未定义 HTTP {res().statusCode ?? 200} 的期望响应文档结构
+                        </Text>
+                      }
+                    >
+                      <SchemaDocTreeView
+                        schemaJson={() =>
+                          props.tab().endpoint.responseSchemas?.[String(res().statusCode ?? 200)] ?? "{}"
+                        }
+                      />
+                    </If>
+                  </Scroll>
                 </If>
               </View>
             )}

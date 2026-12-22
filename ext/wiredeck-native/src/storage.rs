@@ -10,7 +10,9 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::model::{GlobalSettings, HistoryEntry, ProtocolKind, RecentProject, WireFrame};
+use crate::model::{
+    GlobalSettings, HistoryEntry, ImportHistoryEntry, ProtocolKind, RecentProject, WireFrame,
+};
 
 static GLOBAL_DB: OnceLock<Mutex<Storage>> = OnceLock::new();
 
@@ -167,6 +169,26 @@ impl Storage {
                 value_json      TEXT NOT NULL,
                 updated_at      INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS import_history (
+                id                  TEXT PRIMARY KEY,
+                project_id          TEXT NOT NULL,
+                format              TEXT NOT NULL,
+                source_mode         TEXT NOT NULL,
+                source_label        TEXT NOT NULL DEFAULT '',
+                source_url          TEXT NOT NULL DEFAULT '',
+                source_headers_json TEXT NOT NULL DEFAULT '[]',
+                insecure_tls        INTEGER NOT NULL DEFAULT 0,
+                target_folder       TEXT NOT NULL DEFAULT 'collections',
+                raw_payload         TEXT NOT NULL DEFAULT '',
+                added_count         INTEGER NOT NULL DEFAULT 0,
+                modified_count      INTEGER NOT NULL DEFAULT 0,
+                unchanged_count     INTEGER NOT NULL DEFAULT 0,
+                schema_count        INTEGER NOT NULL DEFAULT 0,
+                created_at          INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_import_history_project_time
+                ON import_history(project_id, created_at DESC);
             ",
         )
         .map_err(|e| e.to_string())?;
@@ -566,5 +588,147 @@ impl Storage {
             )
             .map_err(|e| e.to_string())?;
         Ok(normalized)
+    }
+
+    /// Inserts an import history record (capping payload at 8 MiB and retaining latest 50 per project).
+    pub fn record_import_history(
+        &self,
+        entry: &ImportHistoryEntry,
+        raw_payload: &str,
+    ) -> Result<(), String> {
+        let id = if entry.id.is_empty() {
+            format!("imp_{}", uuid::Uuid::new_v4().simple())
+        } else {
+            entry.id.clone()
+        };
+        let created_at = if entry.created_at > 0 {
+            entry.created_at
+        } else {
+            now_ms()
+        };
+        let stored_payload = if raw_payload.len() <= 8 * 1024 * 1024 {
+            raw_payload
+        } else {
+            ""
+        };
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO import_history
+                 (id, project_id, format, source_mode, source_label, source_url,
+                  source_headers_json, insecure_tls, target_folder, raw_payload,
+                  added_count, modified_count, unchanged_count, schema_count, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                params![
+                    id,
+                    entry.project_id,
+                    entry.format,
+                    entry.source_mode,
+                    entry.source_label,
+                    entry.source_url,
+                    entry.source_headers_json,
+                    if entry.insecure_tls { 1 } else { 0 },
+                    entry.target_folder,
+                    stored_payload,
+                    entry.added_count,
+                    entry.modified_count,
+                    entry.unchanged_count,
+                    entry.schema_count,
+                    created_at,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+
+        // Retain latest 50 import history entries per project.
+        let _ = self.conn.execute(
+            "DELETE FROM import_history
+             WHERE project_id = ?1
+               AND id NOT IN (
+                 SELECT id FROM import_history
+                 WHERE project_id = ?1
+                 ORDER BY created_at DESC
+                 LIMIT 50
+               )",
+            params![entry.project_id],
+        );
+        Ok(())
+    }
+
+    /// Lists import history metadata for a project (newest first, omitting bulky `raw_payload`).
+    pub fn list_import_history(
+        &self,
+        project_id: &str,
+        limit: u32,
+    ) -> Result<Vec<ImportHistoryEntry>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, project_id, format, source_mode, source_label, source_url,
+                        source_headers_json, insecure_tls, target_folder,
+                        LENGTH(raw_payload) > 0, added_count, modified_count,
+                        unchanged_count, schema_count, created_at
+                 FROM import_history
+                 WHERE project_id = ?1
+                 ORDER BY created_at DESC
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![project_id, limit.max(1)], |row| {
+                Ok(ImportHistoryEntry {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    format: row.get(2)?,
+                    source_mode: row.get(3)?,
+                    source_label: row.get(4)?,
+                    source_url: row.get(5)?,
+                    source_headers_json: row.get(6)?,
+                    insecure_tls: row.get::<_, i64>(7)? != 0,
+                    target_folder: row.get(8)?,
+                    has_payload: row.get::<_, i64>(9)? != 0,
+                    added_count: row.get(10)?,
+                    modified_count: row.get(11)?,
+                    unchanged_count: row.get(12)?,
+                    schema_count: row.get(13)?,
+                    created_at: row.get(14)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    /// Loads the stored raw text snapshot for a single import history record.
+    pub fn get_import_history_payload(&self, id: &str) -> Result<String, String> {
+        self.conn
+            .query_row(
+                "SELECT raw_payload FROM import_history WHERE id = ?1",
+                params![id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("Import history record not found: {id}"))
+    }
+
+    /// Deletes a single import history record.
+    pub fn delete_import_history_item(&self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM import_history WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Clears all import history records for a project.
+    pub fn clear_import_history(&self, project_id: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "DELETE FROM import_history WHERE project_id = ?1",
+                params![project_id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 }

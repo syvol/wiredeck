@@ -21,11 +21,49 @@ use crate::{
     engine::session::StreamSession,
     model::{
         CollectionRunOptions, CollectionRunReport, EndpointDoc, EnvironmentDoc,
-        ExecuteRequestOptions, FolderDoc, GlobalSettings, GrpcServiceInfo, HistoryEntry, KvParam,
-        ProjectData, ProjectSettingsDoc, ProtocolKind, RecentProject, SavedCase, SchemaDiagnostic,
-        SchemaDoc, SpecDiffPreview, UnaryResult,
+        ExecuteRequestOptions, FolderDoc, GlobalSettings, GrpcServiceInfo, HistoryEntry,
+        ImportCommitRequest, ImportHistoryEntry, ImportPreviewReport, KvParam, ProjectData,
+        ProjectSettingsDoc, ProtocolKind, RecentProject, SavedCase, SchemaDiagnostic, SchemaDoc,
+        SpecDiffPreview, UnaryResult,
     },
 };
+
+static FOLDER_PICKER_FAKE_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static FOLDER_PICKER_FAKE_QUEUE: std::sync::Mutex<std::collections::VecDeque<Option<String>>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+struct FolderPickerFake;
+
+impl nsh_core::fake::Fake for FolderPickerFake {
+    fn install(&self) {
+        FOLDER_PICKER_FAKE_ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut q) = FOLDER_PICKER_FAKE_QUEUE.lock() {
+            q.clear();
+        }
+    }
+
+    fn call(&self, method: &str, args: &[nsh_core::JsonValue]) -> Result<nsh_core::JsonValue, String> {
+        match method {
+            "setNextFolder" | "push" => {
+                let next = args.first().and_then(|v| v.as_str()).map(ToOwned::to_owned);
+                FOLDER_PICKER_FAKE_QUEUE
+                    .lock()
+                    .map_err(|e| e.to_string())?
+                    .push_back(next);
+                Ok(nsh_core::JsonValue::Null)
+            }
+            "clear" => {
+                FOLDER_PICKER_FAKE_QUEUE
+                    .lock()
+                    .map_err(|e| e.to_string())?
+                    .clear();
+                Ok(nsh_core::JsonValue::Null)
+            }
+            _ => Err(format!("Unknown folder-picker fake method: {method}")),
+        }
+    }
+}
 
 /// Native module entry point imported as `wiredeck-native` in TSX.
 #[native_module("wiredeck-native")]
@@ -34,7 +72,8 @@ fn native(registry: &mut Registry) {
         .module::<WorkspaceApi>()
         .module::<EngineApi>()
         .module::<InteropApi>()
-        .class::<StreamSession>();
+        .class::<StreamSession>()
+        .fake("wiredeck-native/folder-picker", std::sync::Arc::new(FolderPickerFake));
 }
 
 fn spawn_io<T: JsValue + Send + 'static>(
@@ -83,7 +122,8 @@ impl WorkspaceApi {
         env_id: Option<String>,
     ) -> Result<Later<ProjectData>, JsError> {
         Ok(spawn_io(async move {
-            workspace::load_project(Path::new(&root_path), env_id.as_deref())
+            let resolved = workspace::expand_tilde(&root_path);
+            workspace::load_project(&resolved, env_id.as_deref())
         }))
     }
 
@@ -95,7 +135,54 @@ impl WorkspaceApi {
     /// Creates and loads a new YAML project at `root_path`.
     pub fn create_project(root_path: String, name: String) -> Result<Later<ProjectData>, JsError> {
         Ok(spawn_io(async move {
-            workspace::create_new_project(Path::new(&root_path), &name)
+            let resolved = workspace::expand_tilde(&root_path);
+            workspace::create_new_project(&resolved, &name)
+        }))
+    }
+
+    /// Opens the native OS directory chooser (`NSOpenPanel` on macOS with new-folder support,
+    /// `IFileOpenDialog` on Windows, `GtkFileDialog` on Linux) and returns the selected absolute
+    /// folder path, or `null` when the user cancels.
+    pub fn pick_folder(
+        title: Option<String>,
+        button_label: Option<String>,
+        initial_dir: Option<String>,
+    ) -> Result<Later<Option<String>>, JsError> {
+        if FOLDER_PICKER_FAKE_ACTIVE.load(std::sync::atomic::Ordering::SeqCst) {
+            let picked = FOLDER_PICKER_FAKE_QUEUE
+                .lock()
+                .map_err(|e| JsError::Error(e.to_string()))?
+                .pop_front()
+                .flatten();
+            return Ok(Later::new(async move { Ok::<_, JsError>(picked) }));
+        }
+        let mut dialog = nsh_core::file_dialog::OpenDialog::folders();
+        if let Some(t) = title.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+            dialog = dialog.title(t);
+        }
+        if let Some(lbl) = button_label
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+        {
+            dialog = dialog.button_label(lbl);
+        }
+        if let Some(dir) = initial_dir
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+        {
+            let expanded = workspace::expand_tilde(&dir);
+            if expanded.is_dir() {
+                dialog = dialog.directory(expanded);
+            } else if let Some(parent) = expanded.parent().filter(|p| p.is_dir()) {
+                dialog = dialog.directory(parent.to_path_buf());
+            }
+        }
+        Ok(Later::new(async move {
+            match nsh_core::prelude::pick_paths(dialog).await {
+                Ok(Some(paths)) => Ok(paths.into_iter().next().map(|p| p.display().to_string())),
+                Ok(None) => Ok(None),
+                Err(err) => Err(JsError::Error(err)),
+            }
         }))
     }
 
@@ -148,7 +235,9 @@ impl WorkspaceApi {
         value: String,
     ) -> Result<(), JsError> {
         storage::with_storage(|db| db.set_runtime_var(&project_id, &env_name, &key, &value, "manual"))
-            .map_err(JsError::Error)
+            .map_err(JsError::Error)?;
+        workspace::clear_all_project_caches();
+        Ok(())
     }
 
     /// Deletes a runtime variable (or clears all when `key` is empty).
@@ -158,7 +247,9 @@ impl WorkspaceApi {
         key: String,
     ) -> Result<(), JsError> {
         storage::with_storage(|db| db.delete_runtime_var(&project_id, &env_name, &key))
-            .map_err(JsError::Error)
+            .map_err(JsError::Error)?;
+        workspace::clear_all_project_caches();
+        Ok(())
     }
 
     /// Persists an unsaved local working draft to SQLite (zero Git pollution).
@@ -313,9 +404,10 @@ impl WorkspaceApi {
         folder: FolderDoc,
     ) -> Result<String, JsError> {
         let project = if root_path.is_empty() {
-            ProjectData::default()
+            std::sync::Arc::new(ProjectData::default())
         } else {
-            workspace::load_project(Path::new(&root_path), Some(&env_id)).unwrap_or_default()
+            workspace::get_cached_or_load_project(Path::new(&root_path), Some(&env_id))
+                .unwrap_or_else(|_| std::sync::Arc::new(ProjectData::default()))
         };
         let (vars, _) = env::resolve_variables(&project, &env_id, &BTreeMap::new());
         Ok(env::resolve_folder_base_url(&folder, &project, &env_id, &vars))
@@ -340,17 +432,16 @@ impl WorkspaceApi {
         json_text: String,
         schema_json: String,
     ) -> Result<Vec<SchemaDiagnostic>, JsError> {
-        let schemas = if root_path.is_empty() {
-            Vec::new()
+        let project = if root_path.is_empty() {
+            std::sync::Arc::new(ProjectData::default())
         } else {
-            workspace::load_project(Path::new(&root_path), None)
-                .map(|p| p.schemas)
-                .unwrap_or_default()
+            workspace::get_cached_or_load_project(Path::new(&root_path), None)
+                .unwrap_or_else(|_| std::sync::Arc::new(ProjectData::default()))
         };
         Ok(schema::validate_json_against_schema(
             &json_text,
             &schema_json,
-            &schemas,
+            &project.schemas,
         ))
     }
 
@@ -359,14 +450,13 @@ impl WorkspaceApi {
         root_path: String,
         schema_json: String,
     ) -> Result<Vec<KvParam>, JsError> {
-        let schemas = if root_path.is_empty() {
-            Vec::new()
+        let project = if root_path.is_empty() {
+            std::sync::Arc::new(ProjectData::default())
         } else {
-            workspace::load_project(Path::new(&root_path), None)
-                .map(|p| p.schemas)
-                .unwrap_or_default()
+            workspace::get_cached_or_load_project(Path::new(&root_path), None)
+                .unwrap_or_else(|_| std::sync::Arc::new(ProjectData::default()))
         };
-        Ok(schema::extract_schema_fields(&schema_json, &schemas))
+        Ok(schema::extract_schema_fields(&schema_json, &project.schemas))
     }
 
     /// Computes the live resolved URL preview (with active multi-service base URL & variables).
@@ -376,9 +466,10 @@ impl WorkspaceApi {
         endpoint: EndpointDoc,
     ) -> Result<String, JsError> {
         let project = if root_path.is_empty() {
-            ProjectData::default()
+            std::sync::Arc::new(ProjectData::default())
         } else {
-            workspace::load_project(Path::new(&root_path), Some(&env_id)).unwrap_or_default()
+            workspace::get_cached_or_load_project(Path::new(&root_path), Some(&env_id))
+                .unwrap_or_else(|_| std::sync::Arc::new(ProjectData::default()))
         };
         let (vars, _) = env::resolve_variables(&project, &env_id, &BTreeMap::new());
         Ok(env::resolve_endpoint_url(&endpoint, &project, &env_id, &vars))
@@ -532,24 +623,108 @@ impl InteropApi {
         interop::parse_curl(&raw_curl).map_err(JsError::Error)
     }
 
-    /// Imports Claude Desktop / Cursor `mcpServers` JSON into `mcp/*.mcp.yaml`.
-    pub fn import_mcp_servers(
-        root_path: String,
-        raw_json: String,
-    ) -> Result<Later<Vec<String>>, JsError> {
+    /// Fetches a remote OpenAPI/Postman/Apifox/MCP/cURL text document over HTTP/HTTPS
+    /// honoring Global Proxy, custom CA/mTLS certificates, and redirects.
+    pub fn fetch_remote_text(
+        url: String,
+        headers: Option<Vec<KvParam>>,
+        insecure_tls: Option<bool>,
+    ) -> Result<Later<String>, JsError> {
         Ok(spawn_io(async move {
-            interop::import_mcp_servers_json(Path::new(&root_path), &raw_json)
+            let hdrs = headers.unwrap_or_default();
+            engine::http::fetch_remote_text(&url, &hdrs, insecure_tls.unwrap_or(false)).await
         }))
     }
 
-    /// Imports OpenAPI 3.0/3.1 JSON or YAML non-destructively (preserving existing cases).
+    /// Parses and imports a cURL command directly into `target_folder` (defaults to `collections`).
+    pub fn import_curl(
+        root_path: String,
+        raw_curl: String,
+        target_folder: String,
+    ) -> Result<Later<String>, JsError> {
+        Ok(spawn_io(async move {
+            let p = Path::new(&root_path);
+            let res = interop::import_curl_to_folder(p, &raw_curl, &target_folder);
+            workspace::invalidate_project_cache(p);
+            res
+        }))
+    }
+
+    /// Imports Claude Desktop / Cursor `mcpServers` JSON into `target_folder` (defaults to `mcp`).
+    pub fn import_mcp_servers(
+        root_path: String,
+        raw_json: String,
+        target_folder: Option<String>,
+    ) -> Result<Later<Vec<String>>, JsError> {
+        Ok(spawn_io(async move {
+            let p = Path::new(&root_path);
+            let folder = target_folder.as_deref().unwrap_or("mcp");
+            let res = interop::import_mcp_servers_to_folder(p, &raw_json, folder);
+            workspace::invalidate_project_cache(p);
+            res
+        }))
+    }
+
+    /// Imports Swagger 2.0 / OpenAPI 3.0/3.1 JSON or YAML non-destructively into `target_folder` (defaults to `collections`).
     pub fn import_openapi(
         root_path: String,
         spec_text: String,
+        target_folder: Option<String>,
     ) -> Result<Later<Vec<String>>, JsError> {
         Ok(spawn_io(async move {
-            interop::import_openapi(Path::new(&root_path), &spec_text)
+            let p = Path::new(&root_path);
+            let folder = target_folder.as_deref().unwrap_or("collections");
+            let res = interop::import_openapi_to_folder(p, &spec_text, folder);
+            workspace::invalidate_project_cache(p);
+            res
         }))
+    }
+
+    /// Dry-runs an import (`curl`, `openapi`, `postman`, `mcp`) against an ephemeral snapshot
+    /// and returns Before/After YAML diffs without modifying the project directory on disk.
+    pub fn preview_import(
+        root_path: String,
+        format: String,
+        raw_payload: String,
+        target_folder: String,
+    ) -> Result<Later<ImportPreviewReport>, JsError> {
+        Ok(spawn_io(async move {
+            let resolved = workspace::expand_tilde(&root_path);
+            interop::preview_import(&resolved, &format, &raw_payload, &target_folder)
+        }))
+    }
+
+    /// Commits selected files from a previewed import to disk and records an import history entry in SQLite.
+    pub fn commit_import_preview(
+        request: ImportCommitRequest,
+    ) -> Result<Later<Vec<String>>, JsError> {
+        Ok(spawn_io(async move { interop::commit_import_preview(request) }))
+    }
+
+    /// Lists saved import history metadata for a project (newest first).
+    pub fn list_import_history(
+        project_id: String,
+        limit: Option<u32>,
+    ) -> Result<Vec<ImportHistoryEntry>, JsError> {
+        storage::with_storage(|db| db.list_import_history(&project_id, limit.unwrap_or(50)))
+            .map_err(JsError::Error)
+    }
+
+    /// Loads the stored raw payload snapshot for a specific import history record.
+    pub fn get_import_history_payload(history_id: String) -> Result<String, JsError> {
+        storage::with_storage(|db| db.get_import_history_payload(&history_id))
+            .map_err(JsError::Error)
+    }
+
+    /// Deletes a single import history record from SQLite.
+    pub fn delete_import_history_item(history_id: String) -> Result<(), JsError> {
+        storage::with_storage(|db| db.delete_import_history_item(&history_id))
+            .map_err(JsError::Error)
+    }
+
+    /// Clears all import history records for a project.
+    pub fn clear_import_history(project_id: String) -> Result<(), JsError> {
+        storage::with_storage(|db| db.clear_import_history(&project_id)).map_err(JsError::Error)
     }
 
     /// Generates runnable client code (`curl`, `rust`, `typescript`, `python`, `go`, `grpcurl`).
@@ -560,41 +735,47 @@ impl InteropApi {
         lang: String,
     ) -> Result<String, JsError> {
         let project = if root_path.is_empty() {
-            ProjectData::default()
+            std::sync::Arc::new(ProjectData::default())
         } else {
-            workspace::load_project(Path::new(&root_path), Some(&env_id)).unwrap_or_default()
+            workspace::get_cached_or_load_project(Path::new(&root_path), Some(&env_id))
+                .unwrap_or_else(|_| std::sync::Arc::new(ProjectData::default()))
         };
         Ok(interop::generate_code(&endpoint, &project, &env_id, &lang))
     }
 
     /// Exports the full project specification as a Markdown document.
     pub fn export_markdown(root_path: String) -> Result<String, JsError> {
-        let project =
-            workspace::load_project(Path::new(&root_path), None).map_err(JsError::Error)?;
+        let project = workspace::get_cached_or_load_project(Path::new(&root_path), None)
+            .map_err(JsError::Error)?;
         Ok(interop::export_markdown_doc(&project))
     }
 
-    /// Imports Postman Collection v2.1, Postman Environment, or Apifox Export JSON non-destructively.
+    /// Imports Postman Collection v2.1, Postman Environment, or Apifox Export JSON into `target_folder`.
     pub fn import_postman_or_apifox(
         root_path: String,
         raw_json: String,
+        target_folder: Option<String>,
     ) -> Result<Later<Vec<String>>, JsError> {
         Ok(spawn_io(async move {
-            interop::import_postman_or_apifox(Path::new(&root_path), &raw_json)
+            let p = Path::new(&root_path);
+            let folder = target_folder.as_deref().unwrap_or("collections");
+            let res = interop::import_postman_or_apifox_to_folder(p, &raw_json, folder);
+            workspace::invalidate_project_cache(p);
+            res
         }))
     }
 
     /// Exports the full project specification as an OpenAPI 3.1.0 YAML document.
     pub fn export_openapi(root_path: String) -> Result<String, JsError> {
-        let project =
-            workspace::load_project(Path::new(&root_path), None).map_err(JsError::Error)?;
+        let project = workspace::get_cached_or_load_project(Path::new(&root_path), None)
+            .map_err(JsError::Error)?;
         Ok(interop::export_openapi_doc(&project))
     }
 
     /// Exports a self-contained single-file interactive HTML documentation page.
     pub fn export_html(root_path: String) -> Result<String, JsError> {
-        let project =
-            workspace::load_project(Path::new(&root_path), None).map_err(JsError::Error)?;
+        let project = workspace::get_cached_or_load_project(Path::new(&root_path), None)
+            .map_err(JsError::Error)?;
         Ok(interop::export_html_doc(&project))
     }
 
@@ -2119,5 +2300,609 @@ mod tests {
         assert!(after_del.folders.iter().any(|f| f.rel_path == parent_rel));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folder_targeted_import_supports_root_and_subfolders() {
+        let root = std::env::temp_dir().join(format!(
+            "wiredeck_folder_import_{}",
+            uuid::Uuid::new_v4()
+        ));
+        workspace::create_new_project(&root, "Import Target Test").unwrap();
+        let sub = workspace::create_folder(&root, "collections", "订单中心", "order").unwrap();
+
+        // 1. cURL into root ("collections") vs subfolder ("collections/order")
+        let root_curl = interop::import_curl_to_folder(
+            &root,
+            "curl -X GET https://api.example.com/health",
+            "collections",
+        )
+        .unwrap();
+        assert!(root_curl.starts_with("collections/"));
+        assert_eq!(root_curl.matches('/').count(), 1);
+
+        let sub_curl = interop::import_curl_to_folder(
+            &root,
+            "curl -X POST https://api.example.com/orders -d '{\"a\":1}'",
+            &sub,
+        )
+        .unwrap();
+        assert!(sub_curl.starts_with("collections/order/"));
+
+        // 2. OpenAPI into subfolder (untagged -> directly inside subfolder, tagged -> nested under subfolder)
+        let oas = r#"
+openapi: 3.1.0
+info:
+  title: Sub API
+  version: 1.0.0
+paths:
+  /ping:
+    get:
+      summary: Ping Order
+  /refunds:
+    post:
+      tags: [refund]
+      summary: Create Refund
+"#;
+        let oas_paths = interop::import_openapi_to_folder(&root, oas, &sub).unwrap();
+        assert!(oas_paths.iter().any(|p| p == "collections/order/get_ping.http.yaml"));
+        assert!(oas_paths
+            .iter()
+            .any(|p| p == "collections/order/refund/post_refunds.http.yaml"));
+
+        // 3. Postman Collection into subfolder lands directly under that folder
+        let pm = r#"{
+            "info": { "name": "Ignored Wrapper" },
+            "item": [
+                { "name": "Cancel Order", "request": { "method": "DELETE", "url": "https://api.example.com/orders/1" } }
+            ]
+        }"#;
+        let pm_paths = interop::import_postman_or_apifox_to_folder(&root, pm, &sub).unwrap();
+        assert_eq!(pm_paths, vec!["collections/order/cancel_order.http.yaml"]);
+
+        let loaded = workspace::load_project(&root, Some("local")).unwrap();
+        assert!(loaded
+            .endpoints
+            .iter()
+            .any(|e| e.rel_path == root_curl && e.folder_path == "collections"));
+        assert!(loaded
+            .endpoints
+            .iter()
+            .any(|e| e.rel_path == sub_curl && e.folder_path == "collections/order"));
+        assert!(loaded
+            .endpoints
+            .iter()
+            .any(|e| e.rel_path == "collections/order/cancel_order.http.yaml"
+                && e.folder_path == "collections/order"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn fetch_remote_spec_over_http_with_redirect_and_auth_and_import() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let oas_body = "openapi: 3.1.0\ninfo:\n  title: Remote API\n  version: 1.0.0\npaths:\n  /v1/items:\n    get:\n      summary: List Remote Items\n";
+        let oas_clone = oas_body.to_owned();
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                if first_line.starts_with("GET /redirect ") {
+                    let resp = "HTTP/1.1 302 Found\r\nLocation: /openapi.yaml\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                } else if first_line.starts_with("GET /openapi.yaml ") {
+                    if req.contains("Authorization: Bearer secret-spec-tok")
+                        || req.contains("authorization: Bearer secret-spec-tok")
+                    {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/yaml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            oas_clone.len(),
+                            oas_clone
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                    } else {
+                        let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nunauthorized";
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                    }
+                } else {
+                    let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found";
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+
+        let settings = GlobalSettings::default();
+        // 1. Missing auth -> HTTP 401 error
+        let err = engine::http::fetch_remote_text_with_settings(
+            &format!("http://{addr}/openapi.yaml"),
+            &[],
+            false,
+            &settings,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("401"));
+
+        // 2. With 302 redirect + custom Authorization header -> fetches OpenAPI YAML and imports into subfolder
+        let fetched = engine::http::fetch_remote_text_with_settings(
+            &format!("http://{addr}/redirect"),
+            &[KvParam::simple("Authorization", "Bearer secret-spec-tok")],
+            false,
+            &settings,
+        )
+        .await
+        .unwrap();
+        assert!(fetched.contains("List Remote Items"));
+
+        let root = std::env::temp_dir().join(format!(
+            "wiredeck_remote_url_import_{}",
+            uuid::Uuid::new_v4()
+        ));
+        workspace::create_new_project(&root, "URL Import Test").unwrap();
+        let sub = workspace::create_folder(&root, "collections", "远程服务", "remote").unwrap();
+        let imported = interop::import_openapi_to_folder(&root, &fetched, &sub).unwrap();
+        assert_eq!(imported, vec!["collections/remote/get_v1_items.http.yaml"]);
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = server.await;
+    }
+
+    #[test]
+    fn expand_tilde_resolves_home_prefix() {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from);
+        if let Some(h) = home {
+            assert_eq!(workspace::expand_tilde("~"), h);
+            assert_eq!(
+                workspace::expand_tilde("  ~/wiredeck-demo/api-docs  "),
+                h.join("wiredeck-demo/api-docs")
+            );
+        }
+        assert_eq!(
+            workspace::expand_tilde("/tmp/wiredeck-abs"),
+            std::path::PathBuf::from("/tmp/wiredeck-abs")
+        );
+    }
+
+    #[test]
+    fn swagger2_definitions_body_and_chinese_tags_import_cleanly() {
+        let root = std::env::temp_dir().join(format!(
+            "wiredeck_swagger2_schemas_{}",
+            uuid::Uuid::new_v4()
+        ));
+        workspace::create_new_project(&root, "Swagger2 Test").unwrap();
+
+        let swagger2 = r##"{
+          "swagger": "2.0",
+          "info": { "title": "Dashboard API", "version": "1.0.0" },
+          "consumes": ["application/json"],
+          "definitions": {
+            "v1.BulkSaveNoteReq": {
+              "type": "object",
+              "required": ["note_ids"],
+              "properties": {
+                "note_ids": { "type": "array", "items": { "type": "string" } },
+                "content": { "type": "string", "description": "备注内容" }
+              }
+            },
+            "v1.NoteItem": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "integer" },
+                "title": { "type": "string" }
+              }
+            },
+            "v1.BulkSaveNoteResp": {
+              "type": "object",
+              "properties": {
+                "items": { "type": "array", "items": { "$ref": "#/definitions/v1.NoteItem" } }
+              }
+            },
+            "源数据模型": {
+              "type": "object",
+              "properties": {
+                "source_id": { "type": "string" }
+              }
+            }
+          },
+          "paths": {
+            "/api/v1/note/bulkSave": {
+              "post": {
+                "tags": ["Note"],
+                "summary": "批量保存Note",
+                "parameters": [
+                  {
+                    "in": "query",
+                    "name": "mode",
+                    "type": "string",
+                    "enum": ["merge", "replace"],
+                    "required": true
+                  },
+                  {
+                    "in": "body",
+                    "name": "body",
+                    "required": true,
+                    "schema": { "$ref": "#/definitions/v1.BulkSaveNoteReq" }
+                  }
+                ],
+                "responses": {
+                  "200": {
+                    "description": "OK",
+                    "schema": { "$ref": "#/definitions/v1.BulkSaveNoteResp" }
+                  }
+                }
+              }
+            },
+            "/api/v1/raw/sources": {
+              "post": {
+                "tags": ["源数据元信息"],
+                "summary": "源数据元信息列表",
+                "parameters": [
+                  {
+                    "in": "body",
+                    "name": "body",
+                    "schema": { "$ref": "#/definitions/%E6%BA%90%E6%95%B0%E6%8D%AE%E6%A8%A1%E5%9E%8B" }
+                  }
+                ],
+                "responses": { "200": { "description": "OK" } }
+              }
+            },
+            "/api/v1/raw/list": {
+              "post": {
+                "tags": ["源数据元信息"],
+                "summary": "源数据列表",
+                "responses": { "200": { "description": "OK" } }
+              }
+            },
+            "/api/v1/note/form": {
+              "post": {
+                "tags": ["Note"],
+                "summary": "表单提交",
+                "consumes": ["application/x-www-form-urlencoded"],
+                "parameters": [
+                  { "in": "formData", "name": "title", "type": "string", "required": true }
+                ],
+                "responses": { "200": { "description": "OK" } }
+              }
+            }
+          }
+        }"##;
+
+        let imported1 = interop::import_openapi(&root, swagger2).unwrap();
+        assert!(imported1.iter().any(|p| p.starts_with("schemas/")));
+
+        let proj1 = workspace::load_project(&root, None).unwrap();
+        assert_eq!(proj1.schemas.len(), 4);
+        assert!(proj1.schemas.iter().any(|s| s.name == "v1.BulkSaveNoteReq"));
+        assert!(proj1.schemas.iter().any(|s| s.name == "源数据模型"));
+
+        let bulk = proj1
+            .endpoints
+            .iter()
+            .find(|e| e.path == "/api/v1/note/bulkSave")
+            .unwrap();
+        assert_eq!(bulk.body_type, "json");
+        assert_eq!(bulk.body_schema_ref, "#/definitions/v1.BulkSaveNoteReq");
+        assert!(bulk.body_schema_json.contains("\"note_ids\""));
+        assert!(bulk.body.contains("\"note_ids\""));
+        assert!(
+            bulk.response_schemas
+                .get("200")
+                .is_some_and(|s| s.contains("\"items\"") && s.contains("\"title\""))
+        );
+        assert_eq!(bulk.query.len(), 1);
+        assert_eq!(bulk.query[0].enum_values, vec!["merge", "replace"]);
+
+        // $ref resolution works for both package-qualified and percent-encoded Chinese names
+        let fields = schema::extract_schema_fields(&bulk.body_schema_json, &proj1.schemas);
+        assert!(fields.iter().any(|f| f.key == "note_ids" && f.required));
+        assert!(fields.iter().any(|f| f.key == "content"));
+
+        let raw_sources = proj1
+            .endpoints
+            .iter()
+            .find(|e| e.path == "/api/v1/raw/sources")
+            .unwrap();
+        let raw_list = proj1
+            .endpoints
+            .iter()
+            .find(|e| e.path == "/api/v1/raw/list")
+            .unwrap();
+        assert_eq!(raw_sources.folder_path, raw_list.folder_path);
+        let raw_fields = schema::extract_schema_fields(&raw_sources.body_schema_json, &proj1.schemas);
+        assert!(raw_fields.iter().any(|f| f.key == "source_id"));
+
+        let form_ep = proj1
+            .endpoints
+            .iter()
+            .find(|e| e.path == "/api/v1/note/form")
+            .unwrap();
+        assert_eq!(form_ep.body_type, "x-www-form-urlencoded");
+        assert!(form_ep.body.contains("\"title\""));
+        assert!(form_ep.body_schema_json.contains("\"title\""));
+
+        // Re-importing is idempotent (same 4 schemas and same Chinese tag folder)
+        interop::import_openapi(&root, swagger2).unwrap();
+        let proj2 = workspace::load_project(&root, None).unwrap();
+        assert_eq!(proj2.schemas.len(), 4);
+        assert_eq!(proj2.folders.len(), proj1.folders.len());
+
+        // Apifox numeric schema ID $ref rewrites to model name and resolves cleanly
+        let apifox = r##"{
+          "apifoxProject": "1.0.0",
+          "schemaCollection": [
+            {
+              "name": "根目录",
+              "items": [
+                {
+                  "id": 9001,
+                  "name": "ApifoxUserDTO",
+                  "schema": {
+                    "jsonSchema": {
+                      "type": "object",
+                      "properties": { "uid": { "type": "string" } }
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "apiCollection": [
+            {
+              "name": "用户",
+              "items": [
+                {
+                  "name": "获取用户",
+                  "api": {
+                    "method": "post",
+                    "path": "/api/user",
+                    "requestBody": {
+                      "jsonSchema": { "$ref": "#/definitions/9001" }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }"##;
+        interop::import_postman_or_apifox(&root, apifox).unwrap();
+        let proj3 = workspace::load_project(&root, None).unwrap();
+        let apifox_ep = proj3.endpoints.iter().find(|e| e.path == "/api/user").unwrap();
+        assert_eq!(apifox_ep.body_schema_ref, "#/components/schemas/ApifoxUserDTO");
+        assert!(apifox_ep.body_schema_json.contains("\"uid\""));
+        let apifox_fields =
+            schema::extract_schema_fields(&apifox_ep.body_schema_json, &proj3.schemas);
+        assert!(apifox_fields.iter().any(|f| f.key == "uid"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_preview_diff_selective_commit_history_and_project_cache() {
+        let root = std::env::temp_dir().join(format!(
+            "wiredeck_preview_hist_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let proj_init = workspace::create_new_project(&root, "Preview History Test").unwrap();
+
+        let spec_v1 = r##"{
+          "swagger": "2.0",
+          "info": { "title": "Orders", "version": "1.0" },
+          "definitions": {
+            "OrderItem": {
+              "type": "object",
+              "properties": { "id": { "type": "string" } }
+            }
+          },
+          "paths": {
+            "/v1/orders": {
+              "get": {
+                "summary": "List Orders",
+                "responses": {
+                  "200": { "description": "OK", "schema": { "$ref": "#/definitions/OrderItem" } }
+                }
+              }
+            },
+            "/v1/skip": {
+              "get": {
+                "summary": "Skip Endpoint",
+                "responses": { "200": { "description": "OK" } }
+              }
+            }
+          }
+        }"##;
+
+        // 1. Dry-run preview must NOT mutate disk
+        let preview1 = interop::preview_import(&root, "openapi", spec_v1, "collections").unwrap();
+        assert_eq!(preview1.added_count, 3); // 2 endpoints + 1 schema
+        assert_eq!(preview1.modified_count, 0);
+        assert_eq!(preview1.schema_count, 1);
+        assert!(!root.join("collections/get_v1_orders.http.yaml").exists());
+        assert!(!root.join("schemas/orderitem.schema.yaml").exists());
+
+        // 2. Selective commit (skip `/v1/skip`) writes only selected items & records SQLite history
+        let selected: Vec<model::ImportCommitFile> = preview1
+            .items
+            .iter()
+            .filter(|i| !i.rel_path.contains("skip"))
+            .map(|i| model::ImportCommitFile {
+                rel_path: i.rel_path.clone(),
+                new_yaml: i.new_yaml.clone(),
+            })
+            .collect();
+        let written = interop::commit_import_preview(ImportCommitRequest {
+            root_path: root.to_string_lossy().into_owned(),
+            format: "openapi".to_owned(),
+            source_mode: "file".to_owned(),
+            source_label: "orders-swagger.json".to_owned(),
+            source_url: String::new(),
+            source_headers_json: "[]".to_owned(),
+            insecure_tls: false,
+            target_folder: "collections".to_owned(),
+            raw_payload: spec_v1.to_owned(),
+            files: selected,
+        })
+        .unwrap();
+        assert_eq!(written.len(), 2);
+        assert!(root.join("collections/get_v1_orders.http.yaml").exists());
+        assert!(root.join("schemas/orderitem.schema.yaml").exists());
+        assert!(!root.join("collections/get_v1_skip.http.yaml").exists());
+
+        // 3. Cached project loader reflects freshly committed files
+        let cached = workspace::get_cached_or_load_project(&root, None).unwrap();
+        assert_eq!(cached.schemas.len(), 1);
+        assert!(cached.endpoints.iter().any(|e| e.path == "/v1/orders"));
+
+        // 4. Import history round-trips metadata & payload
+        let hist = storage::with_storage(|db| db.list_import_history(&proj_init.id, 10)).unwrap();
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].source_label, "orders-swagger.json");
+        assert_eq!(hist[0].added_count, 2);
+        assert_eq!(hist[0].schema_count, 1);
+        assert!(hist[0].has_payload);
+        let payload =
+            storage::with_storage(|db| db.get_import_history_payload(&hist[0].id)).unwrap();
+        assert_eq!(payload, spec_v1);
+
+        // 5. Re-running preview on updated spec detects modified + preserved SavedCase + unchanged schema
+        workspace::save_endpoint_case(
+            &root,
+            "collections/get_v1_orders.http.yaml",
+            &SavedCase {
+                id: "my_case".to_owned(),
+                name: "My Saved Case".to_owned(),
+                ..SavedCase::default()
+            },
+        )
+        .unwrap();
+        let spec_v2 = spec_v1.replace("List Orders", "List All Orders V2");
+        let preview2 = interop::preview_import(&root, "openapi", &spec_v2, "collections").unwrap();
+        let orders_item = preview2
+            .items
+            .iter()
+            .find(|i| i.rel_path == "collections/get_v1_orders.http.yaml")
+            .unwrap();
+        assert_eq!(orders_item.status, "modified");
+        assert_eq!(orders_item.preserved_cases_count, 1);
+        assert!(orders_item.new_yaml.contains("My Saved Case"));
+        let schema_item = preview2
+            .items
+            .iter()
+            .find(|i| i.rel_path == "schemas/orderitem.schema.yaml")
+            .unwrap();
+        assert_eq!(schema_item.status, "unchanged");
+
+        let _ = storage::with_storage(|db| db.clear_import_history(&proj_init.id));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nested_and_recursive_schema_refs_preserve_descriptions_and_terminate_cycles() {
+        let schemas = vec![
+            SchemaDoc {
+                rel_path: "schemas/commentinfo.schema.yaml".to_owned(),
+                name: "v1ListDynamicCommentByCardReplyCommentInfo".to_owned(),
+                description: String::new(),
+                schema_json: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "commentColumnName": { "type": "string", "description": "comment列名" },
+                        "content": { "type": "string", "description": "comment内容" }
+                    }
+                })
+                .to_string(),
+            },
+            SchemaDoc {
+                rel_path: "schemas/dynamiccomment.schema.yaml".to_owned(),
+                name: "ListDynamicCommentByCardReplyDynamicComment".to_owned(),
+                description: String::new(),
+                schema_json: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "commentInfos": {
+                            "type": "array",
+                            "description": "comment信息",
+                            "items": {
+                                "$ref": "#/definitions/v1ListDynamicCommentByCardReplyCommentInfo",
+                                "type": "object"
+                            }
+                        },
+                        "id": { "type": "string", "format": "int64" }
+                    }
+                })
+                .to_string(),
+            },
+            SchemaDoc {
+                rel_path: "schemas/queryinfo.schema.yaml".to_owned(),
+                name: "v1QueryInfo".to_owned(),
+                description: String::new(),
+                schema_json: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string" },
+                        "reQuery": {
+                            "type": "array",
+                            "description": "递归子查询",
+                            "items": {
+                                "$ref": "#/definitions/v1QueryInfo",
+                                "type": "object"
+                            }
+                        }
+                    }
+                })
+                .to_string(),
+            },
+        ];
+
+        let idx = schema::SchemaIndex::new(&schemas);
+
+        // 1. Multi-level Swagger 2.0 nested array<$ref> + outer description preservation
+        let root_ref = serde_json::json!({
+            "$ref": "#/definitions/ListDynamicCommentByCardReplyDynamicComment",
+            "description": "动态评论外层说明"
+        });
+        let resolved = schema::deref_schema_indexed(&root_ref, &idx, 0);
+        assert_eq!(
+            resolved.get("x-wiredeck-ref").and_then(serde_json::Value::as_str),
+            Some("#/definitions/ListDynamicCommentByCardReplyDynamicComment")
+        );
+        assert_eq!(
+            resolved.get("description").and_then(serde_json::Value::as_str),
+            Some("动态评论外层说明")
+        );
+        let items = &resolved["properties"]["commentInfos"]["items"];
+        assert_eq!(
+            items.get("x-wiredeck-ref").and_then(serde_json::Value::as_str),
+            Some("#/definitions/v1ListDynamicCommentByCardReplyCommentInfo")
+        );
+        assert_eq!(
+            items["properties"]["commentColumnName"]["description"].as_str(),
+            Some("comment列名")
+        );
+
+        // 2. Recursive self-$ref terminates after 1 expansion and keeps `$ref` on the cycle edge
+        let recursive_root = serde_json::json!({ "$ref": "#/definitions/v1QueryInfo" });
+        let rec_resolved = schema::deref_schema_indexed(&recursive_root, &idx, 0);
+        assert_eq!(
+            rec_resolved.get("x-wiredeck-ref").and_then(serde_json::Value::as_str),
+            Some("#/definitions/v1QueryInfo")
+        );
+        assert!(rec_resolved["properties"]["id"].is_object());
+        let cycle_items = &rec_resolved["properties"]["reQuery"]["items"];
+        assert_eq!(
+            cycle_items.get("$ref").and_then(serde_json::Value::as_str),
+            Some("#/definitions/v1QueryInfo")
+        );
+        assert!(cycle_items.get("properties").is_none());
     }
 }

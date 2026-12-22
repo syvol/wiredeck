@@ -7,6 +7,7 @@ import { Button, Input, Tab, Tabs, TextView } from "nsh/base";
 import { InteropApi, type EndpointStatus } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
+import { SchemaDocTreeView } from "../editors/VisualSchemaTree";
 import { protocolBadgeStyle } from "../shell/Sidebar";
 import {
   activeEnvId,
@@ -34,7 +35,27 @@ const CODEGEN_LANGS = [
 export function DocStudioView(props: DocStudioViewProps) {
   const editing = signal(false);
   const codeLang = signal<string>("curl");
+  const selectedRespCode = signal<string>("");
   const isSplitCompact = computed(() => props.tab().mode === "split");
+
+  const responseEntries = computed(() =>
+    Object.entries(props.tab().endpoint.responseSchemas ?? {}),
+  );
+
+  const activeRespCode = computed(() => {
+    const entries = responseEntries();
+    if (entries.length === 0) return "";
+    const chosen = selectedRespCode();
+    if (chosen && entries.some(([k]) => k === chosen)) return chosen;
+    if (entries.some(([k]) => k === "200")) return "200";
+    return entries[0][0];
+  });
+
+  const activeRespSchema = computed(() => {
+    const code = activeRespCode();
+    if (!code) return "";
+    return props.tab().endpoint.responseSchemas?.[code] ?? "";
+  });
 
   const badge = computed(() =>
     protocolBadgeStyle(props.tab().endpoint.kind, props.tab().endpoint.method),
@@ -326,9 +347,12 @@ export function DocStudioView(props: DocStudioViewProps) {
                 <View class="p-2.5 rounded-md bg-background border border-border gap-1">
                   <Text class="text-xs font-bold font-mono text-pink-600 dark:text-pink-400">{tool().name}</Text>
                   <Text class="text-xs text-muted-foreground">{tool().description}</Text>
-                  <Text class="text-[11px] font-mono text-foreground bg-muted/40 p-2 rounded">
-                    {tool().inputSchemaJson}
-                  </Text>
+                  <If when={Boolean(tool().inputSchemaJson)}>
+                    <SchemaDocTreeView
+                      schemaJson={() => tool().inputSchemaJson ?? "{}"}
+                      compact={true}
+                    />
+                  </If>
                 </View>
               )}
             </Each>
@@ -366,42 +390,54 @@ export function DocStudioView(props: DocStudioViewProps) {
           </View>
         </If>
 
-        {/* Request & Response JSON Schemas */}
+        {/* Request & Response Structured Schemas (No Raw JSON) */}
         <If when={Boolean(props.tab().endpoint.bodySchemaJson)}>
-          <View class="h-48 gap-1">
+          <View class="gap-1.5">
             <Text class="text-xs font-semibold text-muted-foreground">
-              请求体 Schema ({props.tab().endpoint.bodySchemaRef || "Inline"})
+              请求体数据结构
             </Text>
-            <SmartCodeEditor
-              value={() => props.tab().endpoint.bodySchemaJson ?? "{}"}
-              language={() => "json"}
-              readOnly={true}
-              showToolbar={false}
+            <SchemaDocTreeView
+              schemaJson={() => props.tab().endpoint.bodySchemaJson ?? "{}"}
+              schemaRef={props.tab().endpoint.bodySchemaRef}
+              compact={isSplitCompact()}
             />
           </View>
         </If>
 
-        <If when={Object.keys(props.tab().endpoint.responseSchemas ?? {}).length > 0}>
+        <If when={responseEntries().length > 0}>
           <View class="gap-2">
-            <Text class="text-xs font-semibold text-muted-foreground">期望响应 Schema 契约</Text>
-            <Each
-              of={Object.entries(props.tab().endpoint.responseSchemas ?? {})}
-              key={(e) => e[0]}
-            >
-              {(entry) => (
-                <View class="h-44 gap-1">
-                  <Text class="text-xs font-mono font-semibold text-emerald-500">
-                    HTTP {entry()[0]}
-                  </Text>
-                  <SmartCodeEditor
-                    value={() => entry()[1]}
-                    language={() => "json"}
-                    readOnly={true}
-                    showToolbar={false}
-                  />
-                </View>
-              )}
-            </Each>
+            <View class="flex-row items-center justify-between gap-2 flex-wrap">
+              <Text class="text-xs font-semibold text-muted-foreground">期望响应数据结构</Text>
+              <View class="flex-row items-center gap-1 flex-wrap">
+                <Each of={responseEntries()} key={(e) => e[0]}>
+                  {(entry) => (
+                    <Button
+                      testID={`doc-resp-code-${entry()[0]}`}
+                      onPress={() => selectedRespCode.set(entry()[0])}
+                      class={
+                        activeRespCode() === entry()[0]
+                          ? "px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40"
+                          : "px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
+                      }
+                    >
+                      <Text
+                        class={
+                          activeRespCode() === entry()[0]
+                            ? "text-[11px] font-mono font-semibold text-emerald-600 dark:text-emerald-400"
+                            : "text-[11px] font-mono text-muted-foreground"
+                        }
+                      >
+                        HTTP {entry()[0]}
+                      </Text>
+                    </Button>
+                  )}
+                </Each>
+              </View>
+            </View>
+            <SchemaDocTreeView
+              schemaJson={activeRespSchema}
+              compact={isSplitCompact()}
+            />
           </View>
         </If>
 

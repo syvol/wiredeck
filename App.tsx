@@ -34,14 +34,13 @@ import {
   executeActiveAction,
   globalSettings,
   handleProgressiveClose,
-  importModalOpen,
-  importModalTab,
   isFolderSettingsTab,
   isHome,
   isProjectSettingsTab,
   isSchemaTab,
   newEndpointModalOpen,
   openGlobalSettings,
+  openImportModal,
   openNewFolderModal,
   openProjectHub,
   openProjectSettingsTab,
@@ -190,18 +189,12 @@ function WiredeckApp() {
             label: project()
               ? tr("导入 cURL / OpenAPI / Postman / Apifox / MCP", "Import cURL / OpenAPI / Postman / Apifox / MCP")
               : tr("导入 cURL", "Import cURL"),
-            onSelect: () => {
-              importModalTab.set("curl");
-              importModalOpen.set(true);
-            },
+            onSelect: () => openImportModal("collections", "curl"),
           },
           {
             label: tr("导出文档 (Markdown / OpenAPI 3.1 / HTML)", "Export Docs (Markdown / OpenAPI 3.1 / HTML)"),
             disabled: !project(),
-            onSelect: () => {
-              importModalTab.set("export");
-              importModalOpen.set(true);
-            },
+            onSelect: () => openImportModal("collections", "export"),
           },
         ],
       },

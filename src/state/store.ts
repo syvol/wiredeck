@@ -18,6 +18,8 @@ import {
   type GlobalSettings,
   type GrpcServiceInfo,
   type HistoryEntry,
+  type ImportCommitRequest,
+  type ImportHistoryEntry,
   type KvParam,
   type McpToolSnapshot,
   type ProjectData,
@@ -178,6 +180,7 @@ function createWorkspace(key: string) {
     activeEnvId: signal<string>("staging"),
     sidebar: {
       userExpandedIds: signal<string[] | null>(null),
+      schemaFilter: signal<string>(""),
       runnerFolder: signal<string>(""),
       runnerConcurrency: signal<number>(1),
       runnerIncludeCases: signal<boolean>(false),
@@ -193,6 +196,7 @@ function createWorkspace(key: string) {
     unaryResults: signal<Record<string, UnaryResult>>({}),
     streamStates: signal<Record<string, StreamTabState>>({}),
     historyEntries: signal<HistoryEntry[]>([]),
+    importHistoryEntries: signal<ImportHistoryEntry[]>([]),
     runnerReport: signal<CollectionRunReport | null>(null),
     runnerBusy: signal<boolean>(false),
     bottomDrawerOpen: signal<boolean>(false),
@@ -244,6 +248,7 @@ export const splitRightTabId = scoped((w) => w.splitRightTabId);
 export const unaryResults = scoped((w) => w.unaryResults);
 export const streamStates = scoped((w) => w.streamStates);
 export const historyEntries = scoped((w) => w.historyEntries);
+export const importHistory = scoped((w) => w.importHistoryEntries);
 export const runnerReport = scoped((w) => w.runnerReport);
 export const runnerBusy = scoped((w) => w.runnerBusy);
 export const bottomDrawerOpen = scoped((w) => w.bottomDrawerOpen);
@@ -274,8 +279,9 @@ export const pendingCloseAfterArchiveTabId = signal<string | null>(null);
 export const knownProjectProtocols = signal<Record<string, ProtocolKind[]>>({});
 export const importModalOpen = signal<boolean>(false);
 export const importModalTab = signal<
-  "curl" | "openapi" | "postman" | "mcp" | "export" | "markdown" | "codegen"
+  "curl" | "openapi" | "postman" | "mcp" | "history" | "export" | "markdown" | "codegen"
 >("curl");
+export const importTargetFolder = signal<string>("collections");
 export const newEndpointModalOpen = signal<boolean>(false);
 export const newFolderModalOpen = signal<boolean>(false);
 export const newFolderParentPath = signal<string>("collections");
@@ -601,6 +607,7 @@ function selectWorkspace(next: Workspace) {
     envModalOpen.set(false);
     settingsModalOpen.set(false);
     importModalOpen.set(false);
+    importTargetFolder.set("collections");
     newEndpointModalOpen.set(false);
     newFolderModalOpen.set(false);
     scratchpadModalOpen.set(false);
@@ -645,6 +652,7 @@ function applyLoadedProject(owner: Workspace, p: ProjectData) {
       recentProjects.set(WorkspaceApi.listRecentProjects());
       const limit = globalSettings().request?.historyLimit || 80;
       owner.historyEntries.set(WorkspaceApi.listHistory(p.id ?? "", limit));
+      owner.importHistoryEntries.set(InteropApi.listImportHistory(p.id ?? "", 50));
     } catch {
       // A project can still be opened without local history.
     }
@@ -700,7 +708,10 @@ function applyLoadedProject(owner: Workspace, p: ProjectData) {
   });
 }
 
-async function openProject(load: () => Promise<ProjectData>, failure: string) {
+async function openProject(
+  load: () => Promise<ProjectData>,
+  failure: string,
+): Promise<boolean> {
   const version = ++navigationVersion;
   try {
     const p = await load();
@@ -718,8 +729,10 @@ async function openProject(load: () => Promise<ProjectData>, failure: string) {
       // A slow load must never steal focus from a later selection.
       if (version === navigationVersion) selectWorkspace(owner);
     });
+    return true;
   } catch (err) {
     notify(`${failure}: ${String(err)}`, "error");
+    return false;
   }
 }
 
@@ -733,16 +746,18 @@ export function bootstrapWorkspace() {
   return openProject(() => WorkspaceApi.initDefaultProject(), "加载工作区失败");
 }
 
-export async function switchProject(rootPath: string) {
-  const existing = workspaces().find((w) => w.key === rootPath);
+export async function switchProject(rootPath: string): Promise<boolean> {
+  const target = rootPath.trim();
+  if (!target) return false;
+  const existing = workspaces().find((w) => w.key === target);
   if (existing) {
     selectWorkspace(existing);
-    return;
+    return true;
   }
-  await openProject(() => WorkspaceApi.loadProject(rootPath, null), "打开项目失败");
+  return openProject(() => WorkspaceApi.loadProject(target, null), "打开项目失败");
 }
 
-export function createNewProjectAt(rootPath: string, name: string) {
+export function createNewProjectAt(rootPath: string, name: string): Promise<boolean> {
   return openProject(() => WorkspaceApi.createProject(rootPath, name), "创建项目失败");
 }
 
@@ -2680,17 +2695,131 @@ export async function runCollectionAdvancedSuite(opts: {
   }
 }
 
-export async function importPostmanOrApifoxJson(rawJson: string) {
+export function openImportModal(
+  targetFolder = "collections",
+  tab: "curl" | "openapi" | "postman" | "mcp" | "history" | "export" = "curl",
+) {
+  const clean = targetFolder.trim().replace(/^\/+|\/+$/g, "") || "collections";
+  importTargetFolder.set(clean);
+  importModalTab.set(tab);
+  importModalOpen.set(true);
+}
+
+export function refreshImportHistory(owner = current()) {
+  const pid = owner.project()?.id;
+  if (!pid) return;
+  try {
+    owner.importHistoryEntries.set(InteropApi.listImportHistory(pid, 50));
+  } catch {
+    // ignore
+  }
+}
+
+export function deleteImportHistoryRecord(historyId: string) {
+  const owner = current();
+  try {
+    InteropApi.deleteImportHistoryItem(historyId);
+    refreshImportHistory(owner);
+  } catch (err) {
+    notify(`删除导入历史失败: ${String(err)}`, "error", owner);
+  }
+}
+
+export function clearProjectImportHistory() {
+  const owner = current();
+  const pid = owner.project()?.id;
+  if (!pid) return;
+  try {
+    InteropApi.clearImportHistory(pid);
+    owner.importHistoryEntries.set([]);
+    notify("已清空当前项目的导入历史", "info", owner);
+  } catch (err) {
+    notify(`清空导入历史失败: ${String(err)}`, "error", owner);
+  }
+}
+
+export async function commitStagedImport(req: ImportCommitRequest): Promise<boolean> {
   const owner = current();
   const p = owner.project();
-  if (!p?.rootPath) return;
+  if (!p?.rootPath) return false;
   try {
-    const created = await InteropApi.importPostmanOrApifox(p.rootPath, rawJson);
+    const written = await InteropApi.commitImportPreview({
+      ...req,
+      rootPath: p.rootPath,
+    });
     const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+    expandFolderAncestorsInSidebar(owner, req.targetFolder || "collections");
     applyLoadedProject(owner, updated);
-    notify(`已导入 Postman / Apifox 资产（共 ${created.length} 个文件，已有用例已保留）`, "success", owner);
+
+    const schemaCount = written.filter((item) => item.startsWith("schemas/")).length;
+    const endpointFiles = written.filter(
+      (item) =>
+        !item.startsWith("schemas/") &&
+        !item.endsWith("/_folder.yaml") &&
+        !item.startsWith("environments/") &&
+        item !== "project.yaml",
+    );
+    if (req.format === "curl" && endpointFiles.length === 1 && !owner.closed) {
+      const createdEp = (updated.endpoints ?? []).find((e) => e.relPath === endpointFiles[0]);
+      if (createdEp) openEndpointTab(createdEp, "", owner);
+    }
+    notify(
+      schemaCount > 0
+        ? `已导入至 ${req.targetFolder || "collections"}/（接口 ${endpointFiles.length} 个，数据模型 ${schemaCount} 个 · 可在左侧「模型」栏查看）`
+        : `已成功导入 ${written.length} 个文件至 ${req.targetFolder || "collections"}/`,
+      "success",
+      owner,
+    );
+    return true;
+  } catch (err) {
+    notify(`提交导入失败: ${String(err)}`, "error", owner);
+    return false;
+  }
+}
+
+function expandFolderAncestorsInSidebar(owner: Workspace, folderPath: string) {
+  const expanded = owner.sidebar.userExpandedIds();
+  if (expanded === null) return;
+  const clean = folderPath.trim().replace(/^\/+|\/+$/g, "");
+  if (!clean || clean === "collections") return;
+  const extraIds: string[] = [];
+  let cur = clean;
+  while (cur && cur !== "collections") {
+    extraIds.push(`folder:${cur}`);
+    const idx = cur.lastIndexOf("/");
+    if (idx < 0) break;
+    cur = cur.slice(0, idx);
+  }
+  if (extraIds.length > 0) {
+    owner.sidebar.userExpandedIds.set(Array.from(new Set([...expanded, ...extraIds])));
+  }
+}
+
+export async function importPostmanOrApifoxJson(
+  rawJson: string,
+  targetFolder = "collections",
+): Promise<boolean> {
+  const owner = current();
+  const p = owner.project();
+  if (!p?.rootPath) return false;
+  try {
+    const created = await InteropApi.importPostmanOrApifox(p.rootPath, rawJson, targetFolder);
+    const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+    expandFolderAncestorsInSidebar(owner, targetFolder);
+    applyLoadedProject(owner, updated);
+    const schemaCount = created.filter((item) => item.startsWith("schemas/")).length;
+    const assetCount = created.length - schemaCount;
+    notify(
+      schemaCount > 0
+        ? `已导入 Postman / Apifox 资产至 ${targetFolder || "collections"}（接口/环境 ${assetCount} 个，数据模型 ${schemaCount} 个 · 可在左侧「模型」栏查看）`
+        : `已导入 Postman / Apifox 资产至 ${targetFolder || "collections"}（共 ${created.length} 个文件，已有用例已保留）`,
+      "success",
+      owner,
+    );
+    return true;
   } catch (err) {
     notify(`导入 Postman / Apifox 失败: ${String(err)}`, "error", owner);
+    return false;
   }
 }
 
@@ -2766,31 +2895,78 @@ export function importCurlCommand(rawCurl: string): boolean {
   }
 }
 
-export async function importOpenApiSpec(specText: string) {
+export async function importCurlToFolder(
+  rawCurl: string,
+  targetFolder = "collections",
+): Promise<boolean> {
   const owner = current();
   const p = owner.project();
-  if (!p?.rootPath) return;
+  if (!p?.rootPath || targetFolder === "__scratchpad__") {
+    return importCurlCommand(rawCurl);
+  }
+  const cleanFolder = targetFolder.trim().replace(/^\/+|\/+$/g, "") || "collections";
   try {
-    const created = await InteropApi.importOpenapi(p.rootPath, specText);
+    const relPath = await InteropApi.importCurl(p.rootPath, rawCurl, cleanFolder);
     const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+    expandFolderAncestorsInSidebar(owner, cleanFolder);
     applyLoadedProject(owner, updated);
-    notify(`已增量同步 OpenAPI（导入/更新 ${created.length} 个文件，已有用例已保留）`, "success", owner);
+    const created = (updated.endpoints ?? []).find((e) => e.relPath === relPath);
+    if (created && !owner.closed) {
+      openEndpointTab(created, "", owner);
+    }
+    notify(`已导入 cURL 接口至 ${relPath}`, "success", owner);
+    return true;
   } catch (err) {
-    notify(`导入 OpenAPI 失败: ${String(err)}`, "error", owner);
+    notify(`导入 cURL 失败: ${String(err)}`, "error", owner);
+    return false;
   }
 }
 
-export async function importMcpServersJson(rawJson: string) {
+export async function importOpenApiSpec(
+  specText: string,
+  targetFolder = "collections",
+): Promise<boolean> {
   const owner = current();
   const p = owner.project();
-  if (!p?.rootPath) return;
+  if (!p?.rootPath) return false;
   try {
-    const created = await InteropApi.importMcpServers(p.rootPath, rawJson);
+    const created = await InteropApi.importOpenapi(p.rootPath, specText, targetFolder);
     const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+    expandFolderAncestorsInSidebar(owner, targetFolder);
     applyLoadedProject(owner, updated);
-    notify(`已导入 ${created.length} 个 MCP Server 配置`, "success", owner);
+    const schemaCount = created.filter((item) => item.startsWith("schemas/")).length;
+    const endpointCount = created.length - schemaCount;
+    notify(
+      schemaCount > 0
+        ? `已同步 OpenAPI / Swagger 至 ${targetFolder || "collections"}（接口 ${endpointCount} 个，数据模型 ${schemaCount} 个 · 可在左侧「模型」栏查看）`
+        : `已增量同步 OpenAPI / Swagger 至 ${targetFolder || "collections"}（导入/更新 ${created.length} 个文件，已有用例已保留）`,
+      "success",
+      owner,
+    );
+    return true;
+  } catch (err) {
+    notify(`导入 OpenAPI 失败: ${String(err)}`, "error", owner);
+    return false;
+  }
+}
+
+export async function importMcpServersJson(
+  rawJson: string,
+  targetFolder = "mcp",
+): Promise<boolean> {
+  const owner = current();
+  const p = owner.project();
+  if (!p?.rootPath) return false;
+  try {
+    const created = await InteropApi.importMcpServers(p.rootPath, rawJson, targetFolder);
+    const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+    expandFolderAncestorsInSidebar(owner, targetFolder);
+    applyLoadedProject(owner, updated);
+    notify(`已导入 ${created.length} 个 MCP Server 配置至 ${targetFolder || "mcp"}`, "success", owner);
+    return true;
   } catch (err) {
     notify(`导入 mcpServers JSON 失败: ${String(err)}`, "error", owner);
+    return false;
   }
 }
 

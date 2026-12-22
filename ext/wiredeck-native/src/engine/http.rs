@@ -432,6 +432,115 @@ async fn send_single_http_hop(
     })
 }
 
+/// Fetches a remote text specification (OpenAPI JSON/YAML, Postman/Apifox JSON, cURL, etc.)
+/// over HTTP/HTTPS using persisted Global Proxy, Custom CA / mTLS certificates, and redirects,
+/// without recording a debugging `HistoryEntry` in SQLite.
+pub async fn fetch_remote_text(
+    url_str: &str,
+    extra_headers: &[KvParam],
+    insecure_tls: bool,
+) -> Result<String, String> {
+    let settings = storage::load_global_settings();
+    fetch_remote_text_with_settings(url_str, extra_headers, insecure_tls, &settings).await
+}
+
+/// Fetches remote text content with explicit `GlobalSettings` (also used in tests).
+pub async fn fetch_remote_text_with_settings(
+    url_str: &str,
+    extra_headers: &[KvParam],
+    insecure_tls: bool,
+    settings: &GlobalSettings,
+) -> Result<String, String> {
+    let trimmed = url_str.trim();
+    if trimmed.is_empty() {
+        return Err("请输入要导入的 URL 地址".to_owned());
+    }
+    let parsed = Url::parse(trimmed).map_err(|e| format!("URL 格式无效: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("仅支持 http:// 或 https:// 协议，当前为 `{}`", parsed.scheme()));
+    }
+
+    let mut network = resolve_effective_network(None, settings, 30_000);
+    if insecure_tls {
+        network.insecure_tls = true;
+    }
+
+    let mut req_headers: Vec<(String, String)> = extra_headers
+        .iter()
+        .filter(|h| h.enabled && !h.key.trim().is_empty())
+        .map(|h| (h.key.trim().to_owned(), h.value.clone()))
+        .collect();
+    if !req_headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("accept"))
+    {
+        req_headers.push((
+            "Accept".to_owned(),
+            "application/json, application/yaml, text/yaml, text/plain, */*".to_owned(),
+        ));
+    }
+    if !req_headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+    {
+        let ua = if settings.request.default_user_agent.trim().is_empty() {
+            "Wiredeck/0.1.0"
+        } else {
+            settings.request.default_user_agent.trim()
+        };
+        req_headers.push(("User-Agent".to_owned(), ua.to_owned()));
+    }
+
+    let max_hops = if settings.request.follow_redirects {
+        settings.request.max_redirects.max(5).min(20)
+    } else {
+        0
+    };
+    let mut current_url = trimmed.to_owned();
+    let mut final_resp = None;
+    for hop in 0..=max_hops {
+        let hop_res = send_single_http_hop(
+            "GET",
+            &current_url,
+            &req_headers,
+            Bytes::new(),
+            &network,
+            settings,
+        )
+        .await?;
+        let is_redirect = matches!(hop_res.status_code, 301 | 302 | 303 | 307 | 308);
+        if is_redirect && hop < max_hops {
+            if let Some(loc) = hop_res
+                .headers
+                .iter()
+                .find(|h| h.key.eq_ignore_ascii_case("location"))
+                .map(|h| h.value.clone())
+            {
+                let base = Url::parse(&current_url).map_err(|e| e.to_string())?;
+                current_url = base
+                    .join(&loc)
+                    .map(|u| u.to_string())
+                    .unwrap_or(loc);
+                continue;
+            }
+        }
+        final_resp = Some(hop_res);
+        break;
+    }
+
+    let resp = final_resp.ok_or_else(|| "重定向次数过多".to_owned())?;
+    if !(200..300).contains(&resp.status_code) {
+        return Err(format!(
+            "远程地址返回 HTTP {} {}",
+            resp.status_code, resp.status_text
+        ));
+    }
+    if resp.body.trim().is_empty() {
+        return Err("远程地址返回了空内容".to_owned());
+    }
+    Ok(resp.body)
+}
+
 /// Loads the project from disk if `project_root` is provided, otherwise builds a minimal Scratchpad project.
 pub fn load_or_default_project(opts: &ExecuteRequestOptions) -> ProjectData {
     if !opts.project_root.is_empty() {

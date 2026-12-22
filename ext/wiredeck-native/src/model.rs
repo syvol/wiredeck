@@ -1349,3 +1349,162 @@ impl GlobalSettings {
         self
     }
 }
+
+/// Single asset diff item returned by dry-run `InteropApi.previewImport`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct ImportPreviewItem {
+    /// Relative path inside the project root (`collections/...`, `schemas/...`, `environments/...`, etc.).
+    #[prop(default)]
+    pub rel_path: String,
+    /// `"endpoint"`, `"schema"`, `"folder"`, `"environment"`, or `"project"`.
+    #[prop(default)]
+    pub asset_kind: String,
+    /// `"added"`, `"modified"`, or `"unchanged"`.
+    #[prop(default)]
+    pub status: String,
+    /// Human-readable display name (endpoint summary, model name, folder name, etc.).
+    #[prop(default)]
+    pub display_name: String,
+    /// Short badge label (`"GET"`, `"POST"`, `"MODEL"`, `"MCP"`, `"ENV"`, `"DIR"`).
+    #[prop(default)]
+    pub badge: String,
+    /// Secondary subtitle (endpoint path or relative file path).
+    #[prop(default)]
+    pub sub_label: String,
+    /// Number of existing Saved Cases preserved when updating a modified endpoint.
+    #[prop(default)]
+    pub preserved_cases_count: u32,
+    /// Existing YAML content on disk (empty for newly added files).
+    #[prop(default)]
+    pub old_yaml: String,
+    /// Proposed YAML content to write upon confirmation.
+    #[prop(default)]
+    pub new_yaml: String,
+}
+
+/// Full dry-run preview report before committing an import to disk.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct ImportPreviewReport {
+    /// Import format (`"curl"`, `"openapi"`, `"postman"`, `"mcp"`).
+    #[prop(default)]
+    pub format: String,
+    /// Normalized target folder (`"collections"`, `"collections/order"`, `"mcp"`, etc.).
+    #[prop(default)]
+    pub target_folder: String,
+    /// Count of newly added items.
+    #[prop(default)]
+    pub added_count: u32,
+    /// Count of modified items.
+    #[prop(default)]
+    pub modified_count: u32,
+    /// Count of unchanged items.
+    #[prop(default)]
+    pub unchanged_count: u32,
+    /// Count of data model (`schemas/`) items in the preview.
+    #[prop(default)]
+    pub schema_count: u32,
+    /// All previewed items with old vs proposed YAML.
+    #[prop(default)]
+    pub items: Vec<ImportPreviewItem>,
+}
+
+/// One selected file to write during `InteropApi.commitImportPreview`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct ImportCommitFile {
+    /// Project-relative file path.
+    #[prop(default)]
+    pub rel_path: String,
+    /// Proposed YAML text to write.
+    #[prop(default)]
+    pub new_yaml: String,
+}
+
+/// Request payload for committing selected previewed files and recording import history.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct ImportCommitRequest {
+    /// Project root directory path.
+    #[prop(default)]
+    pub root_path: String,
+    /// Import format (`"curl"`, `"openapi"`, `"postman"`, `"mcp"`).
+    #[prop(default)]
+    pub format: String,
+    /// Import source mode (`"text"`, `"file"`, `"url"`).
+    #[prop(default)]
+    pub source_mode: String,
+    /// Friendly label (filename, URL, or summary snippet).
+    #[prop(default)]
+    pub source_label: String,
+    /// Source URL when imported via URL.
+    #[prop(default)]
+    pub source_url: String,
+    /// Serialized JSON array of custom headers used when fetching URL.
+    #[prop(default)]
+    pub source_headers_json: String,
+    /// Whether TLS certificate verification was skipped when fetching URL.
+    #[prop(default)]
+    pub insecure_tls: bool,
+    /// Target directory chosen for this import.
+    #[prop(default)]
+    pub target_folder: String,
+    /// Original raw text snapshot for 1-click re-import.
+    #[prop(default)]
+    pub raw_payload: String,
+    /// Selected files to write to disk.
+    #[prop(default)]
+    pub files: Vec<ImportCommitFile>,
+}
+
+/// Summary metadata for a persisted SQLite import history record.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct ImportHistoryEntry {
+    /// Unique history record ID.
+    #[prop(default)]
+    pub id: String,
+    /// Owning project ID.
+    #[prop(default)]
+    pub project_id: String,
+    /// Import format (`"curl"`, `"openapi"`, `"postman"`, `"mcp"`).
+    #[prop(default)]
+    pub format: String,
+    /// Import source mode (`"text"`, `"file"`, `"url"`).
+    #[prop(default)]
+    pub source_mode: String,
+    /// Friendly label (filename, URL, or summary).
+    #[prop(default)]
+    pub source_label: String,
+    /// Source URL when imported via URL.
+    #[prop(default)]
+    pub source_url: String,
+    /// Serialized JSON array of custom headers for URL re-fetch.
+    #[prop(default)]
+    pub source_headers_json: String,
+    /// Whether TLS check was skipped for URL re-fetch.
+    #[prop(default)]
+    pub insecure_tls: bool,
+    /// Target directory chosen for this import.
+    #[prop(default)]
+    pub target_folder: String,
+    /// Whether a non-empty raw payload snapshot is saved in SQLite.
+    #[prop(default)]
+    pub has_payload: bool,
+    /// Number of added files committed.
+    #[prop(default)]
+    pub added_count: u32,
+    /// Number of modified files committed.
+    #[prop(default)]
+    pub modified_count: u32,
+    /// Number of unchanged files skipped/observed.
+    #[prop(default)]
+    pub unchanged_count: u32,
+    /// Number of schema files committed.
+    #[prop(default)]
+    pub schema_count: u32,
+    /// Unix timestamp in milliseconds.
+    #[prop(default)]
+    pub created_at: i64,
+}

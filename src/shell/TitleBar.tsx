@@ -11,10 +11,9 @@ import {
   envModalOpen,
   globalSettings,
   hasScratchpads,
-  importModalOpen,
-  importModalTab,
   isHome,
   openGlobalSettings,
+  openImportModal,
   openProjectHub,
   openProjectSettingsTab,
   openProjects,
@@ -210,10 +209,7 @@ export function AppTitleBar() {
           id="import-btn"
           icon="transfer"
           label={project() ? tr("导入 / 导出", "Import / Export") : tr("导入 cURL", "Import cURL")}
-          onPress={() => {
-            importModalTab.set("curl");
-            importModalOpen.set(true);
-          }}
+          onPress={() => openImportModal("collections", "curl")}
         />
         <ToolButton
           id="theme-toggle-btn"

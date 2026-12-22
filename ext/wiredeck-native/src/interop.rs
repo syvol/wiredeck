@@ -2,7 +2,10 @@
 //! OpenAPI 3.0/3.1 non-destructive sync importer, Postman v2.1 / Apifox importer,
 //! multi-language code generation, Markdown / OpenAPI 3.1 / Interactive HTML export.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map as JsonMap, Value, json};
@@ -16,9 +19,11 @@ use crate::{
     },
     model::{
         AuthConfig, EndpointDoc, EndpointStatus, EnvNetworkConfig, EnvironmentDoc, FolderDoc,
-        KvParam, ProjectData, ProtocolKind, SavedCase, SchemaDoc,
+        ImportCommitRequest, ImportHistoryEntry, ImportPreviewItem, ImportPreviewReport, KvParam,
+        ProjectData, ProtocolKind, SavedCase, SchemaDoc,
     },
     schema,
+    storage,
     workspace,
 };
 
@@ -284,8 +289,77 @@ fn shell_split(input: &str) -> Vec<String> {
     tokens
 }
 
+/// Normalizes and validates a target import folder relative to project root.
+/// Defaults to `default_root` (`"collections"` or `"mcp"`) when empty.
+pub fn normalize_import_base_folder(target_folder: &str, default_root: &str) -> Result<String, String> {
+    let clean = target_folder.trim().trim_matches('/').replace('\\', "/");
+    if clean.is_empty() {
+        return Ok(default_root.to_owned());
+    }
+    if clean
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err(format!("无效的导入目标目录: `{target_folder}`"));
+    }
+    if default_root == "mcp" && clean == "collections" {
+        return Ok("mcp".to_owned());
+    }
+    if clean == "collections"
+        || clean.starts_with("collections/")
+        || clean == "mcp"
+        || clean.starts_with("mcp/")
+    {
+        return Ok(clean);
+    }
+    if default_root == "collections" {
+        return Ok(format!("collections/{clean}"));
+    }
+    Ok(format!("{default_root}/{clean}"))
+}
+
+/// Parses a `curl ...` command and persists it as a YAML endpoint inside `target_folder`.
+pub fn import_curl_to_folder(
+    root: &Path,
+    raw_curl: &str,
+    target_folder: &str,
+) -> Result<String, String> {
+    let base_folder = normalize_import_base_folder(target_folder, "collections")?;
+    let mut ep = parse_curl(raw_curl)?;
+    ep.folder_path = base_folder.clone();
+    ep.rel_path = String::new();
+
+    let ext = match ep.kind {
+        ProtocolKind::Aisse => "aisse.yaml",
+        ProtocolKind::Ws => "ws.yaml",
+        ProtocolKind::Mcp => "mcp.yaml",
+        ProtocolKind::Grpc => "grpc.yaml",
+        ProtocolKind::Http => "http.yaml",
+    };
+    let base_slug = workspace::sanitize_slug(&ep.name);
+    let mut rel_path = format!("{base_folder}/{base_slug}.{ext}");
+    let mut suffix = 2u32;
+    while root.join(&rel_path).exists() {
+        rel_path = format!("{base_folder}/{base_slug}_{suffix}.{ext}");
+        suffix += 1;
+    }
+    ep.rel_path = rel_path.clone();
+    workspace::save_endpoint_spec(root, &ep)?;
+    Ok(rel_path)
+}
+
 /// Imports Claude Desktop / Cursor `mcpServers` JSON into `mcp/<server>.mcp.yaml`.
 pub fn import_mcp_servers_json(root: &Path, raw_json: &str) -> Result<Vec<String>, String> {
+    import_mcp_servers_to_folder(root, raw_json, "mcp")
+}
+
+/// Imports Claude Desktop / Cursor `mcpServers` JSON into `target_folder` (defaults to `mcp`).
+pub fn import_mcp_servers_to_folder(
+    root: &Path,
+    raw_json: &str,
+    target_folder: &str,
+) -> Result<Vec<String>, String> {
+    let base_folder = normalize_import_base_folder(target_folder, "mcp")?;
     let val: Value = serde_json::from_str(raw_json).map_err(|e| format!("Invalid JSON: {e}"))?;
     let servers = val
         .get("mcpServers")
@@ -339,10 +413,10 @@ pub fn import_mcp_servers_json(root: &Path, raw_json: &str) -> Result<Vec<String
         };
 
         let slug = workspace::sanitize_slug(name);
-        let rel_path = format!("mcp/{slug}.mcp.yaml");
+        let rel_path = format!("{base_folder}/{slug}.mcp.yaml");
         let doc = EndpointDoc {
             rel_path: rel_path.clone(),
-            folder_path: "mcp".to_owned(),
+            folder_path: base_folder.clone(),
             kind: ProtocolKind::Mcp,
             name: name.clone(),
             status: EndpointStatus::Released,
@@ -362,35 +436,151 @@ pub fn import_mcp_servers_json(root: &Path, raw_json: &str) -> Result<Vec<String
     Ok(created)
 }
 
-/// Imports OpenAPI 3.0/3.1 JSON or YAML into `schemas/` and `collections/`,
+fn unique_schema_rel_path(name: &str, claimed: &mut HashMap<String, String>) -> String {
+    let base = workspace::sanitize_slug(name);
+    if claimed.get(&base).is_none_or(|prev| prev == name) {
+        claimed.insert(base.clone(), name.to_owned());
+        return format!("schemas/{base}.schema.yaml");
+    }
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(name.as_bytes());
+    let disambiguated = format!("{base}_{:02x}{:02x}", digest[0], digest[1]);
+    claimed.insert(disambiguated.clone(), name.to_owned());
+    format!("schemas/{disambiguated}.schema.yaml")
+}
+
+fn resolve_local_pointer<'a>(doc: &'a Value, item: &'a Value) -> &'a Value {
+    if let Some(ref_str) = item.get("$ref").and_then(Value::as_str) {
+        if let Some(ptr) = ref_str.strip_prefix('#') {
+            if let Some(target) = doc.pointer(ptr) {
+                return target;
+            }
+        }
+    }
+    item
+}
+
+fn pick_preferred_content_entry<'a>(
+    content: &'a JsonMap<String, Value>,
+) -> Option<(&'a String, &'a Value)> {
+    content
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("application/json"))
+        .or_else(|| {
+            content
+                .iter()
+                .find(|(k, _)| k.to_ascii_lowercase().contains("json"))
+        })
+        .or_else(|| content.iter().find(|(k, _)| k.as_str() == "*/*"))
+        .or_else(|| content.iter().find(|(_, v)| v.get("schema").is_some()))
+        .or_else(|| content.iter().next())
+}
+
+fn extract_media_example(media_val: &Value) -> Option<String> {
+    let candidate = media_val.get("example").or_else(|| {
+        media_val
+            .get("examples")
+            .and_then(Value::as_object)
+            .and_then(|map| map.values().next())
+            .map(|entry| entry.get("value").unwrap_or(entry))
+    })?;
+    if candidate.is_null() {
+        return None;
+    }
+    match candidate {
+        Value::String(s) => Some(s.clone()),
+        other => serde_json::to_string_pretty(other).ok(),
+    }
+}
+
+fn preferred_swagger_consumes<'a>(op: &'a Value, doc: &'a Value) -> &'a str {
+    let list = op
+        .get("consumes")
+        .or_else(|| doc.get("consumes"))
+        .and_then(Value::as_array);
+    if let Some(arr) = list {
+        if let Some(json_mime) = arr
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|m| m.to_ascii_lowercase().contains("json"))
+        {
+            return json_mime;
+        }
+        if let Some(first) = arr.iter().filter_map(Value::as_str).next() {
+            return first;
+        }
+    }
+    "application/json"
+}
+
+/// Imports Swagger 2.0 or OpenAPI 3.0/3.1 JSON or YAML into `schemas/` and `collections/`,
 /// preserving existing `cases` and `pipeline` when updating matching endpoints.
 pub fn import_openapi(root: &Path, spec_text: &str) -> Result<Vec<String>, String> {
+    import_openapi_to_folder(root, spec_text, "collections")
+}
+
+/// Imports Swagger 2.0 or OpenAPI 3.0/3.1 JSON or YAML under `target_folder` (defaults to `collections` root).
+pub fn import_openapi_to_folder(
+    root: &Path,
+    spec_text: &str,
+    target_folder: &str,
+) -> Result<Vec<String>, String> {
+    let base_folder = normalize_import_base_folder(target_folder, "collections")?;
     let doc: Value = serde_json::from_str(spec_text)
         .or_else(|_| serde_yaml_ng::from_str(spec_text))
         .map_err(|e| format!("Failed to parse OpenAPI JSON/YAML: {e}"))?;
 
-    let existing_project = workspace::load_project(root, None).ok();
+    let existing_project = workspace::load_project_readonly(root, None).ok();
     let mut imported_paths = Vec::new();
+    let mut claimed_schema_slugs: HashMap<String, String> = HashMap::new();
+    let mut all_schemas: Vec<SchemaDoc> = existing_project
+        .as_ref()
+        .map(|p| p.schemas.clone())
+        .unwrap_or_default();
+    for existing_s in &all_schemas {
+        let slug = existing_s
+            .rel_path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&existing_s.rel_path)
+            .trim_end_matches(".schema.yaml")
+            .trim_end_matches(".yaml")
+            .to_owned();
+        if !slug.is_empty() && !existing_s.name.is_empty() {
+            claimed_schema_slugs.insert(slug, existing_s.name.clone());
+        }
+    }
 
-    // 1. Import components.schemas into schemas/
-    if let Some(schemas_obj) = doc
-        .pointer("/components/schemas")
-        .and_then(Value::as_object)
-    {
-        for (name, schema_val) in schemas_obj {
-            let sdoc = SchemaDoc {
-                rel_path: format!("schemas/{}.schema.yaml", workspace::sanitize_slug(name)),
-                name: name.clone(),
-                description: schema_val
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                schema_json: serde_json::to_string_pretty(schema_val)
-                    .unwrap_or_else(|_| "{}".to_owned()),
-            };
-            let rel = workspace::save_schema(root, &sdoc)?;
-            imported_paths.push(rel);
+    // 1. Import shared schemas from BOTH Swagger 2.0 (`/definitions`) and OpenAPI 3.x (`/components/schemas`)
+    let mut shared_schema_entries: Vec<(&String, &Value)> = Vec::new();
+    if let Some(defs) = doc.get("definitions").and_then(Value::as_object) {
+        shared_schema_entries.extend(defs.iter());
+    }
+    if let Some(comp_schemas) = doc.pointer("/components/schemas").and_then(Value::as_object) {
+        shared_schema_entries.extend(comp_schemas.iter());
+    }
+    for (name, schema_val) in shared_schema_entries {
+        let rel_path = unique_schema_rel_path(name, &mut claimed_schema_slugs);
+        let sdoc = SchemaDoc {
+            rel_path,
+            name: name.clone(),
+            description: schema_val
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            schema_json: serde_json::to_string_pretty(schema_val)
+                .unwrap_or_else(|_| "{}".to_owned()),
+        };
+        let rel = workspace::save_schema(root, &sdoc)?;
+        imported_paths.push(rel);
+        if let Some(pos) = all_schemas
+            .iter()
+            .position(|s| s.rel_path == sdoc.rel_path || s.name == sdoc.name)
+        {
+            all_schemas[pos] = sdoc;
+        } else {
+            all_schemas.push(sdoc);
         }
     }
 
@@ -400,6 +590,16 @@ pub fn import_openapi(root: &Path, spec_text: &str) -> Result<Vec<String>, Strin
             let Some(methods_obj) = path_item.as_object() else {
                 continue;
             };
+            let path_level_params: Vec<&Value> = path_item
+                .get("parameters")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .map(|p| resolve_local_pointer(&doc, p))
+                        .collect()
+                })
+                .unwrap_or_default();
+
             for (method_key, op) in methods_obj {
                 let method_upper = method_key.to_ascii_uppercase();
                 if !matches!(
@@ -420,6 +620,7 @@ pub fn import_openapi(root: &Path, spec_text: &str) -> Result<Vec<String>, Strin
                 let summary = op
                     .get("summary")
                     .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
                     .unwrap_or(path_key)
                     .to_owned();
                 let description = op
@@ -427,84 +628,257 @@ pub fn import_openapi(root: &Path, spec_text: &str) -> Result<Vec<String>, Strin
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
-                let tag = op
+                let tag_opt = op
                     .get("tags")
                     .and_then(Value::as_array)
                     .and_then(|a| a.first())
                     .and_then(Value::as_str)
-                    .unwrap_or("imported");
-                let folder_slug = workspace::sanitize_slug(tag);
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let folder_path = if let Some(tag) = tag_opt {
+                    let folder_slug = workspace::sanitize_slug(tag);
+                    let fp = format!("{base_folder}/{folder_slug}");
+                    if !root.join(&fp).join("_folder.yaml").exists() {
+                        let _ = workspace::save_folder_doc(
+                            root,
+                            &FolderDoc {
+                                rel_path: fp.clone(),
+                                name: tag.to_owned(),
+                                auth: AuthConfig {
+                                    auth_type: "inherit".to_owned(),
+                                    ..AuthConfig::default()
+                                },
+                                ..FolderDoc::default()
+                            },
+                        );
+                    }
+                    fp
+                } else {
+                    base_folder.clone()
+                };
                 let op_slug = workspace::sanitize_slug(&format!("{method_key}_{path_key}"));
-                let rel_path = format!("collections/{folder_slug}/{op_slug}.http.yaml");
+                let rel_path = format!("{folder_path}/{op_slug}.http.yaml");
+
+                // Merge path-level parameters with operation-level parameters (operation overrides path-level).
+                let mut merged_params: Vec<&Value> = Vec::new();
+                let mut param_positions: HashMap<(String, String), usize> = HashMap::new();
+                let op_params: Vec<&Value> = op
+                    .get("parameters")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .map(|p| resolve_local_pointer(&doc, p))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for p in path_level_params.iter().chain(op_params.iter()) {
+                    let pin = p.get("in").and_then(Value::as_str).unwrap_or("").to_owned();
+                    let pname = p.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+                    let key = (pin, pname);
+                    if let Some(&idx) = param_positions.get(&key) {
+                        merged_params[idx] = *p;
+                    } else {
+                        param_positions.insert(key, merged_params.len());
+                        merged_params.push(*p);
+                    }
+                }
 
                 let mut headers = Vec::new();
                 let mut query = Vec::new();
-                if let Some(params) = op.get("parameters").and_then(Value::as_array) {
-                    for p in params {
-                        let pin = p.get("in").and_then(Value::as_str).unwrap_or("");
-                        let pname = p.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
-                        if pname.is_empty() {
+                let mut swagger_body_param: Option<&Value> = None;
+                let mut swagger_form_params: Vec<&Value> = Vec::new();
+
+                for p in merged_params {
+                    let pin = p.get("in").and_then(Value::as_str).unwrap_or("");
+                    if pin == "body" {
+                        swagger_body_param = Some(p);
+                        continue;
+                    }
+                    if pin == "formData" {
+                        swagger_form_params.push(p);
+                        continue;
+                    }
+                    let pname = p.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+                    if pname.is_empty() {
+                        continue;
+                    }
+                    let required = p.get("required").and_then(Value::as_bool).unwrap_or(false);
+                    let pdesc = p
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let ptype = p
+                        .pointer("/schema/type")
+                        .or_else(|| p.get("type"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("string")
+                        .to_owned();
+                    let enum_values: Vec<String> = p
+                        .pointer("/schema/enum")
+                        .or_else(|| p.get("enum"))
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .map(|v| value_to_plain_string(Some(v)))
+                                .filter(|s| !s.is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let example_str = value_to_plain_string(
+                        p.get("example")
+                            .or_else(|| p.get("x-example"))
+                            .or_else(|| p.pointer("/schema/example"))
+                            .or_else(|| p.pointer("/schema/default"))
+                            .or_else(|| p.get("default")),
+                    );
+                    let kv = KvParam {
+                        key: pname,
+                        value: example_str.clone(),
+                        enabled: required,
+                        param_type: if !enum_values.is_empty() {
+                            "enum".to_owned()
+                        } else {
+                            ptype
+                        },
+                        required,
+                        description: pdesc,
+                        example: example_str,
+                        enum_values,
+                    };
+                    if pin == "header" {
+                        headers.push(kv);
+                    } else if pin == "query" {
+                        query.push(kv);
+                    }
+                }
+
+                // Request body & schema: OpenAPI 3.x `requestBody` -> Swagger 2.0 `in: body` -> Swagger 2.0 `in: formData`
+                let mut inferred_body_type = "none".to_owned();
+                let mut inferred_body = String::new();
+                let mut body_schema_json = String::new();
+
+                let resolved_req_body = op
+                    .get("requestBody")
+                    .map(|rb| resolve_local_pointer(&doc, rb));
+                let media = resolved_req_body
+                    .and_then(|rb| rb.get("content"))
+                    .and_then(Value::as_object)
+                    .and_then(pick_preferred_content_entry);
+
+                if let Some((mime, media_val)) = media {
+                    inferred_body_type = kind_for_media_type(mime).to_owned();
+                    let schema_opt = media_val.get("schema");
+                    if let Some(s) = schema_opt {
+                        body_schema_json = serde_json::to_string_pretty(s).unwrap_or_default();
+                    }
+                    if let Some(ex) = extract_media_example(media_val) {
+                        inferred_body = ex;
+                    } else if inferred_body_type == "json" {
+                        if let Some(s) = schema_opt {
+                            inferred_body = schema::generate_sample_json(s, &all_schemas);
+                        }
+                    }
+                } else if let Some(bp) = swagger_body_param {
+                    let mime = preferred_swagger_consumes(op, &doc);
+                    inferred_body_type = kind_for_media_type(mime).to_owned();
+                    let schema_opt = bp.get("schema");
+                    if let Some(s) = schema_opt {
+                        body_schema_json = serde_json::to_string_pretty(s).unwrap_or_default();
+                    }
+                    if let Some(ex) = extract_media_example(bp) {
+                        inferred_body = ex;
+                    } else if inferred_body_type == "json" {
+                        if let Some(s) = schema_opt {
+                            inferred_body = schema::generate_sample_json(s, &all_schemas);
+                        }
+                    }
+                } else if !swagger_form_params.is_empty() {
+                    let consumes = op
+                        .get("consumes")
+                        .or_else(|| doc.get("consumes"))
+                        .and_then(Value::as_array);
+                    let is_multipart = consumes.is_some_and(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .any(|m| m.to_ascii_lowercase().contains("multipart/form-data"))
+                    }) || swagger_form_params.iter().any(|p| {
+                        p.get("type")
+                            .and_then(Value::as_str)
+                            .is_some_and(|t| t.eq_ignore_ascii_case("file"))
+                    });
+                    inferred_body_type = if is_multipart {
+                        "form-data".to_owned()
+                    } else {
+                        "x-www-form-urlencoded".to_owned()
+                    };
+                    let mut rows = Vec::new();
+                    let mut props = JsonMap::new();
+                    let mut req_fields = Vec::new();
+                    for fp in &swagger_form_params {
+                        let fname = fp.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                        if fname.is_empty() {
                             continue;
                         }
-                        let required = p.get("required").and_then(Value::as_bool).unwrap_or(false);
-                        let pdesc = p
+                        let fdesc = fp
                             .get("description")
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_owned();
-                        let ptype = p
-                            .pointer("/schema/type")
+                        let ftype = fp
+                            .get("type")
                             .and_then(Value::as_str)
-                            .unwrap_or("string")
-                            .to_owned();
-                        let enum_values: Vec<String> = p
-                            .pointer("/schema/enum")
-                            .and_then(Value::as_array)
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(Value::as_str)
-                                    .map(ToOwned::to_owned)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        let kv = KvParam {
-                            key: pname,
-                            value: String::new(),
-                            enabled: required,
-                            param_type: if !enum_values.is_empty() {
-                                "enum".to_owned()
-                            } else {
-                                ptype
-                            },
-                            required,
-                            description: pdesc,
-                            example: String::new(),
-                            enum_values,
-                        };
-                        if pin == "header" {
-                            headers.push(kv);
-                        } else if pin == "query" {
-                            query.push(kv);
+                            .unwrap_or("string");
+                        let fexample = value_to_plain_string(
+                            fp.get("example")
+                                .or_else(|| fp.get("x-example"))
+                                .or_else(|| fp.get("default")),
+                        );
+                        let frequired = fp.get("required").and_then(Value::as_bool).unwrap_or(false);
+                        rows.push(json!({
+                            "key": fname,
+                            "value": fexample,
+                            "description": fdesc,
+                            "enabled": true,
+                        }));
+                        let mut prop_obj = JsonMap::new();
+                        prop_obj.insert("type".to_owned(), Value::String(ftype.to_owned()));
+                        if !fdesc.is_empty() {
+                            prop_obj.insert("description".to_owned(), Value::String(fdesc));
                         }
+                        props.insert(fname.to_owned(), Value::Object(prop_obj));
+                        if frequired {
+                            req_fields.push(Value::String(fname.to_owned()));
+                        }
+                    }
+                    if !rows.is_empty() {
+                        inferred_body = serde_json::to_string(&rows).unwrap_or_default();
+                    }
+                    if !props.is_empty() {
+                        let mut form_schema = JsonMap::new();
+                        form_schema.insert("type".to_owned(), Value::String("object".to_owned()));
+                        form_schema.insert("properties".to_owned(), Value::Object(props));
+                        if !req_fields.is_empty() {
+                            form_schema.insert("required".to_owned(), Value::Array(req_fields));
+                        }
+                        body_schema_json =
+                            serde_json::to_string_pretty(&Value::Object(form_schema))
+                                .unwrap_or_default();
                     }
                 }
 
-                let media = op
-                    .pointer("/requestBody/content")
-                    .and_then(Value::as_object)
-                    .and_then(|content| {
-                        content.iter().find(|(k, _)| *k == "application/json")
-                            .or_else(|| content.iter().next())
-                    });
-                let body_schema_json = media
-                    .and_then(|(_, value)| value.get("schema"))
-                    .and_then(|s| serde_json::to_string_pretty(s).ok())
-                    .unwrap_or_default();
-
+                // Response schemas: OpenAPI 3.x (`content.*.schema`) AND Swagger 2.0 (`responses[code].schema`)
                 let mut response_schemas = BTreeMap::new();
                 if let Some(resps) = op.get("responses").and_then(Value::as_object) {
-                    for (code, rval) in resps {
-                        if let Some(s) = rval.pointer("/content/application~1json/schema") {
+                    for (code, raw_rval) in resps {
+                        let rval = resolve_local_pointer(&doc, raw_rval);
+                        let resp_schema = rval
+                            .get("content")
+                            .and_then(Value::as_object)
+                            .and_then(pick_preferred_content_entry)
+                            .and_then(|(_, v)| v.get("schema"))
+                            .or_else(|| rval.get("schema"));
+                        if let Some(s) = resp_schema {
                             if let Ok(pretty) = serde_json::to_string_pretty(s) {
                                 response_schemas.insert(code.clone(), pretty);
                             }
@@ -512,19 +886,20 @@ pub fn import_openapi(root: &Path, spec_text: &str) -> Result<Vec<String>, Strin
                     }
                 }
 
-                // Preserve existing cases & pipeline on incremental sync!
+                // Preserve existing cases, pipeline & non-empty draft body on incremental sync!
                 let existing = existing_project
                     .as_ref()
                     .and_then(|p| p.endpoints.iter().find(|e| e.rel_path == rel_path));
+                let has_existing_body = existing.is_some_and(|ep| !ep.body.is_empty());
 
                 let endpoint = EndpointDoc {
                     rel_path: rel_path.clone(),
-                    folder_path: format!("collections/{folder_slug}"),
+                    folder_path,
                     kind: ProtocolKind::Http,
                     name: summary,
                     status: EndpointStatus::Released,
-                    tags: vec![tag.to_owned()],
-                    service: "default".to_owned(),
+                    tags: tag_opt.map(|t| vec![t.to_owned()]).unwrap_or_default(),
+                    service: String::new(),
                     method: method_upper,
                     path: path_key.clone(),
                     description,
@@ -534,13 +909,18 @@ pub fn import_openapi(root: &Path, spec_text: &str) -> Result<Vec<String>, Strin
                     },
                     headers,
                     query,
-                    body_type: existing
-                        .filter(|ep| !ep.body.is_empty())
-                        .map(|ep| ep.body_type.clone())
-                        .unwrap_or_else(|| {
-                            media.map(|(mime, _)| kind_for_media_type(mime)).unwrap_or("none").into()
-                        }),
-                    body: existing.map(|e| e.body.clone()).unwrap_or_default(),
+                    body_type: if has_existing_body {
+                        existing
+                            .map(|ep| ep.body_type.clone())
+                            .unwrap_or(inferred_body_type)
+                    } else {
+                        inferred_body_type
+                    },
+                    body: if has_existing_body {
+                        existing.map(|e| e.body.clone()).unwrap_or_default()
+                    } else {
+                        inferred_body
+                    },
                     body_schema_json,
                     response_schemas,
                     pipeline: existing.map(|e| e.pipeline.clone()).unwrap_or_default(),
@@ -796,6 +1176,17 @@ pub fn export_markdown_doc(project: &ProjectData) -> String {
 /// Imports Postman Collection v2.1 JSON, Postman Environment JSON, or Apifox Export JSON
 /// into the project's YAML directory (non-destructively preserving any existing `cases:`).
 pub fn import_postman_or_apifox(root: &Path, raw_json: &str) -> Result<Vec<String>, String> {
+    import_postman_or_apifox_to_folder(root, raw_json, "collections")
+}
+
+/// Imports Postman Collection v2.1 JSON, Postman Environment JSON, or Apifox Export JSON
+/// under `target_folder` (defaults to `collections` root).
+pub fn import_postman_or_apifox_to_folder(
+    root: &Path,
+    raw_json: &str,
+    target_folder: &str,
+) -> Result<Vec<String>, String> {
+    let base_folder = normalize_import_base_folder(target_folder, "collections")?;
     let val: Value =
         serde_json::from_str(raw_json).map_err(|e| format!("Invalid JSON payload: {e}"))?;
 
@@ -815,14 +1206,15 @@ pub fn import_postman_or_apifox(root: &Path, raw_json: &str) -> Result<Vec<Strin
     // Case B: Apifox Export JSON
     let is_apifox = val.get("apifoxProject").is_some()
         || val.get("apiCollection").is_some()
-        || val.get("schemaCollection").is_some();
+        || val.get("schemaCollection").is_some()
+        || val.get("dataSchemas").is_some();
     if is_apifox {
-        return import_apifox_json(root, &val);
+        return import_apifox_json(root, &val, &base_folder);
     }
 
     // Case C: Postman Collection v2.1 JSON
     if val.get("item").and_then(Value::as_array).is_some() {
-        return import_postman_collection_v21(root, &val);
+        return import_postman_collection_v21(root, &val, &base_folder);
     }
 
     Err(
@@ -905,8 +1297,12 @@ fn import_postman_environment(root: &Path, val: &Value) -> Result<Vec<String>, S
     Ok(created)
 }
 
-fn import_postman_collection_v21(root: &Path, val: &Value) -> Result<Vec<String>, String> {
-    let existing_project = workspace::load_project(root, None).ok();
+fn import_postman_collection_v21(
+    root: &Path,
+    val: &Value,
+    base_folder: &str,
+) -> Result<Vec<String>, String> {
+    let existing_project = workspace::load_project_readonly(root, None).ok();
     let mut imported = Vec::new();
 
     // Merge collection-level variables into project.yaml globals
@@ -926,25 +1322,30 @@ fn import_postman_collection_v21(root: &Path, val: &Value) -> Result<Vec<String>
         let _ = workspace::merge_project_globals(root, &globals);
     }
 
-    let col_name = val
-        .pointer("/info/name")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("postman_imported");
-    let root_folder = format!("collections/{}", workspace::sanitize_slug(col_name));
-    let _ = workspace::save_folder_doc(
-        root,
-        &FolderDoc {
-            rel_path: root_folder.clone(),
-            name: col_name.to_owned(),
-            description: extract_postman_description(val.pointer("/info/description")),
-            order: 50,
-            service: "default".to_owned(),
-            auth: parse_postman_auth(val.get("auth")),
-            headers: Vec::new(),
-            ..FolderDoc::default()
-        },
-    );
+    let root_folder = if base_folder == "collections" {
+        let col_name = val
+            .pointer("/info/name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("postman_imported");
+        let rf = format!("collections/{}", workspace::sanitize_slug(col_name));
+        let _ = workspace::save_folder_doc(
+            root,
+            &FolderDoc {
+                rel_path: rf.clone(),
+                name: col_name.to_owned(),
+                description: extract_postman_description(val.pointer("/info/description")),
+                order: 50,
+                service: "default".to_owned(),
+                auth: parse_postman_auth(val.get("auth")),
+                headers: Vec::new(),
+                ..FolderDoc::default()
+            },
+        );
+        rf
+    } else {
+        base_folder.to_owned()
+    };
 
     if let Some(items) = val.get("item").and_then(Value::as_array) {
         walk_postman_items(
@@ -1138,17 +1539,126 @@ fn walk_postman_items(
     Ok(())
 }
 
-fn import_apifox_json(root: &Path, val: &Value) -> Result<Vec<String>, String> {
-    let existing_project = workspace::load_project(root, None).ok();
-    let mut imported = Vec::new();
+fn collect_apifox_schema_ids(nodes: &[Value], id_to_name: &mut HashMap<String, String>) {
+    for node in nodes {
+        if let Some(items) = node.get("items").and_then(Value::as_array) {
+            collect_apifox_schema_ids(items, id_to_name);
+        }
+        let has_schema = node
+            .get("schema")
+            .and_then(|s| s.get("jsonSchema").or(Some(s)))
+            .or_else(|| node.get("jsonSchema"))
+            .is_some_and(Value::is_object);
+        if has_schema {
+            let name = node
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let id_str = value_to_plain_string(
+                node.get("id").or_else(|| node.pointer("/schema/id")),
+            );
+            if let Some(n) = name {
+                if !id_str.is_empty() {
+                    id_to_name.insert(id_str, n.to_owned());
+                }
+            }
+        }
+    }
+}
 
-    // 1. Import schemas (dataSchemas / schemaCollection)
-    if let Some(schemas) = val
-        .get("dataSchemas")
-        .or_else(|| val.get("schemaCollection"))
-        .and_then(Value::as_array)
-    {
-        import_apifox_schema_nodes(root, schemas, &mut imported)?;
+fn rewrite_apifox_schema_refs(val: &Value, id_to_name: &HashMap<String, String>) -> Value {
+    if id_to_name.is_empty() {
+        return val.clone();
+    }
+    match val {
+        Value::Object(map) => {
+            let mut next = JsonMap::with_capacity(map.len());
+            for (k, v) in map {
+                if k == "$ref" {
+                    if let Some(ref_str) = v.as_str() {
+                        let tail = ref_str
+                            .strip_prefix("#/definitions/")
+                            .or_else(|| ref_str.strip_prefix("#/components/schemas/"));
+                        if let Some(id_key) = tail {
+                            if let Some(mapped_name) = id_to_name.get(id_key) {
+                                next.insert(
+                                    k.clone(),
+                                    Value::String(format!("#/components/schemas/{mapped_name}")),
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                }
+                next.insert(k.clone(), rewrite_apifox_schema_refs(v, id_to_name));
+            }
+            Value::Object(next)
+        }
+        Value::Array(arr) => Value::Array(
+            arr.iter()
+                .map(|item| rewrite_apifox_schema_refs(item, id_to_name))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn import_apifox_json(
+    root: &Path,
+    val: &Value,
+    base_folder: &str,
+) -> Result<Vec<String>, String> {
+    let existing_project = workspace::load_project_readonly(root, None).ok();
+    let mut imported = Vec::new();
+    let mut claimed_schema_slugs: HashMap<String, String> = HashMap::new();
+    let mut id_to_name: HashMap<String, String> = HashMap::new();
+
+    if let Some(schemas) = val.get("dataSchemas").and_then(Value::as_array) {
+        collect_apifox_schema_ids(schemas, &mut id_to_name);
+    }
+    if let Some(schemas) = val.get("schemaCollection").and_then(Value::as_array) {
+        collect_apifox_schema_ids(schemas, &mut id_to_name);
+    }
+
+    // 1. Import schemas (dataSchemas / schemaCollection / components.schemas)
+    if let Some(schemas) = val.get("dataSchemas").and_then(Value::as_array) {
+        import_apifox_schema_nodes(
+            root,
+            schemas,
+            &id_to_name,
+            &mut claimed_schema_slugs,
+            &mut imported,
+        )?;
+    }
+    if let Some(schemas) = val.get("schemaCollection").and_then(Value::as_array) {
+        import_apifox_schema_nodes(
+            root,
+            schemas,
+            &id_to_name,
+            &mut claimed_schema_slugs,
+            &mut imported,
+        )?;
+    }
+    if let Some(comp_schemas) = val.pointer("/components/schemas").and_then(Value::as_object) {
+        for (name, schema_val) in comp_schemas {
+            let rewritten = rewrite_apifox_schema_refs(schema_val, &id_to_name);
+            let rel = workspace::save_schema(
+                root,
+                &SchemaDoc {
+                    rel_path: unique_schema_rel_path(name, &mut claimed_schema_slugs),
+                    name: name.clone(),
+                    description: schema_val
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    schema_json: serde_json::to_string_pretty(&rewritten)
+                        .unwrap_or_else(|_| "{}".to_owned()),
+                },
+            )?;
+            imported.push(rel);
+        }
     }
 
     // 2. Import environments
@@ -1221,9 +1731,10 @@ fn import_apifox_json(root: &Path, val: &Value) -> Result<Vec<String>, String> {
     if let Some(cols) = val.get("apiCollection").and_then(Value::as_array) {
         walk_apifox_nodes(
             root,
-            "collections",
+            base_folder,
             cols,
             existing_project.as_ref(),
+            &id_to_name,
             &mut imported,
         )?;
     }
@@ -1234,11 +1745,13 @@ fn import_apifox_json(root: &Path, val: &Value) -> Result<Vec<String>, String> {
 fn import_apifox_schema_nodes(
     root: &Path,
     nodes: &[Value],
+    id_to_name: &HashMap<String, String>,
+    claimed_schema_slugs: &mut HashMap<String, String>,
     imported: &mut Vec<String>,
 ) -> Result<(), String> {
     for node in nodes {
         if let Some(items) = node.get("items").and_then(Value::as_array) {
-            import_apifox_schema_nodes(root, items, imported)?;
+            import_apifox_schema_nodes(root, items, id_to_name, claimed_schema_slugs, imported)?;
         }
         let schema_obj = node
             .get("schema")
@@ -1252,17 +1765,18 @@ fn import_apifox_schema_nodes(
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or("ApifoxModel")
                     .to_owned();
+                let rewritten = rewrite_apifox_schema_refs(schema_val, id_to_name);
                 let rel = workspace::save_schema(
                     root,
                     &SchemaDoc {
-                        rel_path: format!("schemas/{}.schema.yaml", workspace::sanitize_slug(&name)),
+                        rel_path: unique_schema_rel_path(&name, claimed_schema_slugs),
                         name,
                         description: node
                             .get("description")
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_owned(),
-                        schema_json: serde_json::to_string_pretty(schema_val)
+                        schema_json: serde_json::to_string_pretty(&rewritten)
                             .unwrap_or_else(|_| "{}".to_owned()),
                     },
                 )?;
@@ -1278,6 +1792,7 @@ fn walk_apifox_nodes(
     folder_rel: &str,
     nodes: &[Value],
     existing_project: Option<&ProjectData>,
+    id_to_name: &HashMap<String, String>,
     imported: &mut Vec<String>,
 ) -> Result<(), String> {
     for (idx, node) in nodes.iter().enumerate() {
@@ -1365,7 +1880,8 @@ fn walk_apifox_nodes(
                 .unwrap_or_default();
             let body_schema_json = api
                 .pointer("/requestBody/jsonSchema")
-                .and_then(|s| serde_json::to_string_pretty(s).ok())
+                .map(|s| rewrite_apifox_schema_refs(s, id_to_name))
+                .and_then(|s| serde_json::to_string_pretty(&s).ok())
                 .unwrap_or_default();
 
             let mut response_schemas = BTreeMap::new();
@@ -1377,18 +1893,15 @@ fn walk_apifox_nodes(
                         .map(|c| c.to_string())
                         .unwrap_or_else(|| "200".to_owned());
                     if let Some(s) = r.get("jsonSchema") {
-                        if let Ok(pretty) = serde_json::to_string_pretty(s) {
+                        let rewritten = rewrite_apifox_schema_refs(s, id_to_name);
+                        if let Ok(pretty) = serde_json::to_string_pretty(&rewritten) {
                             response_schemas.insert(code, pretty);
                         }
                     }
                 }
             }
 
-            let target_folder = if folder_rel == "collections" {
-                "collections/apifox".to_owned()
-            } else {
-                folder_rel.to_owned()
-            };
+            let target_folder = folder_rel.to_owned();
             let slug = workspace::sanitize_slug(&name);
             let rel_path = format!("{target_folder}/{slug}.http.yaml");
 
@@ -1471,7 +1984,14 @@ fn walk_apifox_nodes(
                     ..FolderDoc::default()
                 },
             );
-            walk_apifox_nodes(root, &child_folder, items, existing_project, imported)?;
+            walk_apifox_nodes(
+                root,
+                &child_folder,
+                items,
+                existing_project,
+                id_to_name,
+                imported,
+            )?;
         }
     }
     Ok(())
@@ -2285,4 +2805,393 @@ fn escape_html(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+struct TempDirGuard(std::path::PathBuf);
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copy_dir_recursive_yaml(src: &Path, dst: &Path) -> Result<(), String> {
+    if !src.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let p = entry.path();
+        let name = entry.file_name();
+        let target = dst.join(&name);
+        if p.is_dir() {
+            copy_dir_recursive_yaml(&p, &target)?;
+        } else if p.is_file() {
+            std::fs::copy(&p, &target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_relative_files(base: &Path, dir: &Path, out: &mut Vec<String>) {
+    if !dir.is_dir() {
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let p = entry.path();
+            if p.is_dir() {
+                collect_relative_files(base, &p, out);
+            } else if p.is_file() {
+                if let Ok(rel) = p.strip_prefix(base) {
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+}
+
+fn validate_commit_rel_path(rel: &str) -> Result<String, String> {
+    let clean = rel.trim().replace('\\', "/");
+    if clean.is_empty()
+        || clean.starts_with('/')
+        || clean.contains("..")
+        || clean.contains('\0')
+    {
+        return Err(format!("非法文件路径: {rel}"));
+    }
+    let allowed = clean == "project.yaml"
+        || clean.starts_with("collections/")
+        || clean.starts_with("schemas/")
+        || clean.starts_with("mcp/")
+        || clean.starts_with("environments/");
+    if !allowed {
+        return Err(format!("不允许写入路径: {rel}"));
+    }
+    Ok(clean)
+}
+
+/// Runs any importer (`curl`, `openapi`, `postman`, `mcp`) against an ephemeral staging snapshot
+/// of the project and returns a complete Before/After YAML diff preview without modifying disk.
+pub fn preview_import(
+    root: &Path,
+    format: &str,
+    raw_payload: &str,
+    target_folder: &str,
+) -> Result<ImportPreviewReport, String> {
+    if !root.exists() {
+        return Err(format!("项目目录不存在: {}", root.display()));
+    }
+    let stage_root = std::env::temp_dir().join(format!(
+        "wiredeck_import_stage_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&stage_root).map_err(|e| e.to_string())?;
+    let _guard = TempDirGuard(stage_root.clone());
+
+    if root.join("project.yaml").is_file() {
+        std::fs::copy(root.join("project.yaml"), stage_root.join("project.yaml"))
+            .map_err(|e| e.to_string())?;
+    }
+    for sub in ["environments", "schemas", "mcp", "collections"] {
+        copy_dir_recursive_yaml(&root.join(sub), &stage_root.join(sub))?;
+    }
+
+    let fmt = format.trim().to_ascii_lowercase();
+    let default_target = if fmt == "mcp" { "mcp" } else { "collections" };
+    let normalized_folder = normalize_import_base_folder(target_folder, default_target)?;
+
+    let primary_paths: Vec<String> = match fmt.as_str() {
+        "curl" => vec![import_curl_to_folder(
+            &stage_root,
+            raw_payload,
+            &normalized_folder,
+        )?],
+        "openapi" => import_openapi_to_folder(&stage_root, raw_payload, &normalized_folder)?,
+        "postman" => {
+            import_postman_or_apifox_to_folder(&stage_root, raw_payload, &normalized_folder)?
+        }
+        "mcp" => import_mcp_servers_to_folder(&stage_root, raw_payload, &normalized_folder)?,
+        other => return Err(format!("不支持的导入格式: {other}")),
+    };
+
+    // Also include any newly created or modified `_folder.yaml` / `project.yaml` touched during staging.
+    let mut candidate_set = std::collections::HashSet::new();
+    let mut ordered_paths: Vec<String> = Vec::new();
+    for p in primary_paths {
+        let clean = p.replace('\\', "/");
+        if candidate_set.insert(clean.clone()) {
+            ordered_paths.push(clean);
+        }
+    }
+
+    let mut staged_all = Vec::new();
+    if stage_root.join("project.yaml").is_file() {
+        staged_all.push("project.yaml".to_owned());
+    }
+    for sub in ["collections", "schemas", "mcp", "environments"] {
+        collect_relative_files(&stage_root, &stage_root.join(sub), &mut staged_all);
+    }
+    staged_all.sort();
+    for p in staged_all {
+        if candidate_set.contains(&p) {
+            continue;
+        }
+        let old_path = root.join(&p);
+        let new_path = stage_root.join(&p);
+        let old_text = std::fs::read_to_string(&old_path).unwrap_or_default();
+        let new_text = std::fs::read_to_string(&new_path).unwrap_or_default();
+        if !old_path.exists() || old_text.trim() != new_text.trim() {
+            candidate_set.insert(p.clone());
+            ordered_paths.push(p);
+        }
+    }
+
+    let staged_proj = workspace::load_project_readonly(&stage_root, None).ok();
+    let existing_proj = workspace::load_project_readonly(root, None).ok();
+
+    let mut items = Vec::with_capacity(ordered_paths.len());
+    let mut added_count: u32 = 0;
+    let mut modified_count: u32 = 0;
+    let mut unchanged_count: u32 = 0;
+    let mut schema_count: u32 = 0;
+
+    for rel_path in ordered_paths {
+        let old_full = root.join(&rel_path);
+        let new_full = stage_root.join(&rel_path);
+        let new_yaml = std::fs::read_to_string(&new_full).unwrap_or_default();
+        if new_yaml.is_empty() {
+            continue;
+        }
+        let existed = old_full.exists();
+        let old_yaml = if existed {
+            std::fs::read_to_string(&old_full).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let status = if !existed {
+            added_count += 1;
+            "added"
+        } else if old_yaml.trim() == new_yaml.trim() {
+            unchanged_count += 1;
+            "unchanged"
+        } else {
+            modified_count += 1;
+            "modified"
+        };
+
+        let (asset_kind, display_name, badge, sub_label, preserved_cases_count) =
+            if rel_path.starts_with("schemas/") {
+                schema_count += 1;
+                let s = staged_proj
+                    .as_ref()
+                    .and_then(|p| p.schemas.iter().find(|x| x.rel_path == rel_path));
+                let name = s
+                    .map(|x| x.name.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        rel_path
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(&rel_path)
+                            .trim_end_matches(".schema.yaml")
+                            .to_owned()
+                    });
+                ("schema", name, "MODEL".to_owned(), rel_path.clone(), 0)
+            } else if rel_path.ends_with("/_folder.yaml") {
+                let folder_key = rel_path.trim_end_matches("/_folder.yaml");
+                let f = staged_proj
+                    .as_ref()
+                    .and_then(|p| p.folders.iter().find(|x| x.rel_path == folder_key));
+                let name = f
+                    .map(|x| x.name.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| folder_key.rsplit('/').next().unwrap_or(folder_key).to_owned());
+                ("folder", name, "DIR".to_owned(), folder_key.to_owned(), 0)
+            } else if rel_path.starts_with("environments/") {
+                let env_id = rel_path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&rel_path)
+                    .trim_end_matches(".yaml");
+                let e = staged_proj
+                    .as_ref()
+                    .and_then(|p| p.environments.iter().find(|x| x.id == env_id));
+                let name = e
+                    .map(|x| x.name.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| env_id.to_owned());
+                ("environment", name, "ENV".to_owned(), rel_path.clone(), 0)
+            } else if rel_path == "project.yaml" {
+                (
+                    "project",
+                    "project.yaml (全局变量/配置)".to_owned(),
+                    "PROJ".to_owned(),
+                    rel_path.clone(),
+                    0,
+                )
+            } else {
+                let ep = staged_proj
+                    .as_ref()
+                    .and_then(|p| p.endpoints.iter().find(|x| x.rel_path == rel_path));
+                let old_cases = existing_proj
+                    .as_ref()
+                    .and_then(|p| p.endpoints.iter().find(|x| x.rel_path == rel_path))
+                    .map(|x| x.cases.len() as u32)
+                    .unwrap_or(0);
+                let name = ep
+                    .map(|x| x.name.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| rel_path.rsplit('/').next().unwrap_or(&rel_path).to_owned());
+                let badge = ep
+                    .map(|x| match x.kind {
+                        ProtocolKind::Ws => "WS".to_owned(),
+                        ProtocolKind::Aisse => "SSE".to_owned(),
+                        ProtocolKind::Mcp => "MCP".to_owned(),
+                        ProtocolKind::Grpc => "gRPC".to_owned(),
+                        ProtocolKind::Http => {
+                            let m = x.method.trim().to_ascii_uppercase();
+                            if m.is_empty() { "GET".to_owned() } else { m }
+                        }
+                    })
+                    .unwrap_or_else(|| "API".to_owned());
+                let sub = ep
+                    .map(|x| {
+                        if !x.path.is_empty() {
+                            x.path.clone()
+                        } else if !x.mcp_url.is_empty() {
+                            x.mcp_url.clone()
+                        } else {
+                            rel_path.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| rel_path.clone());
+                ("endpoint", name, badge, sub, old_cases)
+            };
+
+        items.push(ImportPreviewItem {
+            rel_path,
+            asset_kind: asset_kind.to_owned(),
+            status: status.to_owned(),
+            display_name,
+            badge,
+            sub_label,
+            preserved_cases_count,
+            old_yaml,
+            new_yaml,
+        });
+    }
+
+    // Sort: added/modified endpoints & schemas first, unchanged at the end
+    items.sort_by(|a, b| {
+        let rank_status = |s: &str| match s {
+            "added" => 0,
+            "modified" => 1,
+            _ => 2,
+        };
+        let rank_kind = |k: &str| match k {
+            "endpoint" => 0,
+            "schema" => 1,
+            "environment" => 2,
+            "folder" => 3,
+            _ => 4,
+        };
+        rank_status(&a.status)
+            .cmp(&rank_status(&b.status))
+            .then_with(|| rank_kind(&a.asset_kind).cmp(&rank_kind(&b.asset_kind)))
+            .then_with(|| a.rel_path.cmp(&b.rel_path))
+    });
+
+    Ok(ImportPreviewReport {
+        format: fmt,
+        target_folder: normalized_folder,
+        added_count,
+        modified_count,
+        unchanged_count,
+        schema_count,
+        items,
+    })
+}
+
+/// Writes selected files from a previewed import to disk, invalidates the project cache,
+/// and records an `ImportHistoryEntry` snapshot in SQLite for future inspection & re-import.
+pub fn commit_import_preview(req: ImportCommitRequest) -> Result<Vec<String>, String> {
+    let root = workspace::expand_tilde(&req.root_path);
+    if !root.exists() {
+        return Err(format!("项目目录不存在: {}", root.display()));
+    }
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.clone());
+
+    let mut written = Vec::new();
+    let mut added_count: u32 = 0;
+    let mut modified_count: u32 = 0;
+    let mut unchanged_count: u32 = 0;
+    let mut schema_count: u32 = 0;
+
+    for f in &req.files {
+        let rel = validate_commit_rel_path(&f.rel_path)?;
+        let dest = root_canon.join(&rel);
+        let existed = dest.exists();
+        if existed {
+            let old_text = std::fs::read_to_string(&dest).unwrap_or_default();
+            if old_text.trim() == f.new_yaml.trim() {
+                unchanged_count += 1;
+                continue;
+            }
+            modified_count += 1;
+        } else {
+            added_count += 1;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&dest, f.new_yaml.as_bytes()).map_err(|e| e.to_string())?;
+        if rel.starts_with("schemas/") {
+            schema_count += 1;
+        }
+        written.push(rel);
+    }
+
+    workspace::invalidate_project_cache(&root_canon);
+
+    let project_id = workspace::project_id_for_path(&root_canon);
+    let source_label = if !req.source_label.trim().is_empty() {
+        req.source_label.trim().to_owned()
+    } else if !req.source_url.trim().is_empty() {
+        req.source_url.trim().to_owned()
+    } else {
+        req.raw_payload
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.trim().chars().take(64).collect::<String>())
+            .unwrap_or_else(|| req.format.to_uppercase())
+    };
+    let entry = ImportHistoryEntry {
+        id: format!("imp_{}", uuid::Uuid::new_v4().simple()),
+        project_id,
+        format: req.format.clone(),
+        source_mode: if req.source_mode.trim().is_empty() {
+            "text".to_owned()
+        } else {
+            req.source_mode.clone()
+        },
+        source_label,
+        source_url: req.source_url.clone(),
+        source_headers_json: if req.source_headers_json.trim().is_empty() {
+            "[]".to_owned()
+        } else {
+            req.source_headers_json.clone()
+        },
+        insecure_tls: req.insecure_tls,
+        target_folder: req.target_folder.clone(),
+        has_payload: !req.raw_payload.is_empty(),
+        added_count,
+        modified_count,
+        unchanged_count,
+        schema_count,
+        created_at: 0,
+    };
+    let _ = storage::with_storage(|db| db.record_import_history(&entry, &req.raw_payload));
+
+    Ok(written)
 }

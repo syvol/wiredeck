@@ -27,6 +27,7 @@ import {
   newEndpointDefaultFolder,
   newEndpointModalOpen,
   openFolderSettingsTab,
+  openImportModal,
   openNewFolderModal,
   openProjectSettingsTab,
   parentFolderPathOf,
@@ -913,6 +914,18 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             class="h-8 px-2.5 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center"
           >
             <Text class="text-xs text-secondary-foreground">+ 接口</Text>
+          </Button>
+          <Button
+            testID="folder-import-btn"
+            onPress={() =>
+              openImportModal(
+                folderPath(),
+                folderPath() === "mcp" || folderPath().startsWith("mcp/") ? "mcp" : "curl",
+              )
+            }
+            class="h-8 px-2.5 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center"
+          >
+            <Text class="text-xs text-secondary-foreground">导入</Text>
           </Button>
           <If when={canDeleteFolder()}>
             <If

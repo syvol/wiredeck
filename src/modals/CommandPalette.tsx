@@ -15,11 +15,10 @@ import {
   hasScratchpads,
   isHome,
   importCurlCommand,
-  importModalOpen,
-  importModalTab,
   openEndpointTab,
   openFolderSettingsTab,
   openGlobalSettings,
+  openImportModal,
   openNewFolderModal,
   openProjectHub,
   openProjectSettingsTab,
@@ -188,12 +187,10 @@ export function CommandPalette() {
     if (id === "action:reload-git") void checkExternalProjectChanges(true);
     if (id === "action:open-env") envModalOpen.set(true);
     if (id === "action:open-import") {
-      importModalTab.set("curl");
-      importModalOpen.set(true);
+      openImportModal("collections", "curl");
     }
     if (id === "action:open-export") {
-      importModalTab.set("export");
-      importModalOpen.set(true);
+      openImportModal("collections", "export");
     }
     if (id === "action:open-diff") openResponseDiffWithHistory();
     if (id === "action:theme") toggleTheme();
@@ -248,8 +245,7 @@ export function CommandPalette() {
             <Button
               onPress={() => {
                 commandOpen.set(false);
-                importModalTab.set("curl");
-                importModalOpen.set(true);
+                openImportModal("collections", "curl");
               }}
               class="px-3 py-1 rounded bg-secondary border border-border"
             >
