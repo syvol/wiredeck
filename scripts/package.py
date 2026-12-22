@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +28,29 @@ UPDATE_PLATFORMS = {
     "linux-arm64": "linux-aarch64",
     "windows-amd64": "windows-x86_64",
 }
+APPLE_SETTINGS = (
+    "APPLE_SIGNING_IDENTITY",
+    "APPLE_CERTIFICATE",
+    "APPLE_CERTIFICATE_PASSWORD",
+    "APPLE_ID",
+    "APPLE_PASSWORD",
+    "APPLE_TEAM_ID",
+)
+
+
+def signing_enabled(event, env):
+    missing = [key for key in APPLE_SETTINGS if not env.get(key, "").strip()]
+    if event == "workflow_dispatch" and len(missing) == len(APPLE_SETTINGS):
+        return False
+    if missing:
+        raise ValueError("Missing macOS signing settings: " + ", ".join(missing))
+    team = env["APPLE_TEAM_ID"]
+    identity = env["APPLE_SIGNING_IDENTITY"]
+    if not re.fullmatch(r"[A-Z0-9]{10}", team) or not re.fullmatch(
+        rf"Developer ID Application: .+ \({team}\)", identity
+    ):
+        raise ValueError("APPLE_SIGNING_IDENTITY must be a Developer ID Application for APPLE_TEAM_ID")
+    return True
 
 
 def release_version(source, event, ref, run):
@@ -69,8 +93,47 @@ def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
+def create_dmg(name, contents, image):
+    # Disk arbitration can transiently hold the newly created image on CI.
+    command = [
+        "hdiutil",
+        "create",
+        "-ov",
+        "-volname",
+        name,
+        "-srcfolder",
+        contents,
+        "-format",
+        "UDZO",
+        image,
+    ]
+    for delay in (5, 10, None):
+        result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            return
+        if delay is None or "hdiutil: create failed - Resource busy" not in result.stderr:
+            raise ValueError(f"Failed to create DMG: {result.stderr.strip()}")
+        print(f"hdiutil is busy. Retrying in {delay}s.", flush=True)
+        time.sleep(delay)
+
+
 def macos(command, work, name, version):
     identity = os.environ.get("APPLE_SIGNING_IDENTITY") or "-"
+    verify = ["codesign", "--verify", "--deep", "--strict"]
+    if os.environ.get("SIGN_MACOS") == "true":
+        identities = subprocess.check_output(
+            ["security", "find-identity", "-v", "-p", "codesigning"], text=True
+        )
+        if identity == "-" or f'"{identity}"' not in identities:
+            raise ValueError(
+                "No valid signing identity matching APPLE_SIGNING_IDENTITY in the build keychain"
+            )
+        team = os.environ["APPLE_TEAM_ID"]
+        verify.extend(
+            ["--test-requirement", f'=anchor apple generic and certificate leaf[subject.OU] = "{team}"']
+        )
+    elif os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push":
+        raise ValueError("Refusing to build a macOS release without signing and notarization")
     run(*command, "--arch", "arm64", "--sign", identity)
     app = work / f"{name}.app"
     if "-dev." in version:
@@ -83,15 +146,19 @@ def macos(command, work, name, version):
             version.split("-")[0],
             app / "Contents/Info.plist",
         )
-        run("codesign", "--force", "--sign", identity, "--preserve-metadata=entitlements,flags", app)
-    run("codesign", "--verify", "--deep", "--strict", app)
+        # Updating Info.plist invalidates the signature NSH just made.
+        flags = ["--preserve-metadata=entitlements,flags"]
+        if identity != "-":
+            flags = ["--preserve-metadata=entitlements", "--timestamp", "--options", "runtime"]
+        run("codesign", "--force", "--sign", identity, *flags, app)
+    run(*verify, app)
     # Mount just the app and an Applications shortcut, excluding NSH's intermediate files.
     contents = work / "dmg"
     contents.mkdir()
     app.rename(contents / app.name)
     (contents / "Applications").symlink_to("/Applications", target_is_directory=True)
     image = work / f"{name}.dmg"
-    run("hdiutil", "create", "-volname", name, "-srcfolder", contents, "-format", "UDZO", image)
+    create_dmg(name, contents, image)
     if identity != "-":
         run("codesign", "--sign", identity, "--timestamp", image)
     run("hdiutil", "verify", image)
@@ -214,6 +281,8 @@ def main():
         )
         if not (ROOT / config.get("icon", "")).is_file():
             raise ValueError("AppImage requires an icon. Check nsh.json and commit the icon file.")
+        sign_macos = signing_enabled(os.environ["GITHUB_EVENT_NAME"], os.environ)
+        print(f"sign_macos={str(sign_macos).lower()}")
         print(f"version={version}")
     elif args.command == "build":
         package(config, args.target or host_target(), args.version, args.build, args.out)

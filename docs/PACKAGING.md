@@ -15,7 +15,7 @@
 
 ## 正式发布
 
-1. 确认 `nsh.json` 里的 `version` 是正式版本，且 `icon` 指向的图标已提交。AppImage 需要该文件。
+1. 确认已配置 [macOS 签名与公证](#macos-签名与公证)，`nsh.json` 里的 `version` 是正式版本，且 `icon` 指向的图标已提交。AppImage 需要该文件。
 2. 在对应提交上创建并推送同名版本标签。例如，版本为 `0.1.0` 时运行 `git tag v0.1.0` 和 `git push origin v0.1.0`。
 3. [Package](../.github/workflows/package.yml) 校验标签，随后并行运行 [CI](../.github/workflows/ci.yml) 和四个平台的打包任务。只有全部成功且标签仍指向原提交时，才会上传六个安装包、四个更新归档、`latest.json` 和 `SHA256SUMS` 到草稿，然后公开发布并标记为 Latest。
 
@@ -41,23 +41,27 @@ Wiredeck 使用 [NSH 整包更新](https://nsh.dev/docs/app-updates/)。打包�
 
 只有正式版构建会保留这些归档。发布后请保留归档和清单，以免已安装的应用无法下载对应版本。
 
-### macOS 签名与公证
+## macOS 签名与公证
 
-默认使用 ad hoc 签名。需要为正式版签名和公证时，在仓库 **Settings → Secrets and variables → Actions** 配置以下值。
+在 [Wiredeck 的 Actions 设置](https://github.com/syvol/wiredeck/settings/secrets/actions) 中配置与 Beacon 同名的一个仓库变量和五个仓库密钥。
 
 | 类型 | 名称 | 内容 |
 | --- | --- | --- |
-| Variable | `APPLE_SIGNING_IDENTITY` | 钥匙串中完整的 Developer ID Application 证书名称 |
-| Secrets | `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD` | Base64 编码的 P12 证书及导出密码 |
-| Secrets | `APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID` | Apple 账号、App 专用密码和团队 ID |
+| Variable | `APPLE_SIGNING_IDENTITY` | 钥匙串中完整的 Developer ID Application 证书名称，包含末尾括号中的团队 ID |
+| Secrets | `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD` | Base64 编码的 P12 文件（含证书和私钥）及导出密码 |
+| Secrets | `APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID` | Apple 账号、App 专用密码、与证书一致的团队 ID |
 
-配置签名身份后，标签构建必须成功签名并完成公证才会发布。手动运行不读取签名凭据。
+推送正式版标签时，六项都必须配置。手动运行时，只有六项全部留空才使用临时签名（ad hoc）并跳过公证。配置不完整时，打包任务会在构建前停止，并列出缺少的配置名。
+
+首次配置后，建议先手动运行一次 Package。macOS 任务会验证公证账号和证书，签名并检查应用与 DMG，随后将 DMG 提交给 Apple。查询失败时最多重试两次，沿用同一个申请 ID。只有 Apple 返回 `Accepted` 且公证票据附加、验证成功后才上传产物。
+
+正式版还会为更新归档中的 `Wiredeck.app` 附加并验证公证票据，重新压缩后再生成更新清单和校验和。
 
 ## 本机打包
 
 使用 Python 3.11+、Rust 和 [NSH](https://nsh.dev/docs/installation/)。CI 使用 Python 3.12、Rust 1.100.0，NSH 版本从 `ext/wiredeck-native/Cargo.lock` 的 `nsh-core` 读取。每个平台在对应架构的主机上构建。
 
-- macOS 需要 Xcode 命令行工具。
+- macOS 需要 Xcode 命令行工具。本地默认使用临时签名，可设置 `APPLE_SIGNING_IDENTITY` 使用钥匙串中的证书签名。本地打包命令不会自动提交公证。
 - Windows 需要 Visual Studio C++ 构建工具、Windows SDK、LLVM、NASM 和 Inno Setup 6。脚本会检查是否生成了安装程序。
 - Linux 参见 [CI 依赖清单](../.github/actions/setup/action.yml)，另需 `dpkg-deb` 和 [appimagetool 1.9.1](https://github.com/AppImage/appimagetool/releases/tag/1.9.1)。把工具放在 PATH 中或设置 `NSH_APPIMAGETOOL`。DEB 声明的运行依赖为 `libgtk-4-1` 和 `libwebkitgtk-6.0-4`，AppImage 也需要系统提供 GTK 4。
 
