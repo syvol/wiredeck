@@ -16,7 +16,8 @@ import {
 } from "./src/modals/ImportCodegenModal";
 import { ProjectHubModal } from "./src/modals/ProjectHubModal";
 import { SettingsModal } from "./src/modals/SettingsModal";
-import { tr } from "./src/i18n";
+import { appLanguage, tr } from "./src/i18n";
+import { updates } from "./src/state/updates";
 import { BottomDrawer } from "./src/shell/BottomDrawer";
 import { HomePage } from "./src/shell/HomePage";
 import { AppSidebar } from "./src/shell/Sidebar";
@@ -100,6 +101,7 @@ function WiredeckApp() {
   // Initialize theme to follow system and load persisted settings / default YAML project
   setColorScheme("system");
   void bootstrapWorkspace();
+  if (globalSettings().checkUpdatesOnStartup) void updates.check(appLanguage());
 
   // Register Native Desktop Application Menu Bar (tracks live shortcuts & language)
   effect(() => {
@@ -109,6 +111,13 @@ function WiredeckApp() {
         label: "Wiredeck",
         submenu: [
           { role: "about" },
+          {
+            label: tr("检查更新…", "Check for Updates…"),
+            onSelect: () => {
+              openGlobalSettings("updates");
+              void updates.check(appLanguage());
+            },
+          },
           { type: "separator" },
           {
             label: tr("全局设置…", "Settings…"),

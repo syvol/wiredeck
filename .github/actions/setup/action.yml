@@ -1,0 +1,23 @@
+name: Set up Wiredeck
+description: Install the native build dependencies and the NSH CLI matching the Rust extension.
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential clang cmake pkg-config libgtk-4-dev libwebkitgtk-6.0-dev \
+          libasound2-dev libssl-dev
+
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        toolchain: "1.100.0"
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ext/wiredeck-native -> ../../target
+        key: ${{ runner.arch }}-${{ github.job }}-${{ hashFiles('nsh.lock') }}
+
+    - uses: ./.github/actions/setup-nsh

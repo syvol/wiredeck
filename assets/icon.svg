@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Outer macOS squircle background -->
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="150" y1="76" x2="884" y2="952">
+      <stop offset="0%" stop-color="#152952"/>
+      <stop offset="48%" stop-color="#0b152c"/>
+      <stop offset="100%" stop-color="#060a16"/>
+    </linearGradient>
+
+    <!-- Clipped ambient lighting -->
+    <radialGradient id="glowTop" gradientUnits="userSpaceOnUse" cx="320" cy="196" r="560">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.44"/>
+      <stop offset="55%" stop-color="#2563eb" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#2563eb" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBottom" gradientUnits="userSpaceOnUse" cx="768" cy="824" r="470">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.30"/>
+      <stop offset="60%" stop-color="#0ea5e9" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="nodeGlow" gradientUnits="userSpaceOnUse" cx="740" cy="424" r="102">
+      <stop offset="0%" stop-color="#5eead4" stop-opacity="0.60"/>
+      <stop offset="45%" stop-color="#38bdf8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Specular outer rim -->
+    <linearGradient id="outerRim" gradientUnits="userSpaceOnUse" x1="140" y1="68" x2="884" y2="956">
+      <stop offset="0%" stop-color="#bfdbfe" stop-opacity="0.44"/>
+      <stop offset="35%" stop-color="#60a5fa" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.12"/>
+    </linearGradient>
+
+    <!-- Layered "Deck" card surfaces -->
+    <linearGradient id="deckFace" gradientUnits="userSpaceOnUse" x1="220" y1="234" x2="804" y2="866">
+      <stop offset="0%" stop-color="#19305e" stop-opacity="0.94"/>
+      <stop offset="52%" stop-color="#101e3d" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#0a1226" stop-opacity="0.98"/>
+    </linearGradient>
+    <linearGradient id="deckRim" gradientUnits="userSpaceOnUse" x1="512" y1="234" x2="512" y2="866">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.46"/>
+      <stop offset="32%" stop-color="#60a5fa" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.10"/>
+    </linearGradient>
+    <linearGradient id="deckHighlight" gradientUnits="userSpaceOnUse" x1="512" y1="234" x2="512" y2="410">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#93c5fd" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Hero "Wire" W waveform channels -->
+    <linearGradient id="wireLeft" gradientUnits="userSpaceOnUse" x1="284" y1="424" x2="512" y2="688">
+      <stop offset="0%" stop-color="#93c5fd"/>
+      <stop offset="48%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="wireRight" gradientUnits="userSpaceOnUse" x1="512" y1="456" x2="740" y2="424">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="44%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2dd4bf"/>
+    </linearGradient>
+    <linearGradient id="sheenLeft" gradientUnits="userSpaceOnUse" x1="284" y1="424" x2="512" y2="688">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#bfdbfe" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="sheenRight" gradientUnits="userSpaceOnUse" x1="512" y1="456" x2="740" y2="424">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#ccfbf1" stop-opacity="0.65"/>
+    </linearGradient>
+
+    <clipPath id="squircleClip">
+      <rect x="68" y="68" width="888" height="888" rx="208"/>
+    </clipPath>
+    <clipPath id="deckClip">
+      <rect x="160" y="234" width="704" height="632" rx="138"/>
+    </clipPath>
+  </defs>
+
+  <!-- Outer macOS squircle shell -->
+  <rect x="68" y="68" width="888" height="888" rx="208" fill="url(#bg)"/>
+
+  <g clip-path="url(#squircleClip)">
+    <rect x="68" y="68" width="888" height="888" fill="url(#glowTop)"/>
+    <rect x="68" y="68" width="888" height="888" fill="url(#glowBottom)"/>
+
+    <!-- Back & Mid stacked Deck plates -->
+    <rect x="236" y="162" width="552" height="580" rx="112" fill="#254888" fill-opacity="0.34" stroke="#93c5fd" stroke-opacity="0.22" stroke-width="3"/>
+    <rect x="198" y="196" width="628" height="610" rx="124" fill="#1b356b" fill-opacity="0.52" stroke="#93c5fd" stroke-opacity="0.28" stroke-width="3"/>
+
+    <!-- Soft drop shadow under foreground Deck face -->
+    <rect x="160" y="250" width="704" height="632" rx="138" fill="#030712" fill-opacity="0.52"/>
+
+    <!-- Foreground Deck surface -->
+    <rect x="160" y="234" width="704" height="632" rx="138" fill="url(#deckFace)"/>
+    <g clip-path="url(#deckClip)">
+      <rect x="160" y="234" width="704" height="190" fill="url(#deckHighlight)"/>
+      <!-- Subtle horizontal baseline deck guide -->
+      <path d="M220 744H804" stroke="#93c5fd" stroke-opacity="0.09" stroke-width="2" stroke-linecap="round"/>
+      <!-- Live pulse halo behind output terminal -->
+      <circle cx="740" cy="424" r="102" fill="url(#nodeGlow)"/>
+    </g>
+    <rect x="162" y="236" width="700" height="628" rx="136" fill="none" stroke="url(#deckRim)" stroke-width="4"/>
+
+    <!-- Floating shadow beneath the W waveform -->
+    <path d="M284 446L404 710L512 478L620 710L740 446" fill="none" stroke="#020617" stroke-opacity="0.52" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Hero Wire W: Left Request Channel (electric royal blue) + inner filament -->
+    <path d="M284 424L404 688L512 456" fill="none" stroke="url(#wireLeft)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M284 424L404 688L512 456" fill="none" stroke="url(#sheenLeft)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Clean cast shadow of right channel overlapping center peak -->
+    <path d="M504 466L612 698L732 434" fill="none" stroke="#040b1c" stroke-opacity="0.40" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Hero Wire W: Right Response Stream Channel (luminous cyan -> aqua) + inner filament -->
+    <path d="M512 456L620 688L740 424" fill="none" stroke="url(#wireRight)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M512 456L620 688L740 424" fill="none" stroke="url(#sheenRight)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Left Input Port Node (seamless with 70px stroke) -->
+    <circle cx="284" cy="424" r="35" fill="#e0edff"/>
+    <circle cx="284" cy="424" r="22" fill="#2563eb"/>
+    <circle cx="284" cy="424" r="10" fill="#0b152c"/>
+
+    <!-- Right Output Stream Pulse Node (live connected endpoint) -->
+    <circle cx="740" cy="424" r="46" fill="#5eead4" fill-opacity="0.24"/>
+    <circle cx="740" cy="424" r="35" fill="#f0fdfa"/>
+    <circle cx="740" cy="424" r="19" fill="#14b8a6"/>
+
+    <!-- Minimal 5-protocol accent dots (HTTP, WS, AI SSE, MCP, gRPC) -->
+    <g opacity="0.92">
+      <circle cx="432" cy="794" r="11" fill="#22c55e"/>
+      <circle cx="472" cy="794" r="11" fill="#0ea5e9"/>
+      <circle cx="512" cy="794" r="11" fill="#a855f7"/>
+      <circle cx="552" cy="794" r="11" fill="#ec4899"/>
+      <circle cx="592" cy="794" r="11" fill="#06b6d4"/>
+    </g>
+  </g>
+
+  <!-- Crisp macOS glass outer specular rim -->
+  <rect x="69.5" y="69.5" width="885" height="885" rx="206.5" fill="none" stroke="url(#outerRim)" stroke-width="3"/>
+</svg>

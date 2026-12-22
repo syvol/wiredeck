@@ -1,0 +1,24 @@
+name: Set up NSH
+description: Install Python and the NSH CLI matching Wiredeck's Rust extension.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Read the locked NSH version
+      id: nsh
+      shell: bash
+      run: |
+        python - <<'PY' >> "$GITHUB_OUTPUT"
+        import tomllib
+        with open("ext/wiredeck-native/Cargo.lock", "rb") as lock:
+            packages = tomllib.load(lock)["package"]
+        version, = {p["version"] for p in packages if p["name"] == "nsh-core"}
+        print(f"version={version}")
+        PY
+
+    - uses: native-shell/setup-nsh@v1
+      with:
+        version: ${{ steps.nsh.outputs.version }}

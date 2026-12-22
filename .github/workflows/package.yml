@@ -1,0 +1,183 @@
+name: Package
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate tag and select package version
+        id: prepare
+        run: python scripts/package.py prepare >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    needs: prepare
+    name: Package ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-15
+          - target: windows-amd64
+            runner: windows-2022
+          - target: linux-amd64
+            runner: ubuntu-24.04
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_RUNNER_LTO: thin
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      APPLE_SIGNING_IDENTITY: ${{ matrix.target == 'macos-arm64' && github.event_name == 'push' && vars.APPLE_SIGNING_IDENTITY || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+
+      - name: Install appimagetool
+        if: runner.os == 'Linux'
+        run: |
+          arch=$(uname -m)
+          case "$arch" in
+            x86_64) sha=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 ;;
+            aarch64) sha=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158 ;;
+            *) exit 1 ;;
+          esac
+          tool="$RUNNER_TEMP/appimagetool"
+          curl --retry 3 -fsSL -o "$tool" \
+            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$arch.AppImage"
+          echo "$sha  $tool" | sha256sum --check -
+          chmod +x "$tool"
+          echo "NSH_APPIMAGETOOL=$tool" >> "$GITHUB_ENV"
+
+      - name: Install NASM for native Windows dependencies
+        if: runner.os == 'Windows'
+        uses: ilammy/setup-nasm@v1
+
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler) -and !(Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+          }
+          if (Test-Path $compiler) {
+            Split-Path $compiler | Out-File -FilePath $env:GITHUB_PATH -Append
+          } else {
+            Get-Command ISCC.exe -ErrorAction Stop
+          }
+
+      - name: Import Developer ID certificate
+        if: env.APPLE_SIGNING_IDENTITY != ''
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
+      - name: Build installers
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        shell: bash
+        run: |
+          python scripts/package.py build --target "${{ matrix.target }}" \
+            --version "$VERSION" --build "$GITHUB_RUN_NUMBER" --out "$RUNNER_TEMP/packages"
+
+      - name: Notarize the DMG and staple both copies of the app
+        if: env.APPLE_SIGNING_IDENTITY != ''
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          dmg="$RUNNER_TEMP/packages/Wiredeck-$VERSION-macos-arm64.dmg"
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          archive="$RUNNER_TEMP/packages/Wiredeck-$VERSION-macos-aarch64.tar.gz"
+          dir=$(mktemp -d)
+          tar -xzf "$archive" -C "$dir"
+          xcrun stapler staple "$dir/Wiredeck.app"
+          xcrun stapler validate "$dir/Wiredeck.app"
+          codesign --verify --deep --strict "$dir/Wiredeck.app"
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$dir" Wiredeck.app
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wiredeck-${{ matrix.target }}
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [prepare, checks, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: release-${{ github.ref }}
+    env:
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-nsh
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wiredeck-*
+          merge-multiple: true
+          path: artifacts
+      - name: Build and verify the NSH update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/releases/${RELEASE_TAG#v}.md"
+          if [[ -s "$notes" ]]; then
+            cp "$notes" "$RUNNER_TEMP/notes.md"
+          else
+            gh api "repos/$GH_REPO/releases/generate-notes" -f "tag_name=$RELEASE_TAG" \
+              --jq '.body' > "$RUNNER_TEMP/notes.md"
+          fi
+          nsh update-manifest artifacts/*.tar.gz artifacts/*.zip \
+            --base-url "https://github.com/$GH_REPO/releases/download/$RELEASE_TAG" \
+            --notes "$RUNNER_TEMP/notes.md" --out artifacts
+          python scripts/package.py checksums artifacts
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          if [[ "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')" != "$GITHUB_SHA" ]]; then
+            echo "::error::Release tag moved after this build started."
+            exit 1
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::Release $RELEASE_TAG already exists. Refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" artifacts/* --verify-tag --draft --notes-file "$RUNNER_TEMP/notes.md" --title "Wiredeck $VERSION"
+          gh release edit "$RELEASE_TAG" --draft=false --latest

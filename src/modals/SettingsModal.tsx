@@ -1,11 +1,12 @@
 //! Global Settings Modal (`⌘,`):
-//! 6 icon-first sections persisted in SQLite (`app_settings`) and enforced live across UI & Rust:
+//! Settings persisted in SQLite (`app_settings`) and enforced live across UI & Rust:
 //! 1. Global Proxy (direct / system / HTTP / SOCKS5 + auth + bypass list)
 //! 2. General Request Settings (timeout, redirects, SSL verify, User-Agent, Cache-Control, history)
 //! 3. Certificate Management (Custom CA root certs & domain-scoped Client mTLS certs with PEM validation)
 //! 4. Appearance & Theme (dark / light / system, UI font scale, default workbench view mode)
 //! 5. Language / i18n (`zh-CN` / `en-US` live switch)
 //! 6. Keyboard Shortcuts (all 17 customizable actions with format validation & conflict warning)
+//! 7. Software updates
 
 import { Buffer } from "buffer";
 import { colorScheme, computed, Picker, Scroll, signal, Text, View } from "nsh";
@@ -14,6 +15,8 @@ import { WorkspaceApi } from "wiredeck-native";
 import { AppSelect, type AppSelectOption } from "../editors/AppSelect";
 import { tr } from "../i18n";
 import { TitleIcon, type TitleIconName } from "../shell/TitleIcon";
+import { updates } from "../state/updates";
+import { UpdatesPane } from "./UpdatesPane";
 import {
   DEFAULT_SHORTCUTS,
   formatKeystroke,
@@ -39,6 +42,7 @@ const NAV_ITEMS: { id: SettingsSection; icon: TitleIconName; zh: string; en: str
   { id: "appearance", icon: "monitor", zh: "外观主题", en: "Appearance" },
   { id: "i18n", icon: "language", zh: "语言 (i18n)", en: "Language (i18n)" },
   { id: "shortcuts", icon: "keyboard", zh: "快捷键", en: "Shortcuts" },
+  { id: "updates", icon: "import", zh: "软件更新", en: "Software Update" },
 ];
 
 function SettingCard(props: { title: string; subtitle?: string; children?: any }) {
@@ -1338,6 +1342,9 @@ export function SettingsModal() {
                   >
                     {tr(item.zh, item.en)}
                   </Text>
+                  <If when={item.id === "updates" && updates.hasUpdate()}>
+                    <View class="size-1.5 rounded-full bg-primary" />
+                  </If>
                 </Button>
               );
             })}
@@ -1362,6 +1369,9 @@ export function SettingsModal() {
               </If>
               <If when={activeSection() === "shortcuts"}>
                 <ShortcutsPane />
+              </If>
+              <If when={activeSection() === "updates"}>
+                <UpdatesPane />
               </If>
             </View>
           </Scroll>

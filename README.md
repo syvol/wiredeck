@@ -24,6 +24,11 @@ nsh test                     # App.test.tsx, headless (cargo test in ext/<crate>
 nsh package --target web     # or ios, android, macos, linux, windows
 ```
 
+For desktop installers, run `python3 scripts/package.py build` on a supported host.
+Packaged apps check GitHub Releases at startup. Open **Settings → Software Update** to
+disable startup checks, check manually, or choose when to install a downloaded update.
+See [Packaging](docs/PACKAGING.md) for prerequisites, GitHub Actions builds and release assets.
+
 `nsh` describes the crate's exports with a small program of the crate and builds the app's hosts with it linked in.
 TSX edits are hot updates; Rust edits rebuild and restart the app. The first build writes the crate's TypeScript declarations into
 `.nsh/types/wiredeck-native.d.ts`, doc comments included.

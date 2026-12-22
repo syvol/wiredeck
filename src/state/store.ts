@@ -47,7 +47,8 @@ export type SettingsSection =
   | "certificates"
   | "appearance"
   | "i18n"
-  | "shortcuts";
+  | "shortcuts"
+  | "updates";
 
 export interface OpenTab {
   id: string;
@@ -227,6 +228,19 @@ const scratchpads = createWorkspace("scratchpads");
 const current = signal(home);
 const workspaces = signal<Workspace[]>([]);
 
+// Restarting closes every project, including inactive tabs and scratchpads.
+export const hasWorkInProgress = computed(() =>
+  [scratchpads, ...workspaces()].some((workspace) =>
+    workspace.runnerBusy() ||
+    Object.values(workspace.streamStates()).some((stream) =>
+      stream.status === "active" || stream.status === "connecting"
+    ) ||
+    workspace.openTabs().some((tab) =>
+      tab.hasDraft || (isRequest(tab) ? tab.hasSpecEdits || tab.loading : tab.saving)
+    )
+  )
+);
+
 // Preserve the signal interface used by the editors, tracking both the active
 // workspace and its individual fields (typing doesn't invalidate other projects).
 function scoped<T>(pick: (workspace: Workspace) => Signal<T>): Signal<T> {
@@ -312,6 +326,7 @@ export function defaultGlobalSettings(): GlobalSettings {
     fontScale: 1.0,
     defaultWorkbenchMode: "blended",
     language: "zh-CN",
+    checkUpdatesOnStartup: true,
     proxy: {
       mode: "direct",
       url: "http://127.0.0.1:7890",
@@ -476,6 +491,7 @@ function mergeWithDefaultSettings(raw?: GlobalSettings | null): GlobalSettings {
     fontScale: raw.fontScale && raw.fontScale > 0 ? raw.fontScale : base.fontScale,
     defaultWorkbenchMode: raw.defaultWorkbenchMode || base.defaultWorkbenchMode,
     language: raw.language || base.language,
+    checkUpdatesOnStartup: raw.checkUpdatesOnStartup ?? base.checkUpdatesOnStartup,
     proxy: {
       ...base.proxy,
       ...(raw.proxy ?? {}),

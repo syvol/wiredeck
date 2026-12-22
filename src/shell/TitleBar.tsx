@@ -2,6 +2,7 @@ import { colorScheme, computed, Scroll, signal, Text, View, windowSize } from "n
 import { Button, Dialog, TitleBar, Tooltip } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { tr } from "../i18n";
+import { updates } from "../state/updates";
 import { formatKeystroke, resolveShortcut } from "../state/shortcuts";
 import {
   activeEnvId,
@@ -45,6 +46,7 @@ function ToolButton(props: {
   label: string;
   icon: TitleIconName;
   tint?: string;
+  badge?: boolean;
   onPress: () => void;
 }) {
   return (
@@ -70,6 +72,9 @@ function ToolButton(props: {
         />
       </If>
       <TitleIcon name={props.icon} size={props.icon === "brand" ? 23 : props.tint ? 15 : 16} color={props.tint} />
+      <If when={props.badge}>
+        <View class="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary pointer-events-none" />
+      </If>
     </Button>
   );
 }
@@ -220,8 +225,9 @@ export function AppTitleBar() {
         <ToolButton
           id="settings-btn"
           icon="settings"
-          label={tr("全局设置", "Global Settings")}
-          onPress={() => openGlobalSettings("proxy")}
+          badge={updates.hasUpdate()}
+          label={updates.hasUpdate() ? tr("全局设置 · 软件更新", "Settings · Software Update") : tr("全局设置", "Global Settings")}
+          onPress={() => openGlobalSettings(updates.hasUpdate() ? "updates" : "proxy")}
         />
       </View>
 

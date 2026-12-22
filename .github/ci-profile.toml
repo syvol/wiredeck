@@ -1,0 +1,10 @@
+# NSH builds its headless test runner with the dev profile. Keep assertions
+# and overflow checks, but skip optimizing dependencies on cold CI runners.
+[profile.dev]
+debug = 0
+debug-assertions = true
+overflow-checks = true
+
+[profile.dev.package."*"]
+opt-level = 0
+debug = 0

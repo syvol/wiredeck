@@ -1294,6 +1294,9 @@ pub struct GlobalSettings {
     /// UI language tag (`"zh-CN"` or `"en-US"`).
     #[prop(default)]
     pub language: String,
+    /// Check GitHub Releases for a new desktop version on startup.
+    #[prop(default)]
+    pub check_updates_on_startup: bool,
     /// Global proxy configuration.
     #[prop(default)]
     pub proxy: GlobalProxyConfig,
@@ -1315,6 +1318,7 @@ impl Default for GlobalSettings {
             font_scale: 1.0,
             default_workbench_mode: "blended".to_owned(),
             language: "zh-CN".to_owned(),
+            check_updates_on_startup: true,
             proxy: GlobalProxyConfig::default(),
             request: GeneralRequestConfig::default(),
             certificates: CertificateConfig::default(),

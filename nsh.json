@@ -3,6 +3,10 @@
   "id": "dev.wiredeck.app",
   "version": "0.1.0",
   "build": 1,
+  "icon": "assets/icon.svg",
+  "updater": {
+    "github": "syvol/wiredeck"
+  },
   "dependencies": {
     "wiredeck-native": {
       "path": "ext/wiredeck-native"
