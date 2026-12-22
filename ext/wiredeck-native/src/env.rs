@@ -272,6 +272,40 @@ pub fn effective_service_key(endpoint: &EndpointDoc, folders: &[FolderDoc]) -> S
     "default".to_owned()
 }
 
+/// Resolves a service `(key, url)` from an environment with 3-tier fallback:
+/// 1. Exact or ASCII case-insensitive match for `requested_key`
+/// 2. `"default"` service entry
+/// 3. First non-empty service entry in `env.services`
+pub fn resolve_env_service_entry<'a>(
+    env: &'a EnvironmentDoc,
+    requested_key: &str,
+) -> Option<(&'a str, &'a str)> {
+    let req = requested_key.trim();
+    if !req.is_empty() {
+        if let Some((k, v)) = env.services.get_key_value(req) {
+            if !v.trim().is_empty() {
+                return Some((k.as_str(), v.as_str()));
+            }
+        }
+        if let Some((k, v)) = env
+            .services
+            .iter()
+            .find(|(k, v)| k.eq_ignore_ascii_case(req) && !v.trim().is_empty())
+        {
+            return Some((k.as_str(), v.as_str()));
+        }
+    }
+    if let Some((k, v)) = env.services.get_key_value("default") {
+        if !v.trim().is_empty() {
+            return Some((k.as_str(), v.as_str()));
+        }
+    }
+    env.services
+        .iter()
+        .find(|(_, v)| !v.trim().is_empty())
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+}
+
 /// Joins a base URL (or empty string) with relative path segments without duplicate slashes.
 pub fn join_url_segments(base: &str, segments: &[String]) -> String {
     let mut out = base.trim().trim_end_matches('/').to_owned();
@@ -329,8 +363,8 @@ pub fn resolve_folder_base_url(
         .map(|f| f.service.trim().to_owned())
         .unwrap_or_else(|| "default".to_owned());
     let svc_base = find_env(project, env_id)
-        .and_then(|e| e.services.get(&svc_key).or_else(|| e.services.get("default")))
-        .map(|s| interpolate(s, vars))
+        .and_then(|e| resolve_env_service_entry(e, &svc_key))
+        .map(|(_, s)| interpolate(s, vars))
         .unwrap_or_default();
 
     ancestors.reverse();
@@ -589,8 +623,8 @@ pub fn resolve_endpoint_url(
     } else {
         let svc_key = effective_service_key(endpoint, &project.folders);
         let svc_base = find_env(project, env_id)
-            .and_then(|e| e.services.get(&svc_key).or_else(|| e.services.get("default")))
-            .map(|s| interpolate(s, vars))
+            .and_then(|e| resolve_env_service_entry(e, &svc_key))
+            .map(|(_, s)| interpolate(s, vars))
             .unwrap_or_default();
 
         // Preserve any query string embedded inside `raw_path` (e.g. `/v1/orders?raw=1`)

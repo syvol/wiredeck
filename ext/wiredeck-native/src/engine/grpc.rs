@@ -32,7 +32,7 @@ use crate::{
     },
     env::{
         effective_service_key, find_env, interpolate, resolve_effective_headers_and_auth,
-        resolve_variables,
+        resolve_env_service_entry, resolve_variables,
     },
     model::{
         EndpointDoc, EnvNetworkConfig, ExecuteRequestOptions, GrpcMethodInfo, GrpcServiceInfo,
@@ -813,7 +813,9 @@ fn resolve_grpc_target(
         return raw_path;
     }
     let svc_key = effective_service_key(endpoint, &project.folders);
-    if let Some(base) = find_env(project, env_id).and_then(|e| e.services.get(&svc_key)) {
+    if let Some((_, base)) =
+        find_env(project, env_id).and_then(|e| resolve_env_service_entry(e, &svc_key))
+    {
         return interpolate(base, vars);
     }
     raw_path

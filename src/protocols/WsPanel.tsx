@@ -12,6 +12,7 @@ import { FrameTimeline } from "../inspectors/FrameTimeline";
 import {
   activeEnvironment,
   type OpenTab,
+  resolveEffectiveEnvService,
   sendStreamMessage,
   startStreamForTab,
   stopStream,
@@ -41,13 +42,42 @@ export function WsPanel(props: WsPanelProps) {
   const sendPresets = computed(() =>
     (props.tab().endpoint.wsEvents ?? []).filter((e) => e.direction !== "receive"),
   );
-  const serviceOptions = computed(() =>
-    Object.entries(activeEnvironment()?.services ?? {}).map(([k, u]) => ({
+  const resolvedService = computed(() =>
+    resolveEffectiveEnvService(
+      activeEnvironment()?.services,
+      props.tab().endpoint.service || "quote_ws",
+    ),
+  );
+  const serviceOptions = computed(() => {
+    const services = activeEnvironment()?.services ?? {};
+    const list = Object.entries(services).map(([k, u]) => ({
       value: k,
       title: k,
       subtitle: u,
-    })),
-  );
+    }));
+    const explicitSvc = (props.tab().endpoint.service ?? "").trim();
+    if (explicitSvc && !Object.prototype.hasOwnProperty.call(services, explicitSvc)) {
+      const resolved = resolvedService();
+      list.unshift({
+        value: explicitSvc,
+        title: resolved.fallback ? `${explicitSvc} → ${resolved.key}` : resolved.key,
+        subtitle: resolved.fallback
+          ? resolved.url
+            ? `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`
+            : `当前环境未定义 ${explicitSvc}`
+          : resolved.url,
+      });
+    }
+    return list;
+  });
+  const serviceTriggerLabel = computed(() => {
+    const explicitSvc = (props.tab().endpoint.service ?? "").trim();
+    const resolved = resolvedService();
+    if (explicitSvc) {
+      return resolved.fallback && resolved.url ? `${explicitSvc} → ${resolved.key}` : explicitSvc;
+    }
+    return resolved.key;
+  });
 
   return (
     <View class="flex-1 flex-col gap-2 overflow-hidden">
@@ -58,7 +88,7 @@ export function WsPanel(props: WsPanelProps) {
         </View>
         <If when={serviceOptions().length > 0}>
           <AppSelect
-            value={props.tab().endpoint.service || "quote_ws"}
+            value={props.tab().endpoint.service?.trim() || resolvedService().key}
             options={serviceOptions()}
             onChange={(val) => {
               if (val) updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: val }));
@@ -67,7 +97,7 @@ export function WsPanel(props: WsPanelProps) {
             trigger={
               <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-secondary hover:bg-accent border border-border shrink-0">
                 <Text class="text-[11px] font-mono text-secondary-foreground">
-                  {props.tab().endpoint.service || "quote_ws"}
+                  {serviceTriggerLabel()}
                 </Text>
                 <Text class="text-xs text-muted-foreground">▾</Text>
               </View>

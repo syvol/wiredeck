@@ -205,12 +205,16 @@ impl WorkspaceApi {
     pub fn save_environment(
         root_path: String,
         env_doc: EnvironmentDoc,
+        active_env_id: Option<String>,
     ) -> Result<Later<ProjectData>, JsError> {
         Ok(spawn_io(async move {
             let p = Path::new(&root_path);
-            let env_id = env_doc.id.clone();
+            let target_env = active_env_id
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| env_doc.id.clone());
             workspace::save_environment(p, &env_doc)?;
-            workspace::load_project(p, Some(&env_id))
+            workspace::load_project(p, Some(&target_env))
         }))
     }
 
@@ -3071,6 +3075,117 @@ paths:
         assert_eq!(received_uri, "/api/v2/aiTables/tbl_42");
 
         server.abort();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn environment_switch_service_fallback_and_hyphen_id_save() {
+        let root = temp_dir("env_switch_service");
+        workspace::create_new_project(&root, "Env Switch Test").unwrap();
+
+        // 1. Existing hyphenated env file (`summit-staging.yaml`) must update in-place without duplicating
+        let hyphen_path = root.join("environments/summit-staging.yaml");
+        std::fs::write(
+            &hyphen_path,
+            "schema_version: 1\nname: Summit Staging\nservices:\n  default: http://127.0.0.1:8080\n",
+        )
+        .unwrap();
+
+        let mut staging_services = std::collections::BTreeMap::new();
+        staging_services.insert(
+            "default".to_owned(),
+            "https://summit-staging.example.com".to_owned(),
+        );
+        workspace::save_environment(
+            &root,
+            &EnvironmentDoc {
+                id: "summit-staging".to_owned(),
+                name: "Summit Staging".to_owned(),
+                color: "#06b6d4".to_owned(),
+                services: staging_services,
+                ..EnvironmentDoc::default()
+            },
+        )
+        .unwrap();
+        assert!(hyphen_path.exists());
+        assert!(
+            !root.join("environments/summit_staging.yaml").exists(),
+            "saving hyphenated env ID must not create a duplicate underscored file"
+        );
+
+        // 2. Environment where `default` was renamed to a custom service key (`summit`)
+        let mut custom_services = std::collections::BTreeMap::new();
+        custom_services.insert(
+            "summit".to_owned(),
+            "https://custom-summit.example.com".to_owned(),
+        );
+        workspace::save_environment(
+            &root,
+            &EnvironmentDoc {
+                id: "custom_only".to_owned(),
+                name: "Custom Only".to_owned(),
+                color: "#8b5cf6".to_owned(),
+                services: custom_services,
+                ..EnvironmentDoc::default()
+            },
+        )
+        .unwrap();
+
+        let proj = workspace::load_project(&root, Some("summit-staging")).unwrap();
+        let vars = std::collections::BTreeMap::new();
+
+        // Inherited service (`service == ""`) resolves across local, hyphenated staging, and renamed-service env
+        let inherited_ep = EndpointDoc {
+            kind: ProtocolKind::Http,
+            folder_path: "collections/general".to_owned(),
+            method: "GET".to_owned(),
+            service: String::new(),
+            path: "/api/v1/ai/source".to_owned(),
+            ..EndpointDoc::default()
+        };
+        assert_eq!(
+            env::resolve_endpoint_url(&inherited_ep, &proj, "local", &vars),
+            "http://127.0.0.1:8080/api/v1/ai/source"
+        );
+        assert_eq!(
+            env::resolve_endpoint_url(&inherited_ep, &proj, "summit-staging", &vars),
+            "https://summit-staging.example.com/api/v1/ai/source"
+        );
+        assert_eq!(
+            env::resolve_endpoint_url(&inherited_ep, &proj, "custom_only", &vars),
+            "https://custom-summit.example.com/api/v1/ai/source"
+        );
+
+        // Explicit service key missing from target env falls back to `default`, then first non-empty service
+        let explicit_ep = EndpointDoc {
+            kind: ProtocolKind::Http,
+            folder_path: "collections/general".to_owned(),
+            method: "GET".to_owned(),
+            service: "order_api".to_owned(),
+            path: "/api/v1/ai/source".to_owned(),
+            ..EndpointDoc::default()
+        };
+        assert_eq!(
+            env::resolve_endpoint_url(&explicit_ep, &proj, "summit-staging", &vars),
+            "https://summit-staging.example.com/api/v1/ai/source"
+        );
+        assert_eq!(
+            env::resolve_endpoint_url(&explicit_ep, &proj, "custom_only", &vars),
+            "https://custom-summit.example.com/api/v1/ai/source"
+        );
+
+        // Folder base URL resolution follows the same fallback chain
+        let folder = crate::model::FolderDoc {
+            rel_path: "collections/general".to_owned(),
+            name: "General".to_owned(),
+            path_prefix: "/api/v1".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(
+            env::resolve_folder_base_url(&folder, &proj, "custom_only", &vars),
+            "https://custom-summit.example.com/api/v1"
+        );
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

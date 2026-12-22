@@ -9,6 +9,7 @@ import { tr } from "../i18n";
 import { TitleIcon } from "../shell/TitleIcon";
 import {
   activeEnvId,
+  activeEnvironment,
   deleteRuntimeVariable,
   envModalOpen,
   globalSettings,
@@ -21,6 +22,14 @@ import {
 } from "../state/store";
 
 type EnvProxyMode = "global" | "direct" | "system" | "http" | "socks5";
+
+interface EnvDraft {
+  name: string;
+  proxy: string;
+  insecureTls: boolean;
+  services: [string, string][];
+  variables: [string, string][];
+}
 
 function detectEnvProxyMode(raw: string): EnvProxyMode {
   const v = raw.trim().toLowerCase();
@@ -43,6 +52,87 @@ function normalizeProxyForSave(mode: EnvProxyMode, raw: string): string {
   return mode === "socks5" ? `socks5://${trimmed}` : `http://${trimmed}`;
 }
 
+function sortServiceEntries(services?: Record<string, string>): [string, string][] {
+  return Object.entries(services ?? {}).sort(([a], [b]) => {
+    if (a === "default" && b !== "default") return -1;
+    if (b === "default" && a !== "default") return 1;
+    return a.localeCompare(b);
+  });
+}
+
+function draftFromEnv(env?: EnvironmentDoc): EnvDraft {
+  return {
+    name: env?.name ?? env?.id ?? "",
+    proxy: env?.network?.proxy ?? "direct",
+    insecureTls: env?.network?.insecureTls ?? true,
+    services: sortServiceEntries(env?.services),
+    variables: Object.entries(env?.variables ?? {}),
+  };
+}
+
+function buildEnvDocFromDraft(
+  envId: string,
+  draft: EnvDraft,
+  saved?: EnvironmentDoc,
+): EnvironmentDoc {
+  const services: Record<string, string> = {};
+  for (const [k, v] of draft.services) {
+    if (k.trim()) services[k.trim()] = v;
+  }
+  const variables: Record<string, string> = {};
+  for (const [k, v] of draft.variables) {
+    if (k.trim()) variables[k.trim()] = v;
+  }
+  return {
+    id: envId,
+    name: draft.name.trim() || envId,
+    color: saved?.color || "#3b82f6",
+    network: {
+      proxy: normalizeProxyForSave(detectEnvProxyMode(draft.proxy), draft.proxy),
+      insecureTls: draft.insecureTls,
+      timeoutMs: saved?.network?.timeoutMs ?? 0,
+    },
+    services,
+    variables,
+  };
+}
+
+function normalizeRecordMap(entries: [string, string][]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const [k, v] of entries) {
+    const trimmed = k.trim();
+    if (trimmed) map.set(trimmed, v);
+  }
+  return map;
+}
+
+function isSameRecord(a: Map<string, string>, b: Map<string, string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) {
+    if (!b.has(k) || b.get(k) !== v) return false;
+  }
+  return true;
+}
+
+function isDraftDirty(draft: EnvDraft | undefined, saved?: EnvironmentDoc): boolean {
+  if (!draft || !saved) return false;
+  const savedDraft = draftFromEnv(saved);
+  const normDraftName = draft.name.trim() || saved.id || "";
+  const normSavedName = savedDraft.name.trim() || saved.id || "";
+  if (normDraftName !== normSavedName) return true;
+  const normDraftProxy = normalizeProxyForSave(detectEnvProxyMode(draft.proxy), draft.proxy);
+  const normSavedProxy = normalizeProxyForSave(detectEnvProxyMode(savedDraft.proxy), savedDraft.proxy);
+  if (normDraftProxy !== normSavedProxy) return true;
+  if (draft.insecureTls !== savedDraft.insecureTls) return true;
+  if (!isSameRecord(normalizeRecordMap(draft.services), normalizeRecordMap(savedDraft.services))) {
+    return true;
+  }
+  if (!isSameRecord(normalizeRecordMap(draft.variables), normalizeRecordMap(savedDraft.variables))) {
+    return true;
+  }
+  return false;
+}
+
 export function EnvManagerModal() {
   const modalTab = signal<"services" | "secrets" | "runtime">("services");
   const selectedEnvId = linkedSignal<string>(() => activeEnvId());
@@ -50,6 +140,8 @@ export function EnvManagerModal() {
   const newEnvName = signal("");
   const revealAllSecrets = signal(false);
   const revealedRows = signal<Record<number, boolean>>({});
+  const envDrafts = signal<Record<string, EnvDraft>>({});
+  const confirmClose = signal(false);
 
   const selectedEnv = computed(() => {
     const p = project();
@@ -59,9 +151,64 @@ export function EnvManagerModal() {
     );
   });
 
-  // Editable buffers automatically linked to selectedEnv / project (zero signal writes inside effect!)
-  const editName = linkedSignal<string>(() => selectedEnv()?.name ?? selectedEnv()?.id ?? "");
-  const editProxy = linkedSignal<string>(() => selectedEnv()?.network?.proxy ?? "direct");
+  const effectiveEnvId = computed(() => selectedEnv()?.id ?? selectedEnvId());
+  const draftKeyFor = (envId: string) => `${project()?.rootPath ?? ""}::${envId}`;
+
+  const currentDraft = computed<EnvDraft>(() => {
+    const env = selectedEnv();
+    const id = env?.id ?? selectedEnvId();
+    if (!id) return draftFromEnv(undefined);
+    return envDrafts()[draftKeyFor(id)] ?? draftFromEnv(env);
+  });
+
+  const updateCurrentDraft = (mutator: (prev: EnvDraft) => EnvDraft) => {
+    const env = selectedEnv();
+    const id = env?.id ?? selectedEnvId();
+    if (!id) return;
+    const key = draftKeyFor(id);
+    envDrafts.update((prev) => {
+      const base = prev[key] ?? draftFromEnv(env);
+      return { ...prev, [key]: mutator(base) };
+    });
+  };
+
+  const clearEnvDraft = (envId: string) => {
+    const key = draftKeyFor(envId);
+    envDrafts.update((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const isEnvDirty = (envId: string) => {
+    const p = project();
+    if (!p || !envId) return false;
+    const saved = (p.environments ?? []).find((e) => e.id === envId);
+    return isDraftDirty(envDrafts()[draftKeyFor(envId)], saved);
+  };
+
+  const dirtyEnvIds = computed(() => {
+    const p = project();
+    if (!p) return [];
+    const out: string[] = [];
+    for (const env of p.environments ?? []) {
+      const id = env.id ?? "";
+      if (id && isDraftDirty(envDrafts()[draftKeyFor(id)], env)) {
+        out.push(id);
+      }
+    }
+    return out;
+  });
+
+  // Per-environment editable fields backed by `envDrafts` (survives tab switches, `.env.local` saves, and env selection)
+  const editName = () => currentDraft().name;
+  const editProxy = () => currentDraft().proxy;
+  const editInsecureTls = () => currentDraft().insecureTls;
+  const editServices = () => currentDraft().services;
+  const editVars = () => currentDraft().variables;
+
   const lastHttpProxy = signal("http://127.0.0.1:7890");
   const lastSocksProxy = signal("socks5://127.0.0.1:1080");
   const proxyMode = computed<EnvProxyMode>(() => detectEnvProxyMode(editProxy()));
@@ -109,15 +256,6 @@ export function EnvManagerModal() {
   const currentProxyOption = computed(
     () => proxyOptions().find((o) => o.value === proxyMode()) ?? proxyOptions()[1],
   );
-  const editInsecureTls = linkedSignal<boolean>(
-    () => selectedEnv()?.network?.insecureTls ?? true,
-  );
-  const editServices = linkedSignal<[string, string][]>(() =>
-    Object.entries(selectedEnv()?.services ?? {}),
-  );
-  const editVars = linkedSignal<[string, string][]>(() =>
-    Object.entries(selectedEnv()?.variables ?? {}),
-  );
 
   // Editable buffer for `.env.local` private secrets
   const editSecrets = linkedSignal<[string, string][]>(() =>
@@ -126,40 +264,50 @@ export function EnvManagerModal() {
   const newRtKey = signal("");
   const newRtVal = signal("");
 
-  const currentEnvColor = computed(() => selectedEnv()?.color || "#3b82f6");
-
   const saveSelectedEnv = async () => {
-    const services: Record<string, string> = {};
-    for (const [k, v] of editServices()) {
-      if (k.trim()) services[k.trim()] = v;
+    const id = effectiveEnvId();
+    if (!id) return;
+    const doc = buildEnvDocFromDraft(id, currentDraft(), selectedEnv());
+    const ok = await saveEnvironmentDoc(doc, false);
+    if (ok) clearEnvDraft(id);
+  };
+
+  const activateSelectedEnv = async () => {
+    const id = effectiveEnvId();
+    if (!id) return;
+    if (isEnvDirty(id)) {
+      const doc = buildEnvDocFromDraft(id, currentDraft(), selectedEnv());
+      const ok = await saveEnvironmentDoc(doc, true);
+      if (ok) clearEnvDraft(id);
+      return;
     }
-    const variables: Record<string, string> = {};
-    for (const [k, v] of editVars()) {
-      if (k.trim()) variables[k.trim()] = v;
-    }
-    const doc: EnvironmentDoc = {
-      id: selectedEnvId(),
-      name: editName().trim() || selectedEnvId(),
-      color: currentEnvColor(),
-      network: {
-        proxy: normalizeProxyForSave(proxyMode(), editProxy()),
-        insecureTls: editInsecureTls(),
-        timeoutMs: selectedEnv()?.network?.timeoutMs ?? 0,
-      },
-      services,
-      variables,
-    };
-    await saveEnvironmentDoc(doc);
+    await switchEnvironment(id);
   };
 
   const createNewEnvironment = async () => {
     const label = newEnvName().trim();
     if (!label) return;
-    const slug =
+    let slug =
       label
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "_")
         .replace(/^_+|_+$/g, "") || `env_${Date.now()}`;
+    const existingIds = new Set((project()?.environments ?? []).map((e) => e.id ?? ""));
+    if (existingIds.has(slug)) {
+      let suffix = 2;
+      while (existingIds.has(`${slug}_${suffix}`)) suffix += 1;
+      slug = `${slug}_${suffix}`;
+    }
+    const templateServices = selectedEnv()?.services ?? activeEnvironment()?.services ?? {};
+    const serviceKeys = Object.keys(templateServices).filter((k) => k.trim());
+    const initialServices: Record<string, string> = {};
+    if (serviceKeys.length > 0) {
+      for (const k of serviceKeys) {
+        initialServices[k] = "http://127.0.0.1:8080";
+      }
+    } else {
+      initialServices["default"] = "http://127.0.0.1:8080";
+    }
     const doc: EnvironmentDoc = {
       id: slug,
       name: label,
@@ -169,15 +317,49 @@ export function EnvManagerModal() {
         insecureTls: true,
         timeoutMs: 0,
       },
-      services: {
-        default: "http://127.0.0.1:8080",
-      },
+      services: initialServices,
       variables: {},
     };
-    await saveEnvironmentDoc(doc);
+    const ok = await saveEnvironmentDoc(doc, false);
+    if (!ok) return;
     selectedEnvId.set(slug);
     newEnvName.set("");
     creatingEnv.set(false);
+  };
+
+  const requestCloseModal = () => {
+    if (dirtyEnvIds().length === 0) {
+      confirmClose.set(false);
+      envModalOpen.set(false);
+      return;
+    }
+    confirmClose.set(true);
+  };
+
+  const discardAndCloseModal = () => {
+    confirmClose.set(false);
+    envDrafts.set({});
+    envModalOpen.set(false);
+  };
+
+  const saveAndCloseModal = async () => {
+    const p = project();
+    if (!p) {
+      discardAndCloseModal();
+      return;
+    }
+    const ids = dirtyEnvIds();
+    for (const id of ids) {
+      const saved = (p.environments ?? []).find((e) => e.id === id);
+      const draft = envDrafts()[draftKeyFor(id)];
+      if (!draft) continue;
+      const doc = buildEnvDocFromDraft(id, draft, saved);
+      const ok = await saveEnvironmentDoc(doc, false);
+      if (!ok) return;
+      clearEnvDraft(id);
+    }
+    confirmClose.set(false);
+    envModalOpen.set(false);
   };
 
   const saveSecrets = async () => {
@@ -193,7 +375,7 @@ export function EnvManagerModal() {
       open={envModalOpen()}
       animation="fade"
       onOpenChange={(e) => {
-        if (!e.open) envModalOpen.set(false);
+        if (!e.open) requestCloseModal();
       }}
       backdropClass="bg-black/60"
       class="w-full h-full items-center justify-center p-12"
@@ -215,17 +397,54 @@ export function EnvManagerModal() {
           </Text>
         </View>
         <Button
-          onPress={() => envModalOpen.set(false)}
+          testID="env-close-btn"
+          onPress={requestCloseModal}
           class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
         >
           <Text class="text-xs text-secondary-foreground">关闭</Text>
         </Button>
       </View>
 
+      {/* Unsaved Edits Close Confirmation Bar */}
+      <If when={confirmClose()}>
+        <View
+          testID="env-unsaved-confirm-bar"
+          class="px-4 py-2 border-b border-amber-500/40 bg-amber-500/10 flex-row items-center justify-between gap-3"
+        >
+          <Text class="text-xs font-medium text-amber-700 dark:text-amber-300 flex-1 min-w-0">
+            检测到 {dirtyEnvIds().length} 个环境有未保存的 YAML 修改，是否先保存再关闭？
+          </Text>
+          <View class="flex-row items-center gap-2 shrink-0">
+            <Button
+              testID="env-save-and-close-btn"
+              onPress={() => void saveAndCloseModal()}
+              class="h-7 px-3 rounded bg-primary items-center justify-center"
+            >
+              <Text class="text-xs font-semibold text-primary-foreground">保存并关闭</Text>
+            </Button>
+            <Button
+              testID="env-discard-and-close-btn"
+              onPress={discardAndCloseModal}
+              class="h-7 px-2.5 rounded bg-destructive/15 hover:bg-destructive/25 border border-destructive/40 items-center justify-center"
+            >
+              <Text class="text-xs font-medium text-destructive">放弃修改</Text>
+            </Button>
+            <Button
+              testID="env-cancel-close-btn"
+              onPress={() => confirmClose.set(false)}
+              class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+            >
+              <Text class="text-xs text-secondary-foreground">继续编辑</Text>
+            </Button>
+          </View>
+        </View>
+      </If>
+
       {/* Top Tabs */}
       <View class="px-4 py-2 border-b border-border bg-muted/30 flex-row items-center justify-between">
         <Tabs orientation="horizontal" class="flex-row gap-1">
           <Tab
+            testID="env-tab-services"
             selected={modalTab() === "services"}
             onPress={() => modalTab.set("services")}
             class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
@@ -237,7 +456,7 @@ export function EnvManagerModal() {
                   : "text-xs font-medium text-muted-foreground"
               }
             >
-              环境与多服务 (YAML)
+              环境与多服务 (YAML){dirtyEnvIds().length > 0 ? " ●" : ""}
             </Text>
           </Tab>
           <Tab
@@ -302,6 +521,7 @@ export function EnvManagerModal() {
                       />
                       <Text class="text-xs font-medium text-foreground flex-1 min-w-0 line-clamp-1">
                         {env().name}
+                        {isEnvDirty(env().id ?? "") ? " ●" : ""}
                       </Text>
                       <If when={activeEnvId() === env().id}>
                         <View class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 shrink-0">
@@ -320,6 +540,7 @@ export function EnvManagerModal() {
               when={creatingEnv()}
               else={
                 <Button
+                  testID="env-new-btn"
                   onPress={() => creatingEnv.set(true)}
                   class="h-7 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                 >
@@ -329,6 +550,7 @@ export function EnvManagerModal() {
             >
               <View class="p-2 rounded bg-card border border-primary/40 gap-1.5">
                 <Input
+                  testID="env-new-name-input"
                   value={newEnvName()}
                   placeholder="环境名称 (如 QA)"
                   onChange={(e) => newEnvName.set(e.value)}
@@ -336,6 +558,7 @@ export function EnvManagerModal() {
                 />
                 <View class="flex-row gap-1">
                   <Button
+                    testID="env-new-create-btn"
                     onPress={() => void createNewEnvironment()}
                     class="flex-1 h-6 rounded bg-primary items-center justify-center"
                   >
@@ -359,22 +582,36 @@ export function EnvManagerModal() {
             <View class="gap-3.5">
               <View class="flex-row items-center justify-between gap-2">
                 <Input
+                  testID="env-name-input"
                   value={editName()}
-                  onChange={(e) => editName.set(e.value)}
-                  class="w-60 h-8 px-2.5 text-xs font-semibold bg-background text-foreground border border-input rounded"
+                  onChange={(e) => updateCurrentDraft((d) => ({ ...d, name: e.value }))}
+                  class="w-56 h-8 px-2.5 text-xs font-semibold bg-background text-foreground border border-input rounded"
                 />
                 <View class="flex-row gap-2 shrink-0">
+                  <If when={isEnvDirty(effectiveEnvId())}>
+                    <Button
+                      testID="env-discard-btn"
+                      onPress={() => clearEnvDraft(effectiveEnvId())}
+                      class="h-8 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+                    >
+                      <Text class="text-xs text-muted-foreground">放弃修改</Text>
+                    </Button>
+                  </If>
                   <Button
-                    onPress={() => void switchEnvironment(selectedEnvId())}
+                    testID="env-activate-btn"
+                    onPress={() => void activateSelectedEnv()}
                     class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                   >
                     <Text class="text-xs text-secondary-foreground">设为激活环境</Text>
                   </Button>
                   <Button
+                    testID="env-save-btn"
                     onPress={() => void saveSelectedEnv()}
                     class="h-8 px-3 rounded bg-primary items-center justify-center"
                   >
-                    <Text class="text-xs font-semibold text-primary-foreground">保存环境 YAML</Text>
+                    <Text class="text-xs font-semibold text-primary-foreground">
+                      保存环境 YAML{isEnvDirty(effectiveEnvId()) ? " ●" : ""}
+                    </Text>
                   </Button>
                 </View>
               </View>
@@ -389,6 +626,8 @@ export function EnvManagerModal() {
                     <Button
                       testID="env-open-global-proxy-btn"
                       onPress={() => {
+                        confirmClose.set(false);
+                        envDrafts.set({});
                         envModalOpen.set(false);
                         openGlobalSettings("proxy");
                       }}
@@ -412,11 +651,11 @@ export function EnvManagerModal() {
                       onChange={(val) => {
                         const next = (val || "direct") as EnvProxyMode;
                         if (next === "global" || next === "direct" || next === "system") {
-                          editProxy.set(next);
+                          updateCurrentDraft((d) => ({ ...d, proxy: next }));
                         } else if (next === "http") {
-                          editProxy.set(lastHttpProxy());
+                          updateCurrentDraft((d) => ({ ...d, proxy: lastHttpProxy() }));
                         } else if (next === "socks5") {
-                          editProxy.set(lastSocksProxy());
+                          updateCurrentDraft((d) => ({ ...d, proxy: lastSocksProxy() }));
                         }
                       }}
                       trigger={
@@ -443,7 +682,7 @@ export function EnvManagerModal() {
                   <Checkbox
                     testID="env-insecure-tls-checkbox"
                     checked={editInsecureTls()}
-                    onChange={(e) => editInsecureTls.set(e.checked)}
+                    onChange={(e) => updateCurrentDraft((d) => ({ ...d, insecureTls: e.checked }))}
                     class="flex-row items-center gap-1.5 shrink-0"
                     indicatorClass="size-4 rounded border border-input bg-background checked:bg-primary items-center justify-center"
                     indicator={
@@ -470,7 +709,7 @@ export function EnvManagerModal() {
                           : "http://127.0.0.1:7890"
                       }
                       onChange={(e) => {
-                        editProxy.set(e.value);
+                        updateCurrentDraft((d) => ({ ...d, proxy: e.value }));
                         if (proxyMode() === "socks5") lastSocksProxy.set(e.value);
                         else lastHttpProxy.set(e.value);
                       }}
@@ -487,43 +726,61 @@ export function EnvManagerModal() {
                     多前置服务地址 (Services — HTTP / AI SSE / WS / gRPC 一键联动)
                   </Text>
                   <Button
+                    testID="env-add-service-btn"
                     onPress={() =>
-                      editServices.update((prev) => [
-                        ...prev,
-                        [`service_${prev.length + 1}`, "http://127.0.0.1:8080"],
-                      ])
+                      updateCurrentDraft((d) => ({
+                        ...d,
+                        services: [
+                          ...d.services,
+                          [`service_${d.services.length + 1}`, "http://127.0.0.1:8080"],
+                        ],
+                      }))
                     }
                     class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
                   >
                     <Text class="text-[10px] text-secondary-foreground">+ 添加服务</Text>
                   </Button>
                 </View>
+                <Text class="text-[11px] text-muted-foreground">
+                  各环境使用相同服务名（如 default）配置不同地址，切换环境后接口会自动切换至对应地址。
+                </Text>
                 <Each of={editServices()} key="index">
                   {(pair, idx) => (
                     <View class="flex-row items-center gap-2">
                       <Input
+                        testID={`env-service-key-${idx()}`}
                         value={pair()[0]}
                         placeholder="service_key"
                         onChange={(e) =>
-                          editServices.update((prev) =>
-                            prev.map((row, i) => (i === idx() ? [e.value, row[1]] : row)),
-                          )
+                          updateCurrentDraft((d) => ({
+                            ...d,
+                            services: d.services.map((row, i) =>
+                              i === idx() ? [e.value, row[1]] : row,
+                            ),
+                          }))
                         }
                         class="w-36 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                       />
                       <Input
+                        testID={`env-service-val-${idx()}`}
                         value={pair()[1]}
                         placeholder="https://api.example.com"
                         onChange={(e) =>
-                          editServices.update((prev) =>
-                            prev.map((row, i) => (i === idx() ? [row[0], e.value] : row)),
-                          )
+                          updateCurrentDraft((d) => ({
+                            ...d,
+                            services: d.services.map((row, i) =>
+                              i === idx() ? [row[0], e.value] : row,
+                            ),
+                          }))
                         }
                         class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                       />
                       <Button
                         onPress={() =>
-                          editServices.update((prev) => prev.filter((_, i) => i !== idx()))
+                          updateCurrentDraft((d) => ({
+                            ...d,
+                            services: d.services.filter((_, i) => i !== idx()),
+                          }))
                         }
                         class="size-7 rounded hover:bg-destructive/15 items-center justify-center shrink-0"
                       >
@@ -539,7 +796,12 @@ export function EnvManagerModal() {
                 <View class="flex-row items-center justify-between">
                   <Text class="text-xs font-semibold text-foreground">团队共享变量 (Git 跟踪)</Text>
                   <Button
-                    onPress={() => editVars.update((prev) => [...prev, ["new_var", ""]])}
+                    onPress={() =>
+                      updateCurrentDraft((d) => ({
+                        ...d,
+                        variables: [...d.variables, ["new_var", ""]],
+                      }))
+                    }
                     class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
                   >
                     <Text class="text-[10px] text-secondary-foreground">+ 添加变量</Text>
@@ -552,9 +814,12 @@ export function EnvManagerModal() {
                         value={pair()[0]}
                         placeholder="var_name"
                         onChange={(e) =>
-                          editVars.update((prev) =>
-                            prev.map((row, i) => (i === idx() ? [e.value, row[1]] : row)),
-                          )
+                          updateCurrentDraft((d) => ({
+                            ...d,
+                            variables: d.variables.map((row, i) =>
+                              i === idx() ? [e.value, row[1]] : row,
+                            ),
+                          }))
                         }
                         class="w-40 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                       />
@@ -562,15 +827,21 @@ export function EnvManagerModal() {
                         value={pair()[1]}
                         placeholder="value"
                         onChange={(e) =>
-                          editVars.update((prev) =>
-                            prev.map((row, i) => (i === idx() ? [row[0], e.value] : row)),
-                          )
+                          updateCurrentDraft((d) => ({
+                            ...d,
+                            variables: d.variables.map((row, i) =>
+                              i === idx() ? [row[0], e.value] : row,
+                            ),
+                          }))
                         }
                         class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                       />
                       <Button
                         onPress={() =>
-                          editVars.update((prev) => prev.filter((_, i) => i !== idx()))
+                          updateCurrentDraft((d) => ({
+                            ...d,
+                            variables: d.variables.filter((_, i) => i !== idx()),
+                          }))
                         }
                         class="size-7 rounded hover:bg-destructive/15 items-center justify-center shrink-0"
                       >

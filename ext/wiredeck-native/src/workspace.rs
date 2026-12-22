@@ -1968,9 +1968,24 @@ pub fn delete_endpoint(root: &Path, rel_path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Preserves safe single-segment environment IDs (`A-Za-z0-9_-`) verbatim so hyphenated or mixed-case
+/// environment files update in place, falling back to `sanitize_slug` for unsafe characters.
+fn sanitize_env_file_stem(id: &str) -> String {
+    let trimmed = id.trim();
+    if !trimmed.is_empty()
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        trimmed.to_owned()
+    } else {
+        sanitize_slug(id)
+    }
+}
+
 /// Saves an environment file (`environments/<id>.yaml`).
 pub fn save_environment(root: &Path, env: &EnvironmentDoc) -> Result<(), String> {
-    let slug = sanitize_slug(&env.id);
+    let slug = sanitize_env_file_stem(&env.id);
     let dto = EnvironmentYaml {
         schema_version: 1,
         name: env.name.clone(),

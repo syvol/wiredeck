@@ -33,6 +33,7 @@ import {
   parentFolderPathOf,
   project,
   resetFolderSettingsDraft,
+  resolveEffectiveEnvService,
   resolveInheritedAuthInfo,
   resolveInheritedKvRows,
   resolveInheritedServiceInfo,
@@ -83,18 +84,49 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
   const serviceOptions = computed(() => {
     const svcs = activeEnvironment()?.services ?? {};
     const inh = inheritedService();
-    const inhUrl = svcs[inh.serviceKey] ?? svcs["default"] ?? "";
+    const resolvedInh = resolveEffectiveEnvService(svcs, inh.serviceKey);
     const list: { value: string; title: string; subtitle?: string }[] = [
       {
         value: "",
-        title: `继承上级服务 (${inh.serviceKey})`,
-        subtitle: inhUrl ? `${inh.sourceLabel} · ${inhUrl}` : inh.sourceLabel,
+        title:
+          resolvedInh.fallback && resolvedInh.url
+            ? `继承上级服务 (${inh.serviceKey} → ${resolvedInh.key})`
+            : `继承上级服务 (${resolvedInh.key})`,
+        subtitle: resolvedInh.url
+          ? resolvedInh.fallback
+            ? `${inh.sourceLabel} · 已回退至 ${resolvedInh.url}`
+            : `${inh.sourceLabel} · ${resolvedInh.url}`
+          : inh.sourceLabel,
       },
     ];
+    const explicitSvc = (folder().service ?? "").trim();
+    if (explicitSvc && !Object.prototype.hasOwnProperty.call(svcs, explicitSvc)) {
+      const resolved = resolveEffectiveEnvService(svcs, explicitSvc);
+      list.push({
+        value: explicitSvc,
+        title: resolved.fallback ? `${explicitSvc} → ${resolved.key}` : resolved.key,
+        subtitle: resolved.fallback
+          ? resolved.url
+            ? `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`
+            : `当前环境未定义 ${explicitSvc}`
+          : resolved.url,
+      });
+    }
     for (const [key, url] of Object.entries(svcs)) {
       list.push({ value: key, title: key, subtitle: url });
     }
     return list;
+  });
+
+  const serviceTriggerLabel = computed(() => {
+    const svcs = activeEnvironment()?.services ?? {};
+    const explicitSvc = (folder().service ?? "").trim();
+    if (explicitSvc) {
+      const resolved = resolveEffectiveEnvService(svcs, explicitSvc);
+      return resolved.fallback && resolved.url ? `${explicitSvc} → ${resolved.key}` : explicitSvc;
+    }
+    const resolvedInh = resolveEffectiveEnvService(svcs, inheritedService().serviceKey);
+    return `继承 (${resolvedInh.key})`;
   });
 
   const resolvedFolderUrl = computed(() => {
@@ -266,9 +298,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                     trigger={
                       <View class="h-8 px-2.5 flex-row items-center justify-between bg-background hover:bg-accent/50 border border-input rounded-md">
                         <Text class="text-xs font-mono text-foreground line-clamp-1">
-                          {folder().service
-                            ? folder().service
-                            : `继承 (${inheritedService().serviceKey})`}
+                          {serviceTriggerLabel()}
                         </Text>
                         <Text class="text-xs text-muted-foreground">▾</Text>
                       </View>

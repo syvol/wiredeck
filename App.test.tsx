@@ -83,12 +83,57 @@ test("switches multi-service environment and updates resolved URL", async () => 
     { timeout: 5000 },
   );
 
-  // Restore Staging environment so repeated test runs remain deterministic
+  // Create a new environment, edit its service URL, switch modal tabs without losing edits,
+  // and activate directly (auto-saving the dirty YAML draft)
   await app.press("env-manager-btn");
-  await app.waitUntil(() => app.shows("env-item-staging"), { timeout: 3000 });
-  await app.press("env-item-staging");
-  await app.press("设为激活环境");
-  await app.press("关闭");
+  await app.waitUntil(() => app.shows("env-new-btn"), { timeout: 3000 });
+  await app.press("env-new-btn");
+  await app.waitUntil(() => app.shows("env-new-name-input"), { timeout: 3000 });
+  await app.type("env-new-name-input", "Summit Staging");
+  await app.press("env-new-create-btn");
+  await app.waitUntil(() => app.shows("env-item-summit_staging"), { timeout: 4000 });
+  await app.waitUntil(() => app.shows("env-service-val-0"), { timeout: 3000 });
+
+  await app.clear("env-service-val-0");
+  await app.type("env-service-val-0", "https://summit-staging.example.test");
+  await app.waitUntil(() => app.shows("env-discard-btn"), { timeout: 3000 });
+
+  // Switching to `.env.local` secrets tab and back must preserve unsaved service edits
+  await app.press("env-tab-secrets");
+  await app.waitUntil(() => app.shows("secrets-reveal-all-btn"), { timeout: 3000 });
+  await app.press("env-tab-services");
+  await app.waitUntil(() => app.shows("env-service-val-0"), { timeout: 3000 });
+  expect(app.shows("env-discard-btn")).toBe(true);
+
+  // Activating without clicking "保存环境 YAML" first saves the draft and updates resolved URL
+  await app.press("env-activate-btn");
+  await app.waitUntil(() => !app.shows("env-discard-btn"), { timeout: 5000 });
+  await app.press("env-close-btn");
+  await app.waitUntil(() => !app.shows("env-manager-dialog"), { timeout: 3000 });
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("https://summit-staging.example.test/anything/v1/orders"),
+    { timeout: 5000 },
+  );
+
+  // Editing an active env and clicking Close must prompt to save & close instead of silently dropping edits
+  await app.press("env-manager-btn");
+  await app.waitUntil(() => app.shows("env-service-val-0"), { timeout: 3000 });
+  await app.clear("env-service-val-0");
+  await app.type("env-service-val-0", "https://summit-v2.example.test");
+  await app.waitUntil(() => app.shows("env-discard-btn"), { timeout: 3000 });
+  await app.press("env-close-btn");
+  await app.waitUntil(() => app.shows("env-save-and-close-btn"), { timeout: 3000 });
+  await app.press("env-save-and-close-btn");
+  await app.waitUntil(() => !app.shows("env-manager-dialog"), { timeout: 4000 });
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("https://summit-v2.example.test/anything/v1/orders"),
+    { timeout: 5000 },
+  );
+
+  // Restore Staging environment via TitleBar switcher so repeated test runs remain deterministic
+  await app.press("env-switcher");
+  await app.waitUntil(() => app.shows("switch-env-staging"), { timeout: 3000 });
+  await app.press("switch-env-staging");
 
   await app.waitUntil(
     () => app.texts().join("\n").includes("https://httpbin.org/anything/v1/orders"),

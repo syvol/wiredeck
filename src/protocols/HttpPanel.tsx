@@ -32,6 +32,7 @@ import {
   openSpecSyncPreview,
   type OpenTab,
   project,
+  resolveEffectiveEnvService,
   resolveInheritedAuthInfo,
   resolveInheritedKvRows,
   resolveInheritedServiceInfo,
@@ -166,19 +167,55 @@ export function HttpPanel(props: HttpPanelProps) {
       title: k,
       subtitle: url,
     }));
+    const explicitSvc = (props.tab().endpoint.service ?? "").trim();
+    if (explicitSvc && !Object.prototype.hasOwnProperty.call(services, explicitSvc)) {
+      const resolved = resolveEffectiveEnvService(services, explicitSvc);
+      entries.unshift({
+        value: explicitSvc,
+        title: resolved.fallback ? `${explicitSvc} → ${resolved.key}` : resolved.key,
+        subtitle: resolved.fallback
+          ? resolved.url
+            ? `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`
+            : `当前环境未定义 ${explicitSvc}`
+          : resolved.url,
+      });
+    }
     if (!props.tab().isScratchpad) {
       const inh = inheritedService();
-      const inhUrl = services[inh.serviceKey] ?? services["default"] ?? "";
+      const resolvedInh = resolveEffectiveEnvService(services, inh.serviceKey);
+      const inhTitle =
+        resolvedInh.fallback && resolvedInh.url
+          ? `继承目录服务 (${inh.serviceKey} → ${resolvedInh.key})`
+          : `继承目录服务 (${resolvedInh.key})`;
+      const inhSubtitle = resolvedInh.url
+        ? resolvedInh.fallback
+          ? `${inh.sourceLabel} · 已回退至 ${resolvedInh.url}`
+          : `${inh.sourceLabel} · ${resolvedInh.url}`
+        : inh.sourceLabel;
       return [
         {
           value: "",
-          title: `继承目录服务 (${inh.serviceKey})`,
-          subtitle: inhUrl ? `${inh.sourceLabel} · ${inhUrl}` : inh.sourceLabel,
+          title: inhTitle,
+          subtitle: inhSubtitle,
         },
         ...entries,
       ];
     }
     return entries;
+  });
+
+  const serviceTriggerLabel = computed(() => {
+    const services = activeEnvironment()?.services ?? { default: "http://127.0.0.1:8080" };
+    const explicitSvc = (props.tab().endpoint.service ?? "").trim();
+    if (explicitSvc) {
+      const resolved = resolveEffectiveEnvService(services, explicitSvc);
+      return resolved.fallback && resolved.url ? `${explicitSvc} → ${resolved.key}` : explicitSvc;
+    }
+    if (props.tab().isScratchpad) {
+      return resolveEffectiveEnvService(services, "default").key;
+    }
+    const resolvedInh = resolveEffectiveEnvService(services, inheritedService().serviceKey);
+    return `继承 (${resolvedInh.key})`;
   });
 
   const schemaFields = computed<KvParam[]>(() => {
@@ -333,7 +370,8 @@ export function HttpPanel(props: HttpPanelProps) {
             testID="http-service-select"
             value={
               props.tab().isScratchpad
-                ? props.tab().endpoint.service || "default"
+                ? props.tab().endpoint.service?.trim() ||
+                  resolveEffectiveEnvService(activeEnvironment()?.services, "default").key
                 : props.tab().endpoint.service ?? ""
             }
             options={serviceOptions()}
@@ -346,11 +384,7 @@ export function HttpPanel(props: HttpPanelProps) {
             trigger={
               <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-secondary hover:bg-accent border border-border shrink-0">
                 <Text class="text-[11px] font-mono text-secondary-foreground">
-                  {props.tab().endpoint.service
-                    ? props.tab().endpoint.service
-                    : props.tab().isScratchpad
-                      ? "default"
-                      : `继承 (${inheritedService().serviceKey})`}
+                  {serviceTriggerLabel()}
                 </Text>
                 <Text class="text-xs text-muted-foreground">▾</Text>
               </View>

@@ -845,16 +845,36 @@ export async function switchEnvironment(envId: string) {
   }
 }
 
-export async function saveEnvironmentDoc(envDoc: EnvironmentDoc) {
+export async function saveEnvironmentDoc(
+  envDoc: EnvironmentDoc,
+  activate = false,
+): Promise<boolean> {
   const owner = current();
   const p = owner.project();
-  if (!p?.rootPath) return;
+  if (!p?.rootPath) return false;
   try {
-    const updated = await WorkspaceApi.saveEnvironment(p.rootPath, envDoc);
-    applyLoadedProject(owner, updated);
-    notify(`已保存环境 YAML: ${envDoc.name}`, "success", owner);
+    const targetActiveEnv = activate
+      ? (envDoc.id || owner.activeEnvId())
+      : owner.activeEnvId();
+    const updated = await WorkspaceApi.saveEnvironment(
+      p.rootPath,
+      envDoc,
+      targetActiveEnv,
+    );
+    if (activate && envDoc.id) {
+      const version = ++owner.environmentVersion;
+      const switched = await WorkspaceApi.switchEnvironment(p.rootPath, envDoc.id);
+      if (version !== owner.environmentVersion) return true;
+      applyLoadedProject(owner, switched);
+      notify(`已保存并切换环境 -> ${envDoc.name || envDoc.id}`, "success", owner);
+    } else {
+      applyLoadedProject(owner, updated);
+      notify(`已保存环境 YAML: ${envDoc.name || envDoc.id}`, "success", owner);
+    }
+    return true;
   } catch (err) {
     notify(`保存环境失败: ${String(err)}`, "error", owner);
+    return false;
   }
 }
 
@@ -1904,13 +1924,27 @@ export async function saveProjectSettingsTab(owner = current()): Promise<boolean
     return false;
   }
   const snapshot = tab.settings;
+  const prevDefaultEnv = (p.defaultEnvironment || "").trim();
+  const nextDefaultEnv = (snapshot.defaultEnvironment || "").trim();
+  const shouldSwitchEnv = Boolean(
+    nextDefaultEnv &&
+      nextDefaultEnv !== prevDefaultEnv &&
+      (p.environments ?? []).some((e) => e.id === nextDefaultEnv),
+  );
   patchTab((t) => ({ ...t, saving: true, error: "" }));
   try {
-    const updated = await WorkspaceApi.saveProjectSettings(
+    let updated = await WorkspaceApi.saveProjectSettings(
       p.rootPath,
       { ...snapshot, name },
-      owner.activeEnvId(),
+      shouldSwitchEnv ? nextDefaultEnv : owner.activeEnvId(),
     );
+    if (shouldSwitchEnv) {
+      const version = ++owner.environmentVersion;
+      const switched = await WorkspaceApi.switchEnvironment(p.rootPath, nextDefaultEnv);
+      if (version === owner.environmentVersion) {
+        updated = switched;
+      }
+    }
     batch(() => {
       patchTab((t) =>
         t.settings === snapshot
@@ -1919,7 +1953,13 @@ export async function saveProjectSettingsTab(owner = current()): Promise<boolean
       );
       applyLoadedProject(owner, updated);
     });
-    notify(`已保存项目设置 (project.yaml)`, "success", owner);
+    if (shouldSwitchEnv) {
+      const envName =
+        (updated.environments ?? []).find((e) => e.id === nextDefaultEnv)?.name ?? nextDefaultEnv;
+      notify(`已保存项目设置并切换环境 -> ${envName}`, "success", owner);
+    } else {
+      notify(`已保存项目设置 (project.yaml)`, "success", owner);
+    }
     return true;
   } catch (err) {
     patchTab((t) => ({ ...t, saving: false, error: String(err) }));
@@ -2212,6 +2252,44 @@ export function resolveInheritedAuthInfo(
     sourceLabel: p.name || "Project",
     auth: pAuth.authType ? pAuth : { authType: "none" },
   };
+}
+
+export function resolveEffectiveEnvService(
+  services: Record<string, string> | undefined,
+  requestedKey: string,
+): { key: string; url: string; fallback: boolean } {
+  const map = services ?? {};
+  const req = requestedKey.trim();
+  if (req) {
+    const exact = map[req];
+    if (exact && exact.trim()) {
+      return { key: req, url: exact, fallback: false };
+    }
+    const reqLower = req.toLowerCase();
+    for (const [k, v] of Object.entries(map)) {
+      if (k.toLowerCase() === reqLower && v && v.trim()) {
+        return { key: k, url: v, fallback: false };
+      }
+    }
+  }
+  const def = map["default"];
+  if (def && def.trim()) {
+    return {
+      key: "default",
+      url: def,
+      fallback: Boolean(req && req.toLowerCase() !== "default"),
+    };
+  }
+  for (const [k, v] of Object.entries(map)) {
+    if (v && v.trim()) {
+      return {
+        key: k,
+        url: v,
+        fallback: Boolean(req && k.toLowerCase() !== req.toLowerCase()),
+      };
+    }
+  }
+  return { key: req || "default", url: "", fallback: false };
 }
 
 export function resolveInheritedServiceInfo(
