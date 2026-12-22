@@ -12,6 +12,8 @@ test("loads multi-protocol YAML project and switches all 4 workbench modes", asy
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
   await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
   await app.waitUntil(() => app.texts().join("\n").includes("📝 创建主订单"), { timeout: 3000 });
+  // HTTP endpoints open on the Query sub-tab by default
+  expect(app.shows("http-query-key-0")).toBe(true);
   const allTexts = app.texts().join("\n");
   expect(allTexts).toContain("创建主订单");
   expect(allTexts).toContain("订单状态实时推送");
@@ -54,6 +56,8 @@ test("switches multi-service environment and updates resolved URL", async () => 
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
   await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
   await app.waitUntil(() => app.texts().join("\n").includes("📝 创建主订单"), { timeout: 3000 });
+  // HTTP endpoints open on the Query sub-tab by default
+  expect(app.shows("http-query-key-0")).toBe(true);
 
   // Explicitly select Staging first (deterministic regardless of prior persisted ui_state)
   await app.press("env-manager-btn");
@@ -293,7 +297,27 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
   await app.type("http-custom-method-input", "purge");
   await app.waitUntil(() => app.texts().join("\n").includes("PURGE"), { timeout: 3000 });
 
-  // 3. Add custom Query & Header rows on an empty scratchpad tab and verify URL/count update
+  // 3. HTTP defaults to Query tab; test Path param extraction/editing + custom Query & Header rows
+  await app.waitUntil(() => app.shows("http-query-empty-add-btn"), { timeout: 3000 });
+  await app.clear("http-path-input");
+  await app.type("http-path-input", "https://httpbin.org/api/v2/aiTables/{id}");
+  await app.waitUntil(() => app.shows("http-inline-path-val-0"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("Path (1)");
+  expect(app.texts().join("\n")).toContain("https://httpbin.org/api/v2/aiTables/{id}");
+  await app.type("http-inline-path-val-0", "tbl_1001");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("https://httpbin.org/api/v2/aiTables/tbl_1001"),
+    { timeout: 3000 },
+  );
+  await app.press("http-subtab-path");
+  await app.waitUntil(() => app.shows("http-path-val-0"), { timeout: 3000 });
+  await app.clear("http-path-val-0");
+  await app.type("http-path-val-0", "tbl_2002");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("https://httpbin.org/api/v2/aiTables/tbl_2002"),
+    { timeout: 3000 },
+  );
+
   await app.press("http-subtab-query");
   await app.waitUntil(() => app.shows("http-query-empty-add-btn"), { timeout: 3000 });
   await app.press("http-query-empty-add-btn");
@@ -566,6 +590,11 @@ test("HTTP body editors keep independent drafts and support multipart and binary
     name: "demo.bin", type: "application/octet-stream", data: new Uint8Array([0, 255, 1, 65]),
   }]);
 
+  // New HTTP tabs open on Query by default; switch to Body to test body editors
+  await app.waitUntil(() => app.shows("http-query-empty-add-btn"), { timeout: 3000 });
+  await app.press("http-subtab-body");
+  await app.waitUntil(() => app.shows("body-type-none"), { timeout: 3000 });
+
   await app.press("body-type-none");
   expect(app.shows("body-none")).toBe(true);
   await app.press("body-type-form-data");
@@ -651,10 +680,21 @@ test("shared models open once per tab, preserve edits and guard unsaved changes"
     { timeout: 3000 },
   );
 
-  // Model detail defaults to visual structured editor without raw JSON editor
+  // Model detail defaults to visual structured editor without raw JSON editor and lists referencing endpoints
   await app.press("schema-item-schemas/ApiError.schema.yaml");
   expect(app.shows("schema-visual-editor")).toBe(true);
   expect(app.shows("schema-json-editor")).toBe(false);
+  expect(app.shows("schema-usages-panel")).toBe(true);
+  expect(app.shows("schema-usage-ep-collections/order/create_order.http.yaml")).toBe(true);
+  expect(app.texts().join("\n")).toContain("接口引用");
+  expect(app.texts().join("\n")).toContain("响应 409");
+
+  // Clicking a referencing endpoint jumps directly to that endpoint tab
+  await app.press("schema-usage-ep-collections/order/create_order.http.yaml");
+  await app.waitUntil(() => app.shows("send-http-btn"), { timeout: 3000 });
+  await app.press("schema-item-schemas/ApiError.schema.yaml");
+  await app.waitUntil(() => app.shows("schema-visual-editor"), { timeout: 3000 });
+
   await app.press("text:◫ 双页对比");
   expect(app.shows("schema-visual-editor")).toBe(true);
   expect(app.shows("schema-json-editor")).toBe(false);
@@ -664,6 +704,16 @@ test("shared models open once per tab, preserve edits and guard unsaved changes"
   await app.type("schema-name-input", "Draft");
   await app.press("schema-item-schemas/CreateOrderReq.schema.yaml");
   expect(app.shows("id:workbench-tab-schema:schemas/ApiError.schema.yaml")).toBe(true);
+  expect(app.texts()).toContain("已保存");
+  expect(app.texts().join("\n")).toContain("请求 Body");
+
+  // Discard edits in Model Detail (`放弃修改`) restores original state cleanly
+  await app.type("schema-name-input", "Temp");
+  expect(app.texts()).toContain("CreateOrderReqTemp");
+  expect(app.texts()).toContain("未保存");
+  await app.press("schema-reset-btn");
+  await app.waitUntil(() => !app.texts().includes("CreateOrderReqTemp"), { timeout: 3000 });
+  expect(app.texts()).toContain("CreateOrderReq");
   expect(app.texts()).toContain("已保存");
   await app.press("schema-item-schemas/ApiError.schema.yaml");
   expect(app.texts()).toContain("ApiErrorDraft");
@@ -1072,6 +1122,11 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
     () => app.shows("id:workbench-tab-schema:schemas/refunditeme2etmp.schema.yaml"),
     { timeout: 3000 },
   );
+  // Child model also shows transitive/nested endpoint reference and parent model link
+  const childModelText = app.texts().join("\n");
+  expect(childModelText).toContain("查询退款状态");
+  expect(childModelText).toContain("嵌套 · 响应 200");
+  expect(childModelText).toContain("RefundStatusRespE2eTmp");
   await app.press("close-active-tab-btn");
   await app.press("close-active-tab-btn");
   await app.press("nav-collections");

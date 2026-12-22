@@ -202,6 +202,9 @@ pub struct SavedCase {
     /// Display name (e.g. `"✅ 正常 Web 下单"`).
     #[prop(default)]
     pub name: String,
+    /// Case-specific path parameter overrides.
+    #[prop(default)]
+    pub path_params: Vec<KvParam>,
     /// Case-specific header overrides.
     #[prop(default)]
     pub headers: Vec<KvParam>,
@@ -322,6 +325,9 @@ pub struct EndpointDoc {
     /// Headers / handshake headers / gRPC metadata.
     #[prop(default)]
     pub headers: Vec<KvParam>,
+    /// URL path parameters (e.g. `{id}` or `:id` placeholders).
+    #[prop(default)]
+    pub path_params: Vec<KvParam>,
     /// Query parameters or prompt variables.
     #[prop(default)]
     pub query: Vec<KvParam>,

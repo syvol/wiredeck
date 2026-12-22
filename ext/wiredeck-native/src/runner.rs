@@ -123,6 +123,9 @@ fn apply_saved_case(base: &EndpointDoc, case: &SavedCase) -> EndpointDoc {
     if !case.body_type.is_empty() || !case.body.is_empty() {
         ep.body = case.body.clone();
     }
+    if !case.path_params.is_empty() {
+        merge_kv_overrides(&mut ep.path_params, &case.path_params);
+    }
     if !case.headers.is_empty() {
         merge_kv_overrides(&mut ep.headers, &case.headers);
     }

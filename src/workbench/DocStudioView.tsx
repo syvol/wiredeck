@@ -207,6 +207,7 @@ export function DocStudioView(props: DocStudioViewProps) {
         {/* Parameters Specification Table */}
         <If
           when={
+            (props.tab().endpoint.pathParams ?? []).length > 0 ||
             (props.tab().endpoint.headers ?? []).length > 0 ||
             (props.tab().endpoint.query ?? []).length > 0
           }
@@ -228,6 +229,10 @@ export function DocStudioView(props: DocStudioViewProps) {
                     </View>
                     <Each
                       of={[
+                        ...(props.tab().endpoint.pathParams ?? []).map((p) => ({
+                          ...p,
+                          loc: "Path",
+                        })),
                         ...(props.tab().endpoint.headers ?? []).map((h) => ({ ...h, loc: "Header" })),
                         ...(props.tab().endpoint.query ?? []).map((q) => ({
                           ...q,
@@ -263,6 +268,10 @@ export function DocStudioView(props: DocStudioViewProps) {
                 <View>
                   <Each
                     of={[
+                      ...(props.tab().endpoint.pathParams ?? []).map((p) => ({
+                        ...p,
+                        loc: "Path",
+                      })),
                       ...(props.tab().endpoint.headers ?? []).map((h) => ({ ...h, loc: "Header" })),
                       ...(props.tab().endpoint.query ?? []).map((q) => ({
                         ...q,

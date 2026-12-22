@@ -17,6 +17,7 @@ import {
 import { WorkspaceApi, type KvParam, type UnaryResult } from "wiredeck-native";
 import { BodyTypeSelector, RequestBodyEditor } from "./RequestBodyEditor";
 import { bodyType } from "./bodyTypes";
+import { syncPathParamsOnPathEdit } from "./pathParams";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
@@ -72,12 +73,27 @@ function methodColor(m: string): string {
   return HTTP_METHODS.find((x) => x.value === m.trim().toUpperCase())?.color ?? "#ec4899";
 }
 
+type HttpReqSubTab = "query" | "path" | "headers" | "body" | "auth" | "pipeline" | "scripts";
+
 export function HttpPanel(props: HttpPanelProps) {
-  const reqSubTab = signal<"query" | "headers" | "body" | "auth" | "pipeline" | "scripts">("body");
+  const reqSubTabs = signal<Record<string, HttpReqSubTab>>({});
+  const reqSubTab = computed<HttpReqSubTab>(() => reqSubTabs()[props.tab().id] ?? "query");
+  const setReqSubTab = (sub: HttpReqSubTab) => {
+    const tabId = props.tab().id;
+    reqSubTabs.update((prev) => ({ ...prev, [tabId]: sub }));
+  };
+  const pathParamCache = signal<Record<string, Record<string, KvParam>>>({});
   const respSubTab = signal<"body" | "headers" | "waterfall" | "assertions" | "spec">("body");
   const showSchemaSidebar = signal<boolean>(true);
   const showBasicPassword = signal<boolean>(false);
   const customMethodTabs = signal<Record<string, boolean>>({});
+
+  const updatePathParamRow = (idx: number, patch: Partial<KvParam>, isSpecMeta = false) => {
+    const rows = (props.tab().endpoint.pathParams ?? []).map((row, i) =>
+      i === idx ? { ...row, ...patch } : row,
+    );
+    updateTabDraft(props.tab().id, (ep) => ({ ...ep, pathParams: rows }), isSpecMeta);
+  };
 
   const showCustomMethodInput = computed(() => {
     const id = props.tab().id;
@@ -352,7 +368,15 @@ export function HttpPanel(props: HttpPanelProps) {
               importCurlCommand(val);
               return;
             }
-            updateTabDraft(props.tab().id, (ep) => ({ ...ep, path: val }));
+            const tabId = props.tab().id;
+            const prevCache = pathParamCache()[tabId] ?? {};
+            const { nextParams, nextCache } = syncPathParamsOnPathEdit(
+              val,
+              props.tab().endpoint.pathParams,
+              prevCache,
+            );
+            pathParamCache.update((prev) => ({ ...prev, [tabId]: nextCache }));
+            updateTabDraft(tabId, (ep) => ({ ...ep, path: val, pathParams: nextParams }));
           }}
           onSubmit={() => void sendHttpForTab(props.tab().id)}
           class="flex-1 h-8 px-2.5 text-xs font-mono bg-card text-foreground border border-border rounded"
@@ -406,6 +430,7 @@ export function HttpPanel(props: HttpPanelProps) {
             {(
               [
                 ["query", `Query (${(props.tab().endpoint.query ?? []).length})`],
+                ["path", `Path (${(props.tab().endpoint.pathParams ?? []).length})`],
                 ["headers", `Headers (${(props.tab().endpoint.headers ?? []).length})`],
                 ["body", "Body"],
                 ["auth", `Auth (${props.tab().endpoint.auth?.authType || "inherit"})`],
@@ -419,7 +444,7 @@ export function HttpPanel(props: HttpPanelProps) {
               <Tab
                 testID={`http-subtab-${id}`}
                 selected={reqSubTab() === id}
-                onPress={() => reqSubTab.set(id)}
+                onPress={() => setReqSubTab(id)}
                 class="px-2.5 py-1 rounded text-xs selected:bg-primary/15"
               >
                 <Text
@@ -436,15 +461,141 @@ export function HttpPanel(props: HttpPanelProps) {
           </Tabs>
 
           <If when={reqSubTab() === "query"}>
+            <View class="flex-1 min-h-0 flex-col gap-1.5 overflow-hidden">
+              <If when={(props.tab().endpoint.pathParams ?? []).length > 0}>
+                <View
+                  testID="http-inline-path-card"
+                  class="bg-card border border-border rounded-md overflow-hidden shrink-0"
+                >
+                  <View class="flex-row items-center justify-between bg-muted/60 border-b border-border px-2 py-1 gap-2">
+                    <Text class="text-[11px] font-semibold text-foreground">
+                      Path 参数 ({(props.tab().endpoint.pathParams ?? []).length})
+                    </Text>
+                    <Button
+                      testID="http-jump-path-tab-btn"
+                      onPress={() => setReqSubTab("path")}
+                      class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+                    >
+                      <Text class="text-[10px] text-secondary-foreground">Path 规范与详情 ↗</Text>
+                    </Button>
+                  </View>
+                  <Scroll class="max-h-24">
+                    <View>
+                      <Each of={props.tab().endpoint.pathParams ?? []} key="index">
+                        {(row, idx) => {
+                          const hasEnums = () => (row().enumValues ?? []).length > 0;
+                          return (
+                            <View class="flex-row items-center border-b border-border/50 px-2 py-1 gap-2">
+                              <View class="w-6 items-center justify-center shrink-0">
+                                <Checkbox
+                                  checked={row().enabled ?? true}
+                                  onChange={(e) =>
+                                    updatePathParamRow(idx(), { enabled: e.checked })
+                                  }
+                                  class="items-center justify-center"
+                                  indicatorClass="size-4 rounded border border-input bg-background checked:bg-primary checked:border-primary items-center justify-center"
+                                  indicator={
+                                    <If when={row().enabled ?? true}>
+                                      <Text class="text-[10px] font-bold text-primary-foreground">
+                                        ✓
+                                      </Text>
+                                    </If>
+                                  }
+                                />
+                              </View>
+                              <View class="min-w-24 max-w-44 px-2 py-0.5 rounded bg-muted/70 border border-border/70 shrink-0">
+                                <Text class="text-xs font-mono font-semibold text-foreground line-clamp-1">
+                                  {`{${row().key ?? ""}}`}
+                                </Text>
+                              </View>
+                              <View class="flex-1 min-w-36">
+                                <If
+                                  when={hasEnums()}
+                                  else={
+                                    <Input
+                                      testID={`http-inline-path-val-${idx()}`}
+                                      value={row().value ?? ""}
+                                      placeholder={row().example || "输入路径参数值 或 {{var}}"}
+                                      onChange={(e) =>
+                                        updatePathParamRow(idx(), { value: e.value })
+                                      }
+                                      onSubmit={() => void sendHttpForTab(props.tab().id)}
+                                      class="h-7 px-2 text-xs font-mono text-foreground bg-background border border-border rounded"
+                                    />
+                                  }
+                                >
+                                  <AppSelect
+                                    testID={`http-inline-path-val-${idx()}`}
+                                    value={row().value || null}
+                                    options={(row().enumValues ?? []).map((v) => ({
+                                      value: v,
+                                      title: v,
+                                    }))}
+                                    onChange={(val) => {
+                                      if (val !== null) updatePathParamRow(idx(), { value: val });
+                                    }}
+                                    popupClass="min-w-40"
+                                    trigger={
+                                      <View class="h-7 px-2 flex-row items-center justify-between bg-background border border-primary/50 hover:bg-accent/50 rounded">
+                                        <Text class="text-xs font-mono text-foreground line-clamp-1">
+                                          {row().value || row().enumValues?.[0] || "选择枚举"}
+                                        </Text>
+                                        <Text class="text-xs text-muted-foreground shrink-0">
+                                          ▾
+                                        </Text>
+                                      </View>
+                                    }
+                                  />
+                                </If>
+                              </View>
+                              <If when={props.showDocMeta()}>
+                                <View class="flex-row items-center gap-1.5 shrink-0 max-w-52">
+                                  <If when={row().required ?? true}>
+                                    <Text class="text-[10px] font-semibold text-destructive shrink-0">
+                                      *必填
+                                    </Text>
+                                  </If>
+                                  <If when={Boolean(row().description)}>
+                                    <Text class="text-[11px] text-muted-foreground line-clamp-1">
+                                      {row().description}
+                                    </Text>
+                                  </If>
+                                </View>
+                              </If>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </Scroll>
+                </View>
+              </If>
+
+              <UnifiedKvTable
+                rows={() => props.tab().endpoint.query ?? []}
+                inheritedRows={() => inheritedQuery()}
+                showDocMeta={props.showDocMeta}
+                emptyLabel="无 Query 参数"
+                addLabel="+ 添加 Query"
+                testIDPrefix="http-query"
+                onChange={(rows, isSpec) =>
+                  updateTabDraft(props.tab().id, (ep) => ({ ...ep, query: rows }), isSpec)
+                }
+              />
+            </View>
+          </If>
+
+          <If when={reqSubTab() === "path"}>
             <UnifiedKvTable
-              rows={() => props.tab().endpoint.query ?? []}
-              inheritedRows={() => inheritedQuery()}
+              rows={() => props.tab().endpoint.pathParams ?? []}
               showDocMeta={props.showDocMeta}
-              emptyLabel="无 Query 参数"
-              addLabel="+ 添加 Query"
-              testIDPrefix="http-query"
+              keyPlaceholder="id"
+              valuePlaceholder="路径参数值 或 {{var}}"
+              emptyLabel="无 Path 参数（在上方请求路径中输入 {id} 或 :id 将自动识别）"
+              addLabel="+ 添加 Path"
+              testIDPrefix="http-path"
               onChange={(rows, isSpec) =>
-                updateTabDraft(props.tab().id, (ep) => ({ ...ep, query: rows }), isSpec)
+                updateTabDraft(props.tab().id, (ep) => ({ ...ep, pathParams: rows }), isSpec)
               }
             />
           </If>

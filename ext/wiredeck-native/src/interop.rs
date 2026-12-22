@@ -176,6 +176,13 @@ pub fn parse_curl(raw: &str) -> Result<EndpointDoc, String> {
         }
         parsed.set_query(None);
         clean_url = parsed.to_string();
+        if url_str.contains('{') || url_str.contains('}') {
+            clean_url = clean_url
+                .replace("%7B", "{")
+                .replace("%7b", "{")
+                .replace("%7D", "}")
+                .replace("%7d", "}");
+        }
         let path_part = parsed.path().trim_matches('/');
         if !path_part.is_empty() {
             name = format!("{method} /{path_part}");
@@ -229,6 +236,9 @@ pub fn parse_curl(raw: &str) -> Result<EndpointDoc, String> {
         "openai-chat"
     };
 
+    let mut path_params = Vec::new();
+    crate::env::sync_path_params_from_path(&clean_url, &mut path_params);
+
     Ok(EndpointDoc {
         kind: if is_ai_sse {
             ProtocolKind::Aisse
@@ -242,6 +252,7 @@ pub fn parse_curl(raw: &str) -> Result<EndpointDoc, String> {
         description: "由 cURL 命令解析导入".to_owned(),
         auth,
         headers,
+        path_params,
         query,
         body_type: body_type.to_owned(),
         body: pretty_body,
@@ -684,6 +695,7 @@ pub fn import_openapi_to_folder(
                 }
 
                 let mut headers = Vec::new();
+                let mut path_params = Vec::new();
                 let mut query = Vec::new();
                 let mut swagger_body_param: Option<&Value> = None;
                 let mut swagger_form_params: Vec<&Value> = Vec::new();
@@ -702,7 +714,9 @@ pub fn import_openapi_to_folder(
                     if pname.is_empty() {
                         continue;
                     }
-                    let required = p.get("required").and_then(Value::as_bool).unwrap_or(false);
+                    let is_path = pin == "path";
+                    let required =
+                        is_path || p.get("required").and_then(Value::as_bool).unwrap_or(false);
                     let pdesc = p
                         .get("description")
                         .and_then(Value::as_str)
@@ -748,10 +762,13 @@ pub fn import_openapi_to_folder(
                     };
                     if pin == "header" {
                         headers.push(kv);
+                    } else if is_path {
+                        path_params.push(kv);
                     } else if pin == "query" {
                         query.push(kv);
                     }
                 }
+                crate::env::sync_path_params_from_path(path_key, &mut path_params);
 
                 // Request body & schema: OpenAPI 3.x `requestBody` -> Swagger 2.0 `in: body` -> Swagger 2.0 `in: formData`
                 let mut inferred_body_type = "none".to_owned();
@@ -908,6 +925,7 @@ pub fn import_openapi_to_folder(
                         ..AuthConfig::default()
                     },
                     headers,
+                    path_params,
                     query,
                     body_type: if has_existing_body {
                         existing
@@ -1134,6 +1152,19 @@ pub fn export_markdown_doc(project: &ProjectData) -> String {
         }
         if !ep.description.is_empty() {
             md.push_str(&format!("\n{}\n\n", ep.description.trim()));
+        }
+        if !ep.path_params.is_empty() {
+            md.push_str("#### Path 路径参数\n\n| 参数 | 类型 | 必填 | 说明 |\n| :--- | :--- | :--- | :--- |\n");
+            for p in &ep.path_params {
+                md.push_str(&format!(
+                    "| `{}` | `{}` | {} | {} |\n",
+                    p.key,
+                    p.param_type,
+                    if p.required { "是" } else { "否" },
+                    p.description
+                ));
+            }
+            md.push('\n');
         }
         if !ep.query.is_empty() {
             md.push_str("#### Query / Prompt 参数\n\n| 参数 | 类型 | 必填 | 说明 |\n| :--- | :--- | :--- | :--- |\n");
@@ -1404,13 +1435,14 @@ fn walk_postman_items(
             .and_then(Value::as_str)
             .unwrap_or("GET")
             .to_ascii_uppercase();
-        let (raw_url, mut query) = parse_postman_url(req.get("url"));
+        let (raw_url, mut query, mut path_params) = parse_postman_url(req.get("url"));
         let headers = parse_postman_headers(req.get("header"));
         let auth = parse_postman_auth(req.get("auth"));
         let (body_type, body) = parse_postman_body(req.get("body"));
 
         // Normalize path vs service
         let (service, clean_path) = split_postman_service_path(&raw_url, &mut query);
+        crate::env::sync_path_params_from_path(&clean_path, &mut path_params);
 
         // Detect WS or AI SSE automatically
         let accept_sse = headers.iter().any(|h| {
@@ -1466,7 +1498,7 @@ fn walk_postman_items(
                 let case_headers = orig_req
                     .map(|o| parse_postman_headers(o.get("header")))
                     .unwrap_or_default();
-                let (_, case_query) = orig_req
+                let (_, case_query, case_path_params) = orig_req
                     .map(|o| parse_postman_url(o.get("url")))
                     .unwrap_or_default();
                 let (case_type, case_body) = orig_req
@@ -1476,6 +1508,7 @@ fn walk_postman_items(
                 imported_cases.push(SavedCase {
                     id: format!("pm_case_{}_{}", ridx + 1, workspace::sanitize_slug(&rname)),
                     name: rname,
+                    path_params: case_path_params,
                     headers: case_headers,
                     query: case_query,
                     body_type: case_type,
@@ -1518,6 +1551,7 @@ fn walk_postman_items(
             description: desc,
             auth,
             headers,
+            path_params,
             query,
             body_type,
             body,
@@ -1821,6 +1855,36 @@ fn walk_apifox_nodes(
                 .unwrap_or("")
                 .to_owned();
 
+            let mut path_params = Vec::new();
+            if let Some(ps) = api.pointer("/parameters/path").and_then(Value::as_array) {
+                for p in ps {
+                    let key = p.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+                    if key.is_empty() {
+                        continue;
+                    }
+                    let example_str = value_to_plain_string(p.get("example"));
+                    path_params.push(KvParam {
+                        key,
+                        value: example_str.clone(),
+                        enabled: p.get("enable").and_then(Value::as_bool).unwrap_or(true),
+                        param_type: p
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .unwrap_or("string")
+                            .to_owned(),
+                        required: p.get("required").and_then(Value::as_bool).unwrap_or(true),
+                        description: p
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned(),
+                        example: example_str,
+                        enum_values: Vec::new(),
+                    });
+                }
+            }
+            crate::env::sync_path_params_from_path(&path, &mut path_params);
+
             let mut query = Vec::new();
             if let Some(qs) = api.pointer("/parameters/query").and_then(Value::as_array) {
                 for q in qs {
@@ -1947,6 +2011,7 @@ fn walk_apifox_nodes(
                     ..AuthConfig::default()
                 },
                 headers,
+                path_params,
                 query,
                 body_type: "json".to_owned(),
                 body,
@@ -2018,9 +2083,9 @@ fn extract_postman_description(v: Option<&Value>) -> String {
     }
 }
 
-fn parse_postman_url(v: Option<&Value>) -> (String, Vec<KvParam>) {
+fn parse_postman_url(v: Option<&Value>) -> (String, Vec<KvParam>, Vec<KvParam>) {
     match v {
-        Some(Value::String(s)) => (s.clone(), Vec::new()),
+        Some(Value::String(s)) => (s.clone(), Vec::new(), Vec::new()),
         Some(Value::Object(obj)) => {
             let raw = obj
                 .get("raw")
@@ -2047,9 +2112,30 @@ fn parse_postman_url(v: Option<&Value>) -> (String, Vec<KvParam>) {
                     });
                 }
             }
-            (raw, query)
+            let mut path_params = Vec::new();
+            if let Some(varr) = obj.get("variable").and_then(Value::as_array) {
+                for p in varr {
+                    let key = p.get("key").and_then(Value::as_str).unwrap_or("").to_owned();
+                    if key.is_empty() {
+                        continue;
+                    }
+                    let disabled = p.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+                    let val = value_to_plain_string(p.get("value"));
+                    path_params.push(KvParam {
+                        key,
+                        value: val.clone(),
+                        enabled: !disabled,
+                        param_type: "string".to_owned(),
+                        required: true,
+                        description: extract_postman_description(p.get("description")),
+                        example: val,
+                        enum_values: Vec::new(),
+                    });
+                }
+            }
+            (raw, query, path_params)
         }
-        _ => (String::new(), Vec::new()),
+        _ => (String::new(), Vec::new(), Vec::new()),
     }
 }
 
@@ -2288,6 +2374,33 @@ pub fn export_openapi_doc(project: &ProjectData) -> String {
         };
 
         let mut parameters = Vec::new();
+        for p in &ep.path_params {
+            if p.key.trim().is_empty() {
+                continue;
+            }
+            let mut schema_obj = JsonMap::new();
+            schema_obj.insert(
+                "type".to_owned(),
+                Value::String(if p.param_type == "enum" || p.param_type.is_empty() {
+                    "string".to_owned()
+                } else {
+                    p.param_type.clone()
+                }),
+            );
+            if !p.enum_values.is_empty() {
+                schema_obj.insert(
+                    "enum".to_owned(),
+                    Value::Array(p.enum_values.iter().cloned().map(Value::String).collect()),
+                );
+            }
+            parameters.push(json!({
+                "name": p.key,
+                "in": "path",
+                "required": true,
+                "description": p.description,
+                "schema": Value::Object(schema_obj),
+            }));
+        }
         for q in &ep.query {
             if q.key.trim().is_empty() {
                 continue;
@@ -2485,7 +2598,11 @@ fn normalize_openapi_path(raw: &str) -> String {
         if p.is_empty() {
             return "/".to_owned();
         }
-        return p.to_owned();
+        return p
+            .replace("%7B", "{")
+            .replace("%7b", "{")
+            .replace("%7D", "}")
+            .replace("%7d", "}");
     }
     let clean = trimmed.split('?').next().unwrap_or(trimmed);
     if clean.starts_with('/') {
@@ -2612,8 +2729,17 @@ pub fn export_html_doc(project: &ProjectData) -> String {
             ));
         }
 
-        if !ep.query.is_empty() || !ep.headers.is_empty() {
+        if !ep.path_params.is_empty() || !ep.query.is_empty() || !ep.headers.is_empty() {
             card.push_str("<h3>请求参数与 Headers</h3><table><thead><tr><th>位置</th><th>参数名</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>");
+            for p in &ep.path_params {
+                card.push_str(&format!(
+                    "<tr><td>Path</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                    escape_html(&p.key),
+                    escape_html(&p.param_type),
+                    if p.required { "是" } else { "否" },
+                    escape_html(&p.description)
+                ));
+            }
             for q in &ep.query {
                 card.push_str(&format!(
                     "<tr><td>Query</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",

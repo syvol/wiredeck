@@ -2905,4 +2905,172 @@ paths:
         );
         assert!(cycle_items.get("properties").is_none());
     }
+
+    #[tokio::test]
+    async fn http_path_params_extraction_resolution_import_export_and_loopback() {
+        // 1. Placeholder extraction: single braces `{id}` & segment-leading `:userId`,
+        // ignoring `{{api_version}}`, `{{$uuid}}`, ports `:8080`, query params, and `:cancel` verbs.
+        assert_eq!(
+            env::extract_path_param_keys("/api/v2/aiTables/{id}"),
+            vec!["id".to_owned()]
+        );
+        assert!(env::extract_path_param_keys("/anything/{{api_version}}/orders/{{$uuid}}").is_empty());
+        assert_eq!(
+            env::extract_path_param_keys(
+                "http://127.0.0.1:8080/users/:userId/orders/{orderId}:cancel?foo={bar}&baz=:qux"
+            ),
+            vec!["userId".to_owned(), "orderId".to_owned()]
+        );
+
+        // 2. Resolution keeps `{id}` when empty, substitutes value + {{var}} + RFC 3986 encoding
+        let mut proj = ProjectData::default();
+        let mut env_services = BTreeMap::new();
+        env_services.insert("default".to_owned(), "http://127.0.0.1:8080".to_owned());
+        proj.environments.push(EnvironmentDoc {
+            id: "local".to_owned(),
+            name: "Local".to_owned(),
+            services: env_services,
+            ..EnvironmentDoc::default()
+        });
+        let mut vars = BTreeMap::new();
+        vars.insert("table_key".to_owned(), "a/b c".to_owned());
+
+        let mut ep = EndpointDoc {
+            kind: ProtocolKind::Http,
+            method: "GET".to_owned(),
+            path: "/api/v2/aiTables/{id}".to_owned(),
+            path_params: vec![KvParam {
+                key: "id".to_owned(),
+                value: String::new(),
+                enabled: true,
+                required: true,
+                param_type: "string".to_owned(),
+                ..KvParam::default()
+            }],
+            ..EndpointDoc::default()
+        };
+        assert_eq!(
+            env::resolve_endpoint_url(&ep, &proj, "local", &vars),
+            "http://127.0.0.1:8080/api/v2/aiTables/{id}"
+        );
+        ep.path_params[0].value = "tbl_42".to_owned();
+        assert_eq!(
+            env::resolve_endpoint_url(&ep, &proj, "local", &vars),
+            "http://127.0.0.1:8080/api/v2/aiTables/tbl_42"
+        );
+        ep.path_params[0].value = "{{table_key}}".to_owned();
+        assert_eq!(
+            env::resolve_endpoint_url(&ep, &proj, "local", &vars),
+            "http://127.0.0.1:8080/api/v2/aiTables/a%2Fb%20c"
+        );
+
+        // 3. Loading an existing .http.yaml with `{id}` and NO `spec.path` auto-populates path_params
+        let root = temp_dir("path_params");
+        workspace::create_new_project(&root, "Path Test").unwrap();
+        let legacy_yaml = r#"schema_version: 1
+kind: http
+name: 获取 table 详情
+status: released
+method: GET
+path: "/api/v2/aiTables/{id}"
+auth:
+  auth_type: inherit
+spec: {}
+"#;
+        std::fs::write(root.join("collections/general/get_table.http.yaml"), legacy_yaml).unwrap();
+        let loaded = workspace::load_project(&root, Some("local")).unwrap();
+        let legacy_ep = loaded
+            .endpoints
+            .iter()
+            .find(|e| e.rel_path == "collections/general/get_table.http.yaml")
+            .unwrap();
+        assert_eq!(legacy_ep.path_params.len(), 1);
+        assert_eq!(legacy_ep.path_params[0].key, "id");
+        assert!(legacy_ep.path_params[0].enabled);
+        assert!(legacy_ep.path_params[0].required);
+
+        // 4. OpenAPI import captures `in: path` metadata AND auto-syncs undeclared `{extra}`, then round-trips export
+        let openapi_yaml = r#"openapi: "3.0.3"
+info:
+  title: Tables API
+  version: "1.0.0"
+paths:
+  /api/v2/aiTables/{id}/items/{itemId}:
+    get:
+      summary: Get Table Item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 数据表 ID
+          example: "tbl_99"
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+"#;
+        interop::import_openapi_to_folder(&root, openapi_yaml, "collections").unwrap();
+        let after_import = workspace::load_project(&root, Some("local")).unwrap();
+        let imported = after_import
+            .endpoints
+            .iter()
+            .find(|e| e.name == "Get Table Item")
+            .unwrap();
+        assert_eq!(imported.path_params.len(), 2);
+        assert_eq!(imported.path_params[0].key, "id");
+        assert_eq!(imported.path_params[0].value, "tbl_99");
+        assert_eq!(imported.path_params[0].description, "数据表 ID");
+        assert!(imported.path_params[0].enabled);
+        assert_eq!(imported.path_params[1].key, "itemId");
+        assert!(imported.path_params[1].enabled);
+        assert!(imported.path_params[1].required);
+
+        let exported_openapi = interop::export_openapi_doc(&after_import);
+        assert!(exported_openapi.contains("in: path"));
+        assert!(exported_openapi.contains("name: id"));
+        assert!(exported_openapi.contains("name: itemId"));
+
+        // 5. Loopback HTTP execution sends the substituted path over the wire
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let server = tokio::spawn(async move {
+            if let Ok((stream, _)) = listener.accept().await {
+                let service = service_fn(|req: http::Request<hyper::body::Incoming>| {
+                    let tx = tx.clone();
+                    async move {
+                        tx.send(req.uri().to_string()).await.unwrap();
+                        Ok::<_, std::convert::Infallible>(Response::new(Full::new(Bytes::from(
+                            r#"{"ok":true}"#,
+                        ))))
+                    }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .keep_alive(false)
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            }
+        });
+
+        let wire_ep = EndpointDoc {
+            kind: ProtocolKind::Http,
+            method: "GET".to_owned(),
+            path: format!("http://{addr}/api/v2/aiTables/{{id}}"),
+            path_params: vec![KvParam::simple("id", "tbl_42")],
+            ..EndpointDoc::default()
+        };
+        let res = engine::http::execute_http(ExecuteRequestOptions {
+            endpoint: wire_ep,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(res.status_code, 200);
+        let received_uri = rx.recv().await.unwrap();
+        assert_eq!(received_uri, "/api/v2/aiTables/tbl_42");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

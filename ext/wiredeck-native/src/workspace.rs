@@ -233,6 +233,8 @@ struct GrpcRpcYaml {
 struct EndpointSpecYaml {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     headers: Vec<SpecParamYaml>,
+    #[serde(default, alias = "path_params", skip_serializing_if = "Vec::is_empty")]
+    path: Vec<SpecParamYaml>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     query: Vec<SpecParamYaml>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -349,6 +351,8 @@ fn kv_to_simple_params(list: &[KvParam]) -> Vec<SimpleHeaderYaml> {
 struct CaseYaml {
     id: String,
     name: String,
+    #[serde(default, alias = "path_params", skip_serializing_if = "BTreeMap::is_empty")]
+    path: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     headers: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1431,6 +1435,10 @@ fn yaml_to_endpoint(
     schema_idx: &schema::SchemaIndex,
 ) -> EndpointDoc {
     let headers: Vec<KvParam> = dto.spec.headers.into_iter().map(spec_param_to_kv).collect();
+    let mut path_params: Vec<KvParam> = dto.spec.path.into_iter().map(spec_param_to_kv).collect();
+    if matches!(dto.kind, ProtocolKind::Http | ProtocolKind::Ws) {
+        crate::env::sync_path_params_from_path(&dto.path, &mut path_params);
+    }
     let query_source = if dto.kind == ProtocolKind::Aisse && !dto.spec.prompt_variables.is_empty() {
         dto.spec.prompt_variables
     } else {
@@ -1588,6 +1596,11 @@ fn yaml_to_endpoint(
         .map(|c| SavedCase {
             id: c.id,
             name: c.name,
+            path_params: c
+                .path
+                .into_iter()
+                .map(|(k, v)| KvParam::simple(k, v))
+                .collect(),
             headers: c
                 .headers
                 .into_iter()
@@ -1628,6 +1641,7 @@ fn yaml_to_endpoint(
         description: dto.description,
         auth: dto.auth,
         headers,
+        path_params,
         query,
         body_type,
         body,
@@ -1675,6 +1689,12 @@ fn endpoint_to_yaml(doc: &EndpointDoc) -> EndpointFileYaml {
         spec.prompt_variables = doc.query.iter().map(kv_to_spec_param).collect();
         spec.body_template = doc.body.clone();
     } else {
+        spec.path = doc
+            .path_params
+            .iter()
+            .filter(|p| !p.key.trim().is_empty())
+            .map(kv_to_spec_param)
+            .collect();
         spec.query = doc.query.iter().map(kv_to_spec_param).collect();
         if !doc.body.is_empty()
             || (doc.kind == ProtocolKind::Http && !matches!(doc.body_type.as_str(), "" | "json"))
@@ -1802,6 +1822,12 @@ fn endpoint_to_yaml(doc: &EndpointDoc) -> EndpointFileYaml {
         .map(|c| CaseYaml {
             id: c.id.clone(),
             name: c.name.clone(),
+            path: c
+                .path_params
+                .iter()
+                .filter(|p| !p.key.trim().is_empty())
+                .map(|p| (p.key.clone(), p.value.clone()))
+                .collect(),
             headers: c
                 .headers
                 .iter()
@@ -1896,6 +1922,12 @@ pub fn save_endpoint_case(
     let case_yaml = CaseYaml {
         id: case.id.clone(),
         name: case.name.clone(),
+        path: case
+            .path_params
+            .iter()
+            .filter(|p| !p.key.trim().is_empty())
+            .map(|p| (p.key.clone(), p.value.clone()))
+            .collect(),
         headers: case
             .headers
             .iter()

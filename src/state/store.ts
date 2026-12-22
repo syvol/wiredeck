@@ -34,6 +34,7 @@ import {
   type WireFrame,
 } from "wiredeck-native";
 import { bodyType, type BodyType } from "../protocols/bodyTypes";
+import { ensurePathParams } from "../protocols/pathParams";
 import { runUserScript } from "../pipeline/scriptRunner";
 import { DEFAULT_SHORTCUTS } from "./shortcuts";
 
@@ -68,6 +69,7 @@ export interface OpenTab {
 export interface SchemaTab {
   id: string;
   schema: SchemaDoc;
+  originalSchema: SchemaDoc;
   hasDraft: boolean;
   saving: boolean;
   error: string;
@@ -661,7 +663,13 @@ function applyLoadedProject(owner: Workspace, p: ProjectData) {
       for (const t of tabs) {
         if (isSchemaTab(t)) {
           const saved = p.schemas?.find((schema) => schema.relPath === t.schema.relPath);
-          next.push(saved && !t.hasDraft ? { ...t, schema: saved } : t);
+          next.push(
+            saved
+              ? !t.hasDraft
+                ? { ...t, schema: deepClone(saved), originalSchema: deepClone(saved) }
+                : { ...t, originalSchema: deepClone(saved) }
+              : t,
+          );
           continue;
         }
         if (isProjectSettingsTab(t)) {
@@ -689,6 +697,9 @@ function applyLoadedProject(owner: Workspace, p: ProjectData) {
           ep = chosen ? applyCaseToEndpoint(fresh, chosen) : deepClone(fresh);
         } else if (fresh?.bodySchemaRef && fresh.bodySchemaRef === ep.bodySchemaRef) {
           ep = { ...ep, bodySchemaJson: fresh.bodySchemaJson };
+        }
+        if ((ep.kind ?? "http") === "http" || ep.kind === "ws") {
+          ep = { ...ep, pathParams: ensurePathParams(ep.path ?? "", ep.pathParams) };
         }
         next.push({
           ...t,
@@ -908,6 +919,10 @@ export function openEndpointTab(ep: EndpointDoc, caseId = "", owner = current())
     }
   }
 
+  if ((effective.kind ?? "http") === "http" || effective.kind === "ws") {
+    effective.pathParams = ensurePathParams(effective.path ?? "", effective.pathParams);
+  }
+
   const rawMode = globalSettings().defaultWorkbenchMode;
   const initialMode: WorkbenchMode =
     rawMode === "split" || rawMode === "debug" || rawMode === "doc" ? rawMode : "blended";
@@ -980,11 +995,15 @@ export function createScratchpadTab(kind: ProtocolKind = "http", initialDoc?: En
                 ? "{\n  \n}"
                 : "",
         headers: [],
+        pathParams: [],
         query: [],
         aiAdapter: "openai-chat",
         mcpTransportType: "streamable_http",
         grpcSchemaMode: "proto_file",
       };
+  if ((ep.kind ?? "http") === "http" || ep.kind === "ws") {
+    ep.pathParams = ensurePathParams(ep.path ?? "", ep.pathParams);
+  }
 
   const tab: OpenTab = {
     id,
@@ -1147,7 +1166,16 @@ function applyCaseToEndpoint(base: EndpointDoc, chosen: SavedCase): EndpointDoc 
   if (chosen.bodyType || chosen.body) {
     next.body = chosen.body ?? "";
   }
-  // Merge case overrides into headers & query preserving spec docs
+  // Merge case overrides into pathParams, headers & query preserving spec docs
+  for (const cp of chosen.pathParams ?? []) {
+    const existing = (next.pathParams ?? []).find((p) => p.key === cp.key);
+    if (existing) {
+      existing.value = cp.value;
+      existing.enabled = true;
+    } else {
+      next.pathParams = [...(next.pathParams ?? []), { ...cp, enabled: true, required: true }];
+    }
+  }
   for (const ch of chosen.headers ?? []) {
     const existing = (next.headers ?? []).find((h) => h.key === ch.key);
     if (existing) {
@@ -1167,6 +1195,11 @@ function applyCaseToEndpoint(base: EndpointDoc, chosen: SavedCase): EndpointDoc 
     }
   }
   for (const [k, v] of Object.entries(chosen.variables ?? {})) {
+    const existingPath = (next.pathParams ?? []).find((p) => p.key === k);
+    if (existingPath) {
+      existingPath.value = v;
+      existingPath.enabled = true;
+    }
     const existing = (next.query ?? []).find((q) => q.key === k);
     if (existing) {
       existing.value = v;
@@ -1207,6 +1240,9 @@ export function selectTabCase(tabId: string, caseId: string) {
           // ignore
         }
       }
+      if ((nextEp.kind ?? "http") === "http" || nextEp.kind === "ws") {
+        nextEp.pathParams = ensurePathParams(nextEp.path ?? "", nextEp.pathParams);
+      }
       return {
         ...t,
         activeCaseId: caseId,
@@ -1245,6 +1281,7 @@ export function updateTabDraft(
             method: nextEp.method,
             service: nextEp.service,
             path: nextEp.path,
+            pathParams: nextEp.pathParams,
             headers: nextEp.headers,
             query: nextEp.query,
             bodyType: nextEp.bodyType,
@@ -1321,6 +1358,7 @@ export async function saveCurrentCase(tabId: string, customName?: string) {
   const savedCase: SavedCase = {
     id: caseId,
     name: caseName,
+    pathParams: (ep.pathParams ?? []).filter((p) => p.enabled && (p.key ?? "").trim()),
     headers: (ep.headers ?? []).filter((h) => h.enabled && (h.key ?? "").trim()),
     query: (ep.query ?? []).filter((q) => q.enabled && (q.key ?? "").trim()),
     body: ep.body ?? "",
@@ -1587,29 +1625,53 @@ export async function createEndpointInProject(name: string, kind: ProtocolKind, 
 
 let newSchemaSeq = 0;
 
+export function isSameSchemaDoc(a: SchemaDoc, b: SchemaDoc): boolean {
+  return (
+    (a.name ?? "") === (b.name ?? "") &&
+    (a.description ?? "") === (b.description ?? "") &&
+    (a.schemaJson ?? "") === (b.schemaJson ?? "")
+  );
+}
+
+export function canDiscardSchemaEdits(tab: SchemaTab): boolean {
+  if (tab.saving) return false;
+  if (!isSameSchemaDoc(tab.schema, tab.originalSchema)) return true;
+  return Boolean(tab.originalSchema.relPath || tab.schema.relPath) && tab.hasDraft;
+}
+
 export function openSchemaTab(schema?: SchemaDoc) {
   const p = project();
   if (!p) return openProjectHub();
   const models = workbenchTabs().filter(isSchemaTab);
   if (schema?.relPath) {
-    const existing = models.find((t) => t.schema.relPath === schema.relPath);
+    const existing = models.find(
+      (t) => t.schema.relPath === schema.relPath || t.originalSchema.relPath === schema.relPath,
+    );
     if (existing) return activateTab(existing.id);
   }
   const names = new Set([...(p.schemas ?? []), ...models.map((t) => t.schema)].map((s) => s.name));
   let number = (p.schemas?.length ?? 0) + 1;
   while (names.has(`Model${number}`)) number++;
+  const initialSchema: SchemaDoc = schema
+    ? deepClone(schema)
+    : {
+        relPath: "",
+        name: `Model${number}`,
+        description: "",
+        schemaJson: JSON.stringify(
+          {
+            type: "object",
+            required: ["id"],
+            properties: { id: { type: "string", description: "唯一标识" } },
+          },
+          null,
+          2,
+        ),
+      };
   const tab: SchemaTab = {
     id: schema?.relPath ? `schema:${schema.relPath}` : `new-schema:${++newSchemaSeq}`,
-    schema: schema ?? {
-      relPath: "",
-      name: `Model${number}`,
-      description: "",
-      schemaJson: JSON.stringify({
-        type: "object",
-        required: ["id"],
-        properties: { id: { type: "string", description: "唯一标识" } },
-      }, null, 2),
-    },
+    schema: deepClone(initialSchema),
+    originalSchema: deepClone(initialSchema),
     hasDraft: !schema,
     saving: false,
     error: "",
@@ -1621,11 +1683,45 @@ export function openSchemaTab(schema?: SchemaDoc) {
 }
 
 export function editSchemaTab(id: string, patch: Partial<SchemaDoc>) {
-  workbenchTabs.update((tabs) => tabs.map((t) =>
-    isSchemaTab(t) && t.id === id
-      ? { ...t, schema: { ...t.schema, ...patch }, hasDraft: true, error: "" }
-      : t,
-  ));
+  workbenchTabs.update((tabs) =>
+    tabs.map((t) => {
+      if (!isSchemaTab(t) || t.id !== id) return t;
+      const nextSchema = { ...t.schema, ...patch };
+      const isPersisted = Boolean(t.originalSchema.relPath || nextSchema.relPath);
+      const hasDraft = isPersisted ? !isSameSchemaDoc(nextSchema, t.originalSchema) : true;
+      return { ...t, schema: nextSchema, hasDraft, error: "" };
+    }),
+  );
+}
+
+export function resetSchemaTabDraft(id: string) {
+  const owner = current();
+  const tab = owner.openTabs().find((t): t is SchemaTab => isSchemaTab(t) && t.id === id);
+  if (!tab || tab.saving) return;
+  const relPath = tab.originalSchema.relPath || tab.schema.relPath || "";
+  const diskSaved = relPath
+    ? owner.project()?.schemas?.find((s) => s.relPath === relPath)
+    : undefined;
+  const base = deepClone(diskSaved ?? tab.originalSchema);
+  const isPersisted = Boolean(base.relPath);
+  owner.openTabs.update((tabs) =>
+    tabs.map((t) =>
+      isSchemaTab(t) && t.id === id
+        ? {
+            ...t,
+            schema: deepClone(base),
+            originalSchema: deepClone(base),
+            hasDraft: !isPersisted,
+            error: "",
+          }
+        : t,
+    ),
+  );
+  notify(
+    isPersisted ? "已放弃修改，恢复到原始模型定义" : "已恢复到初始模型模板",
+    "info",
+    owner,
+  );
 }
 
 export function saveActiveTab() {
@@ -1665,9 +1761,22 @@ export async function saveSchemaTab(id: string) {
     if (!saved) throw new Error("未能重新加载模型文件");
     batch(() => {
       // Keep any keystrokes entered while the filesystem write was in flight.
-      patchTab((t) => t.schema === tab.schema
-        ? { ...t, saving: false, schema: saved, hasDraft: false }
-        : { ...t, saving: false, schema: { ...t.schema, relPath: saved.relPath } });
+      patchTab((t) =>
+        t.schema === tab.schema
+          ? {
+              ...t,
+              saving: false,
+              schema: deepClone(saved),
+              originalSchema: deepClone(saved),
+              hasDraft: false,
+            }
+          : {
+              ...t,
+              saving: false,
+              schema: { ...t.schema, relPath: saved.relPath },
+              originalSchema: deepClone(saved),
+            },
+      );
       applyLoadedProject(owner, updated);
     });
     notify(`已保存数据模型 ${name}`, "success", owner);

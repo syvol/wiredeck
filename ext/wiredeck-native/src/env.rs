@@ -2,7 +2,7 @@
 //! and template interpolation (`{{var}}` + dynamic `{{$...}}` functions).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -375,8 +375,201 @@ fn merge_layered_query(layers: &[&[KvParam]]) -> Vec<KvParam> {
         .collect()
 }
 
+/// Extracts deduplicated REST path parameter keys from `{name}` (single braces, ignoring `{{var}}`)
+/// and segment-leading `:name` placeholders (ignoring `scheme://host:port` and `:verb` suffixes).
+pub fn extract_path_param_keys(raw_path: &str) -> Vec<String> {
+    let before_qf = raw_path.split(['?', '#']).next().unwrap_or(raw_path).trim();
+    let route_path = match before_qf.find("://") {
+        Some(scheme_end)
+            if scheme_end > 0
+                && before_qf[..scheme_end]
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) =>
+        {
+            let after_scheme = &before_qf[scheme_end + 3..];
+            match after_scheme.find('/') {
+                Some(slash) => &after_scheme[slash..],
+                None => "",
+            }
+        }
+        _ => before_qf,
+    };
+
+    let mut out: Vec<String> = Vec::new();
+    for seg in route_path.split('/') {
+        let bytes = seg.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'{' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                    if let Some(rel_end) = seg[i + 2..].find("}}") {
+                        i = i + 2 + rel_end + 2;
+                        continue;
+                    }
+                    break;
+                }
+                if let Some(rel_end) = seg[i + 1..].find('}') {
+                    let inner = seg[i + 1..i + 1 + rel_end].trim();
+                    if !inner.is_empty()
+                        && !inner
+                            .chars()
+                            .any(|c| c.is_whitespace() || matches!(c, '{' | '}' | '/'))
+                        && !out.iter().any(|k| k == inner)
+                    {
+                        out.push(inner.to_owned());
+                    }
+                    i = i + 1 + rel_end + 1;
+                    continue;
+                }
+                break;
+            }
+            i += 1;
+        }
+        if let Some(colon_name) = seg.strip_prefix(':') {
+            let mut chars = colon_name.chars();
+            let valid = chars
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+            if valid && !out.iter().any(|k| k == colon_name) {
+                out.push(colon_name.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// Ensures every `{name}` / `:name` placeholder in `raw_path` has a corresponding enabled entry in `params`.
+pub fn sync_path_params_from_path(raw_path: &str, params: &mut Vec<KvParam>) {
+    for key in extract_path_param_keys(raw_path) {
+        if !params.iter().any(|p| p.key.trim() == key) {
+            params.push(KvParam {
+                key,
+                value: String::new(),
+                enabled: true,
+                param_type: "string".to_owned(),
+                required: true,
+                ..KvParam::default()
+            });
+        }
+    }
+}
+
+/// Substitutes enabled, non-empty path parameters into `{key}` and segment-leading `:key` placeholders
+/// in the route portion of `url_or_path` (preserving `scheme://host:port`, `{{var}}`, and `?query`).
+pub fn substitute_path_params(
+    url_or_path: &str,
+    path_params: &[KvParam],
+    vars: &BTreeMap<String, String>,
+) -> String {
+    const PATH_SEGMENT_ENCODE_SET: &percent_encoding::AsciiSet =
+        &percent_encoding::NON_ALPHANUMERIC
+            .remove(b'-')
+            .remove(b'_')
+            .remove(b'.')
+            .remove(b'~');
+
+    let mut map: HashMap<&str, String> = HashMap::new();
+    for p in path_params {
+        let key = p.key.trim();
+        if !p.enabled || key.is_empty() {
+            continue;
+        }
+        let resolved = interpolate(&p.value, vars);
+        if resolved.is_empty() {
+            continue;
+        }
+        let encoded =
+            percent_encoding::utf8_percent_encode(&resolved, PATH_SEGMENT_ENCODE_SET).to_string();
+        map.insert(key, encoded);
+    }
+    if map.is_empty() {
+        return url_or_path.to_owned();
+    }
+
+    let (before_qf, qf_suffix) = match url_or_path.find(['?', '#']) {
+        Some(idx) => (&url_or_path[..idx], &url_or_path[idx..]),
+        None => (url_or_path, ""),
+    };
+    let (authority_prefix, route_path) = match before_qf.find("://") {
+        Some(scheme_end)
+            if scheme_end > 0
+                && before_qf[..scheme_end]
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) =>
+        {
+            let after_scheme = &before_qf[scheme_end + 3..];
+            match after_scheme.find('/') {
+                Some(slash) => {
+                    let split_at = scheme_end + 3 + slash;
+                    (&before_qf[..split_at], &before_qf[split_at..])
+                }
+                None => (before_qf, ""),
+            }
+        }
+        _ => ("", before_qf),
+    };
+    if route_path.is_empty() {
+        return url_or_path.to_owned();
+    }
+
+    let substituted_route: String = route_path
+        .split('/')
+        .map(|seg| {
+            if let Some(colon_name) = seg.strip_prefix(':') {
+                if let Some(encoded) = map.get(colon_name) {
+                    return encoded.clone();
+                }
+            }
+            if !seg.contains('{') {
+                return seg.to_owned();
+            }
+            let mut out = String::with_capacity(seg.len());
+            let mut i = 0;
+            while i < seg.len() {
+                match seg[i..].find('{') {
+                    None => {
+                        out.push_str(&seg[i..]);
+                        break;
+                    }
+                    Some(rel) => {
+                        let brace = i + rel;
+                        out.push_str(&seg[i..brace]);
+                        if seg[brace..].starts_with("{{") {
+                            if let Some(rel_end) = seg[brace + 2..].find("}}") {
+                                let end = brace + 2 + rel_end + 2;
+                                out.push_str(&seg[brace..end]);
+                                i = end;
+                            } else {
+                                out.push_str(&seg[brace..]);
+                                break;
+                            }
+                        } else if let Some(rel_close) = seg[brace + 1..].find('}') {
+                            let close = brace + 1 + rel_close;
+                            let key = seg[brace + 1..close].trim();
+                            if let Some(encoded) = map.get(key) {
+                                out.push_str(encoded);
+                            } else {
+                                out.push_str(&seg[brace..=close]);
+                            }
+                            i = close + 1;
+                        } else {
+                            out.push_str(&seg[brace..]);
+                            break;
+                        }
+                    }
+                }
+            }
+            out
+        })
+        .collect::<Vec<String>>()
+        .join("/");
+
+    format!("{authority_prefix}{substituted_route}{qf_suffix}")
+}
+
 /// Resolves the full target URL (combining active environment's service base URL,
-/// stacked folder `path_prefix`, interpolated path, and 3-tier inherited query parameters).
+/// stacked folder `path_prefix`, interpolated path, substituted path parameters, and 3-tier inherited query parameters).
 pub fn resolve_endpoint_url(
     endpoint: &EndpointDoc,
     project: &ProjectData,
@@ -418,6 +611,17 @@ pub fn resolve_endpoint_url(
             Some(q) if !q.is_empty() => format!("{joined}?{q}"),
             _ => joined,
         }
+    };
+
+    let base = if matches!(
+        endpoint.kind,
+        crate::model::ProtocolKind::Http
+            | crate::model::ProtocolKind::Ws
+            | crate::model::ProtocolKind::Aisse
+    ) {
+        substitute_path_params(&base, &endpoint.path_params, vars)
+    } else {
+        base
     };
 
     // Append enabled 3-tier inherited query parameters for HTTP / WS endpoints.
