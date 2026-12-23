@@ -616,6 +616,60 @@ test("switches projects without resetting drafts and closes only the selected pr
   expect(app.shows("home-page")).toBe(true);
 });
 
+test("isolates cached project trees, filters and revealed secrets across switches and eviction", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1360, height: 860 });
+  await app.waitFor("project-tab-0");
+  await app.press("project-switcher");
+  const root = app.texts().find((line) => line.endsWith("demo-project"));
+  if (!root) throw new Error("Expected the demo workspace");
+  await app.keyboard.press("Escape");
+  const openFolder = async (path: string) => {
+    await app.press("project-hub-btn");
+    await app.type("open-project-path-input", `${root}/${path}`);
+    await app.press("open-project-submit-btn");
+    await app.waitUntil(() => !app.shows("project-hub-dialog"));
+  };
+
+  const order = "id:tree-item-ep:collections/order/create_order.http.yaml";
+  await app.type("sidebar-filter-input", "创建主订单");
+  expect(app.count(order)).toBe(1);
+  await app.press("env-manager-btn");
+  await app.press("env-tab-secrets");
+  await app.press("secrets-reveal-all-btn");
+  expect(app.texts()).toContain("隐藏全部原值");
+  await app.press("env-close-btn");
+
+  // Open existing subdirectories as empty projects without editing any files.
+  await openFolder("collections/order");
+  expect(app.shows(order)).toBe(false);
+  expect(app.value("sidebar-filter-input")).toBe("");
+  await app.type("sidebar-filter-input", "other-project");
+  await app.press("env-manager-btn");
+  await app.press("env-tab-secrets");
+  expect(app.shows("secret-value-input-0")).toBe(false);
+  await app.press("env-close-btn");
+
+  await app.press("project-tab-0");
+  expect(app.value("sidebar-filter-input")).toBe("创建主订单");
+  expect(app.count(order)).toBe(1);
+  await app.press("env-manager-btn");
+  await app.press("env-tab-secrets");
+  expect(app.shows("secret-value-input-0")).toBe(true);
+  expect(app.texts()).toContain("显示全部原值");
+  await app.press("env-close-btn");
+  await app.press("project-tab-1");
+  expect(app.value("sidebar-filter-input")).toBe("other-project");
+
+  await openFolder("schemas");
+  await openFolder("environments");
+  await app.press("project-tab-0");
+  expect(app.value("sidebar-filter-input")).toBe("创建主订单");
+  expect(app.count(order)).toBe(1);
+  await app.press("sidebar-filter-clear-btn");
+  await app.press("id:tree-item-ep:collections/order/order_events.ws.yaml");
+  expect(app.shows("ws-connect-btn")).toBe(true);
+});
+
 test("renders the Home dashboard with quick protocols, scratchpads, and project lifecycle", async () => {
   const app = await open("./App.tsx", {
     platform: "macos",

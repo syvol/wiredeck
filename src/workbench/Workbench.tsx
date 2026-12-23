@@ -39,6 +39,7 @@ import {
   isSchemaTab,
   openSpecSyncPreview,
   workbenchTabs,
+  workspaceKey,
   type WorkbenchTab,
   type OpenTab,
   project,
@@ -397,6 +398,16 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
 }
 
 function WorkbenchPane(props: { tab: () => WorkbenchTab }) {
+  // Paths can match across projects. Keep the tab strip and split layout,
+  // but give each workspace fresh native inputs, undo history and editors.
+  return (
+    <Each of={[workspaceKey()]} key={(key) => key}>
+      {() => <WorkspaceEditor tab={props.tab} />}
+    </Each>
+  );
+}
+
+function WorkspaceEditor(props: { tab: () => WorkbenchTab }) {
   const request = () => {
     const tab = props.tab();
     return isRequest(tab) ? tab : null;

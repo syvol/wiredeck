@@ -259,8 +259,16 @@ function scoped<T>(pick: (workspace: Workspace) => Signal<T>): Signal<T> {
 export const project = scoped((w) => w.project);
 export const activeEnvId = scoped((w) => w.activeEnvId);
 
-// Preserve runner input and the expanded tree when the sidebar remounts.
-export const sidebarState = () => current().sidebar;
+// The sidebar outlives a project switch. Resolve its inputs at read/write time.
+export const sidebarState = {
+  schemaFilter: scoped((w) => w.sidebar.schemaFilter),
+  historyFilter: scoped((w) => w.sidebar.historyFilter),
+  runnerFolder: scoped((w) => w.sidebar.runnerFolder),
+  runnerConcurrency: scoped((w) => w.sidebar.runnerConcurrency),
+  runnerIncludeCases: scoped((w) => w.sidebar.runnerIncludeCases),
+  runnerDatasetText: scoped((w) => w.sidebar.runnerDatasetText),
+  showDatasetInput: scoped((w) => w.sidebar.showDatasetInput),
+};
 export const sidebarSection = scoped((w) => w.sidebarSection);
 export const sidebarFilter = scoped((w) => w.sidebarFilter);
 export const workbenchTabs = scoped((w) => w.openTabs);
@@ -375,9 +383,24 @@ export const closingProject = computed(() => closingWorkspace()?.project());
 // Derived Selectors
 // ---------------------------------------------------------------------------
 
-export const activeWorkbenchTab = computed(() =>
-  workbenchTabs().find((tab) => tab.id === activeTabId()) ?? workbenchTabs()[0] ?? null,
-);
+function selectedTab(owner: Workspace) {
+  const id = owner.activeTabId();
+  return owner.openTabs().find((tab) => tab.id === id) ?? owner.openTabs()[0] ?? null;
+}
+
+export const activeWorkbenchTab = computed(() => selectedTab(current()));
+
+// A retained collection tree must only subscribe to the workspace it belongs to.
+export function collectionTreeSource() {
+  const owner = current();
+  return {
+    key: owner.key,
+    project: owner.project,
+    filter: owner.sidebarFilter,
+    expanded: owner.sidebar.userExpandedIds,
+    selectedTab: () => selectedTab(owner),
+  };
+}
 
 // Request-only commands must never fall back to the first endpoint when a model is active.
 export const activeTab = computed(() => {

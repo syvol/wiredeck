@@ -1,4 +1,4 @@
-import { colorScheme, computed, Scroll, signal, Text, token, View } from "nsh";
+import { colorScheme, computed, linkedSignal, Scroll, Text, token, View } from "nsh";
 import { Button, Popover, Tooltip } from "nsh/base";
 import { tr } from "../i18n";
 import {
@@ -7,6 +7,7 @@ import {
   envModalOpen,
   project,
   switchEnvironment,
+  workspaceKey,
 } from "../state/store";
 import { TitleIcon } from "./TitleIcon";
 
@@ -23,7 +24,10 @@ export function StatusDot(props: { color?: string }) {
 }
 
 export function EnvironmentSwitcher() {
-  const open = signal(false);
+  const open = linkedSignal<boolean>(() => {
+    workspaceKey();
+    return false;
+  });
   const label = computed(() => activeEnvironment()?.name || activeEnvId() || tr("无环境", "No Env"));
   const manage = () => {
     open.set(false);

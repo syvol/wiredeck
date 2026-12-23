@@ -1,7 +1,7 @@
 //! Left Activity Bar + Multi-Protocol Asset Explorer (`<Tree>`),
 //! Shared Schemas (`schemas/*.schema.yaml`), Collection Runner (M7), and SQLite History (M8).
 
-import { Clipboard, colorScheme, computed, List, Scroll, signal, Text, token, View } from "nsh";
+import { Clipboard, colorScheme, computed, linkedSignal, List, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Checkbox, Input, Popover, Tooltip, Tree, type TreeEntry, type TreeItem } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { InteropApi, type EndpointDoc, type ProtocolKind } from "wiredeck-native";
@@ -16,6 +16,7 @@ import {
   activeWorkbenchTab,
   archiveModalTabId,
   clearProjectHistory,
+  collectionTreeSource,
   createScratchpadTab,
   deleteEndpointFromProject,
   requestFolderDeletion,
@@ -29,6 +30,7 @@ import {
   openFolderSettingsTab,
   openImportModal,
   openNewFolderModal,
+  openProjects,
   openProjectSettingsTab,
   openResponseDiffWithHistory,
   project,
@@ -42,6 +44,7 @@ import {
   sidebarFilter,
   sidebarSection,
   sidebarState,
+  workspaceKey,
   type SidebarSection,
 } from "../state/store";
 
@@ -112,7 +115,6 @@ export function AppSidebar() {
     return tab && "schema" in tab ? tab.schema.relPath : undefined;
   });
   const {
-    userExpandedIds,
     schemaFilter,
     runnerFolder,
     runnerConcurrency,
@@ -120,7 +122,7 @@ export function AppSidebar() {
     runnerDatasetText,
     showDatasetInput,
     historyFilter,
-  } = sidebarState();
+  } = sidebarState;
   const filteredSchemas = computed(() => {
     const q = schemaFilter().trim().toLowerCase();
     const list = project()?.schemas ?? [];
@@ -149,105 +151,10 @@ export function AppSidebar() {
     );
   });
 
-  // Build hierarchical `<Tree>` items: Nested Folders -> Endpoints -> Saved Cases
-  const treeModel = computed(() => {
-    const p = project();
-    const filter = sidebarFilter().trim().toLowerCase();
-    const endpoints = p?.endpoints ?? [];
-    const folders = p?.folders ?? [];
-
-    const metaMap = new Map<
-      string,
-      {
-        type: "folder" | "endpoint" | "case";
-        folderPath?: string;
-        endpoint?: EndpointDoc;
-        caseId?: string;
-        badge?: { label: string; color: string };
-      }
-    >();
-
-    const matching = filter ? endpoints.filter((ep) =>
-      [ep.name, ep.path, ep.kind, ep.method, ep.folderPath].join(" ").toLowerCase().includes(filter),
-    ) : endpoints;
-    const { root } = buildFolderTree(folders, matching);
-
-    const buildEndpointNode = (ep: EndpointDoc): TreeItem => {
-      const eid = `ep:${ep.relPath}`;
-      metaMap.set(eid, {
-        type: "endpoint",
-        endpoint: ep,
-        badge: protocolBadgeStyle(ep.kind, ep.method),
-      });
-      const cases = ep.cases ?? [];
-      const children: TreeItem[] = cases.map((c) => {
-        const cid = `case:${ep.relPath}::${c.id}`;
-        metaMap.set(cid, {
-          type: "case",
-          endpoint: ep,
-          caseId: c.id ?? "",
-        });
-        return {
-          id: cid,
-          label: c.name ?? c.id ?? "Case",
-        };
-      });
-      return {
-        id: eid,
-        label: ep.name ?? ep.relPath ?? "Endpoint",
-        children: children.length > 0 ? children : undefined,
-      };
-    };
-
-    const children = (node: FolderNode): TreeItem[] => {
-      const items: TreeItem[] = [];
-      for (const folder of node.children) {
-        if (filter && !folder.endpointPaths.length) continue;
-        const id = `folder:${folder.path}`;
-        metaMap.set(id, { type: "folder", folderPath: folder.path });
-        items.push({ id, label: folder.name, expandable: true, children: children(folder) });
-      }
-      return items.concat(node.endpoints.map(buildEndpointNode));
-    };
-    const items = children(root);
-    return { items, metaMap };
+  const createMenuOpen = linkedSignal<boolean>(() => {
+    workspaceKey();
+    return false;
   });
-
-  const defaultExpandedIds = computed<string[]>(() => {
-    const ids: string[] = [];
-    const walk = (nodes: TreeItem[]) => {
-      for (const node of nodes) {
-        if (node.id.startsWith("folder:")) {
-          ids.push(node.id);
-        }
-        if (node.children) walk(node.children);
-      }
-    };
-    walk(treeModel().items);
-    return ids;
-  });
-
-  const selectedTreeId = computed<string | null>(() => {
-    const tab = activeWorkbenchTab();
-    if (!tab) return null;
-    if (isFolderSettingsTab(tab)) return `folder:${tab.folderPath}`;
-    if ("endpoint" in tab && tab.relPath) return `ep:${tab.relPath}`;
-    return null;
-  });
-
-  const handleTreeSelect = (id: string, openFolders = false) => {
-    const meta = treeModel().metaMap.get(id);
-    if (!meta) return;
-    if (meta.type === "endpoint" && meta.endpoint) {
-      openEndpointTab(meta.endpoint);
-    } else if (meta.type === "case" && meta.endpoint) {
-      openEndpointTab(meta.endpoint, meta.caseId ?? "");
-    } else if (openFolders && meta.type === "folder" && meta.folderPath) {
-      openFolderSettingsTab(meta.folderPath);
-    }
-  };
-
-  const createMenuOpen = signal(false);
 
   const navItems: { id: SidebarSection; icon: TitleIconName; zh: string; en: string }[] = [
     { id: "collections", icon: "folder", zh: "接口", en: "APIs" },
@@ -464,179 +371,7 @@ export function AppSidebar() {
                 </View>
               }
             >
-              <Tree
-              class="flex-1"
-              listClass="p-1.5 gap-0.5"
-              items={treeModel().items}
-              expanded={userExpandedIds() ?? defaultExpandedIds()}
-              onExpandedChange={(e) => userExpandedIds.set(e.expanded)}
-              selected={selectedTreeId()}
-              onSelectedChange={(e) => handleTreeSelect(e.selected, false)}
-              onAction={(e) => handleTreeSelect(e.id, true)}
-              itemClass="rounded-md px-1.5 py-1.5 hover:bg-accent selected:bg-primary/10"
-              renderItem={(entry: TreeEntry) => {
-                const meta = treeModel().metaMap.get(entry.id);
-                return (
-                  <View
-                    testID={`tree-item-${entry.id}`}
-                    style={{ paddingLeft: entry.depth * 12 }}
-                    class="flex-row items-center gap-1.5 w-full min-w-0"
-                    onContextMenu={(ev) => {
-                      if (!meta) return;
-                      if (meta.type === "folder" && meta.folderPath) {
-                        const fp = meta.folderPath;
-                        const canSub = fp === "collections" || fp.startsWith("collections/");
-                        const canDel = fp.startsWith("collections/");
-                        Menu.popup(
-                          [
-                            {
-                              label: tr("目录设置", "Folder Settings"),
-                              onSelect: () => openFolderSettingsTab(fp),
-                            },
-                            { type: "separator" },
-                            {
-                              label: tr("在此目录新建接口...", "New Endpoint Here..."),
-                              onSelect: () => {
-                                newEndpointDefaultFolder.set(fp);
-                                newEndpointModalOpen.set(true);
-                              },
-                            },
-                            ...(canSub
-                              ? [
-                                  {
-                                    label: tr("新建子目录...", "New Subfolder..."),
-                                    onSelect: () => openNewFolderModal(fp),
-                                  },
-                                ]
-                              : []),
-                            {
-                              label: tr("导入到此目录...", "Import into Folder..."),
-                              onSelect: () =>
-                                openImportModal(
-                                  fp,
-                                  fp === "mcp" || fp.startsWith("mcp/") ? "mcp" : "curl",
-                                ),
-                            },
-                            {
-                              label: tr("▶ 运行此目录集合测试", "▶ Run Folder Collection"),
-                              onSelect: () => {
-                                sidebarSection.set("runner");
-                                runnerFolder.set(fp);
-                                void runCollectionAdvancedSuite({
-                                  folderFilter: fp,
-                                  concurrency: runnerConcurrency(),
-                                  datasetText: runnerDatasetText(),
-                                  runSavedCases: runnerIncludeCases(),
-                                });
-                              },
-                            },
-                            ...(canDel
-                              ? [
-                                  { type: "separator" as const },
-                                  {
-                                    label: tr("删除此目录", "Delete Folder"),
-                                    onSelect: () => requestFolderDeletion([fp]),
-                                  },
-                                ]
-                              : []),
-                          ],
-                          ev.pagePosition,
-                        );
-                      } else if (meta.type === "endpoint" && meta.endpoint) {
-                        const ep = meta.endpoint;
-                        Menu.popup(
-                          [
-                            {
-                              label: tr("打开接口工作台", "Open Endpoint"),
-                              onSelect: () => openEndpointTab(ep),
-                            },
-                            {
-                              label: tr("复制 cURL / grpcurl 命令", "Copy cURL / grpcurl"),
-                              onSelect: async () => {
-                                const code = InteropApi.generateCode(
-                                  project()?.rootPath ?? "",
-                                  activeEnvId(),
-                                  ep,
-                                  ep.kind === "grpc" ? "grpcurl" : "curl",
-                                );
-                                await Clipboard.writeText(code);
-                                notify(
-                                  tr(`已复制 ${ep.name} 的调用命令`, `Copied command for ${ep.name}`),
-                                  "success",
-                                );
-                              },
-                            },
-                            { type: "separator" },
-                            {
-                              label: tr("删除此接口", "Delete Endpoint"),
-                              onSelect: () => {
-                                if (ep.relPath) void deleteEndpointFromProject(ep.relPath);
-                              },
-                            },
-                          ],
-                          ev.pagePosition,
-                        );
-                      } else if (meta.type === "case" && meta.endpoint) {
-                        const ep = meta.endpoint;
-                        const cid = meta.caseId ?? "";
-                        Menu.popup(
-                          [
-                            {
-                              label: tr("打开此调试用例", "Open Saved Case"),
-                              onSelect: () => openEndpointTab(ep, cid),
-                            },
-                          ],
-                          ev.pagePosition,
-                        );
-                      }
-                    }}
-                  >
-                    <If
-                      when={entry.folder}
-                      else={
-                        <If when={meta?.type === "endpoint"}>
-                          <View class="w-3 shrink-0" />
-                        </If>
-                      }
-                    >
-                      <TitleIcon
-                        name={(userExpandedIds() ?? defaultExpandedIds()).includes(entry.id) ? "chevron" : "chevronRight"}
-                        size={12}
-                      />
-                    </If>
-                    <If when={meta?.type === "endpoint" && Boolean(meta.badge)}>
-                      <ProtocolBadge label={meta?.badge?.label ?? ""} color={meta?.badge?.color ?? "#3b82f6"} />
-                    </If>
-                    <If when={meta?.type === "case"}>
-                      <Text class="text-[10px] text-muted-foreground shrink-0">↳</Text>
-                    </If>
-                    <Text
-                      class={
-                        meta?.type === "folder"
-                          ? "text-xs font-semibold text-foreground flex-1 min-w-0 line-clamp-1"
-                          : meta?.type === "case"
-                            ? "text-[11px] text-muted-foreground flex-1 min-w-0 line-clamp-1"
-                            : "text-xs text-foreground flex-1 min-w-0 line-clamp-1"
-                      }
-                    >
-                      {entry.label}
-                    </Text>
-                    <If when={meta?.type === "folder" && Boolean(meta.folderPath)}>
-                      <Button
-                        testID={`folder-settings-btn-${meta?.folderPath}`}
-                        accessibilityLabel={tr(`目录设置 ${entry.label}`, `Folder settings ${entry.label}`)}
-                        onPress={() => {
-                          if (meta?.folderPath) openFolderSettingsTab(meta.folderPath);
-                        }}
-                        class="size-5 rounded hover:bg-primary/15 items-center justify-center shrink-0"
-                      >
-                        <TitleIcon name="sliders" size={12} />
-                      </Button>
-                    </If>
-                  </View>
-                );
-              }}
-            />
+              <CollectionTrees />
             </If>
           </View>
         </If>
@@ -994,6 +729,308 @@ export function AppSidebar() {
           </View>
         </If>
       </View>
+    </View>
+  );
+}
+
+type TreeSource = ReturnType<typeof collectionTreeSource>;
+
+// Bound the native row cache independently of how many projects are open.
+const TREE_CACHE_SIZE = 3;
+
+function CollectionTrees() {
+  const recent = computed<TreeSource[]>((previous = []) => {
+    const current = collectionTreeSource();
+    const open = openProjects();
+    const others = previous.filter((tree) =>
+      tree.key !== current.key && open.some((p) => p.rootPath === tree.key)
+    );
+    return [current, ...others.slice(0, TREE_CACHE_SIZE - 1)];
+  });
+  // Updating recency should not reorder native views.
+  const mounted = computed(() => recent().slice().sort((a, b) => a.key.localeCompare(b.key)));
+  return (
+    <View class="flex-1 min-h-0 overflow-hidden">
+      <Each of={mounted()} key={(tree) => tree.key}>
+        {(tree) => <CollectionTree source={tree()} />}
+      </Each>
+    </View>
+  );
+}
+
+function CollectionTree(props: { source: TreeSource }) {
+  const source = props.source;
+  const active = () => workspaceKey() === source.key;
+  const { runnerFolder, runnerConcurrency, runnerDatasetText, runnerIncludeCases } = sidebarState;
+
+  // Build hierarchical `<Tree>` items: Nested Folders -> Endpoints -> Saved Cases
+  const treeModel = computed(() => {
+    const p = source.project();
+    const filter = source.filter().trim().toLowerCase();
+    const endpoints = p?.endpoints ?? [];
+    const folders = p?.folders ?? [];
+
+    const metaMap = new Map<
+      string,
+      {
+        type: "folder" | "endpoint" | "case";
+        folderPath?: string;
+        endpoint?: EndpointDoc;
+        caseId?: string;
+        badge?: { label: string; color: string };
+      }
+    >();
+
+    const matching = filter ? endpoints.filter((ep) =>
+      [ep.name, ep.path, ep.kind, ep.method, ep.folderPath].join(" ").toLowerCase().includes(filter),
+    ) : endpoints;
+    const { root } = buildFolderTree(folders, matching);
+
+    const buildEndpointNode = (ep: EndpointDoc): TreeItem => {
+      const eid = `ep:${ep.relPath}`;
+      metaMap.set(eid, {
+        type: "endpoint",
+        endpoint: ep,
+        badge: protocolBadgeStyle(ep.kind, ep.method),
+      });
+      const cases = ep.cases ?? [];
+      const children: TreeItem[] = cases.map((c) => {
+        const cid = `case:${ep.relPath}::${c.id}`;
+        metaMap.set(cid, {
+          type: "case",
+          endpoint: ep,
+          caseId: c.id ?? "",
+        });
+        return {
+          id: cid,
+          label: c.name ?? c.id ?? "Case",
+        };
+      });
+      return {
+        id: eid,
+        label: ep.name ?? ep.relPath ?? "Endpoint",
+        children: children.length > 0 ? children : undefined,
+      };
+    };
+
+    const expanded: string[] = [];
+    const children = (node: FolderNode): TreeItem[] => {
+      const items: TreeItem[] = [];
+      for (const folder of node.children) {
+        if (filter && !folder.endpointPaths.length) continue;
+        const id = `folder:${folder.path}`;
+        expanded.push(id);
+        metaMap.set(id, { type: "folder", folderPath: folder.path });
+        items.push({ id, label: folder.name, expandable: true, children: children(folder) });
+      }
+      return items.concat(node.endpoints.map(buildEndpointNode));
+    };
+    const items = children(root);
+    return { items, metaMap, expanded };
+  });
+
+  const expandedIds = computed(() => source.expanded() ?? treeModel().expanded);
+  const expandedSet = computed(() => new Set(expandedIds()));
+  const selectedTreeId = computed<string | null>(() => {
+    const tab = source.selectedTab();
+    if (!tab) return null;
+    if (isFolderSettingsTab(tab)) return `folder:${tab.folderPath}`;
+    if ("endpoint" in tab && tab.relPath) return `ep:${tab.relPath}`;
+    return null;
+  });
+
+  const handleTreeSelect = (id: string, openFolders = false) => {
+    if (!active()) return;
+    const meta = treeModel().metaMap.get(id);
+    if (!meta) return;
+    if (meta.type === "endpoint" && meta.endpoint) {
+      openEndpointTab(meta.endpoint);
+    } else if (meta.type === "case" && meta.endpoint) {
+      openEndpointTab(meta.endpoint, meta.caseId ?? "");
+    } else if (openFolders && meta.type === "folder" && meta.folderPath) {
+      openFolderSettingsTab(meta.folderPath);
+    }
+  };
+
+  return (
+    <View
+      class="absolute inset-0"
+      accessibilityElementsHidden={!active()}
+      style={{ visibility: active() ? "visible" : "hidden", pointerEvents: active() ? "auto" : "none" }}
+    >
+      <Tree
+        class="flex-1"
+        listClass="p-1.5 gap-0.5"
+        items={treeModel().items}
+        expanded={expandedIds()}
+        onExpandedChange={(e) => { if (active()) source.expanded.set(e.expanded); }}
+        selected={selectedTreeId()}
+        onSelectedChange={(e) => handleTreeSelect(e.selected, false)}
+        onAction={(e) => handleTreeSelect(e.id, true)}
+        itemClass="rounded-md px-1.5 py-1.5 hover:bg-accent selected:bg-primary/10"
+        renderItem={(entry: TreeEntry) => {
+          const meta = treeModel().metaMap.get(entry.id);
+          return (
+            <View
+              testID={`tree-item-${entry.id}`}
+              style={{ paddingLeft: entry.depth * 12 }}
+              class="flex-row items-center gap-1.5 w-full min-w-0"
+              onContextMenu={(ev) => {
+                if (!active() || !meta) return;
+                if (meta.type === "folder" && meta.folderPath) {
+                  const fp = meta.folderPath;
+                  const canSub = fp === "collections" || fp.startsWith("collections/");
+                  const canDel = fp.startsWith("collections/");
+                  Menu.popup(
+                    [
+                      {
+                        label: tr("目录设置", "Folder Settings"),
+                        onSelect: () => openFolderSettingsTab(fp),
+                      },
+                      { type: "separator" },
+                      {
+                        label: tr("在此目录新建接口...", "New Endpoint Here..."),
+                        onSelect: () => {
+                          newEndpointDefaultFolder.set(fp);
+                          newEndpointModalOpen.set(true);
+                        },
+                      },
+                      ...(canSub
+                        ? [
+                            {
+                              label: tr("新建子目录...", "New Subfolder..."),
+                              onSelect: () => openNewFolderModal(fp),
+                            },
+                          ]
+                        : []),
+                      {
+                        label: tr("导入到此目录...", "Import into Folder..."),
+                        onSelect: () =>
+                          openImportModal(
+                            fp,
+                            fp === "mcp" || fp.startsWith("mcp/") ? "mcp" : "curl",
+                          ),
+                      },
+                      {
+                        label: tr("▶ 运行此目录集合测试", "▶ Run Folder Collection"),
+                        onSelect: () => {
+                          sidebarSection.set("runner");
+                          runnerFolder.set(fp);
+                          void runCollectionAdvancedSuite({
+                            folderFilter: fp,
+                            concurrency: runnerConcurrency(),
+                            datasetText: runnerDatasetText(),
+                            runSavedCases: runnerIncludeCases(),
+                          });
+                        },
+                      },
+                      ...(canDel
+                        ? [
+                            { type: "separator" as const },
+                            {
+                              label: tr("删除此目录", "Delete Folder"),
+                              onSelect: () => requestFolderDeletion([fp]),
+                            },
+                          ]
+                        : []),
+                    ],
+                    ev.pagePosition,
+                  );
+                } else if (meta.type === "endpoint" && meta.endpoint) {
+                  const ep = meta.endpoint;
+                  Menu.popup(
+                    [
+                      {
+                        label: tr("打开接口工作台", "Open Endpoint"),
+                        onSelect: () => openEndpointTab(ep),
+                      },
+                      {
+                        label: tr("复制 cURL / grpcurl 命令", "Copy cURL / grpcurl"),
+                        onSelect: async () => {
+                          const code = InteropApi.generateCode(
+                            project()?.rootPath ?? "",
+                            activeEnvId(),
+                            ep,
+                            ep.kind === "grpc" ? "grpcurl" : "curl",
+                          );
+                          await Clipboard.writeText(code);
+                          notify(
+                            tr(`已复制 ${ep.name} 的调用命令`, `Copied command for ${ep.name}`),
+                            "success",
+                          );
+                        },
+                      },
+                      { type: "separator" },
+                      {
+                        label: tr("删除此接口", "Delete Endpoint"),
+                        onSelect: () => {
+                          if (ep.relPath) void deleteEndpointFromProject(ep.relPath);
+                        },
+                      },
+                    ],
+                    ev.pagePosition,
+                  );
+                } else if (meta.type === "case" && meta.endpoint) {
+                  const ep = meta.endpoint;
+                  const cid = meta.caseId ?? "";
+                  Menu.popup(
+                    [
+                      {
+                        label: tr("打开此调试用例", "Open Saved Case"),
+                        onSelect: () => openEndpointTab(ep, cid),
+                      },
+                    ],
+                    ev.pagePosition,
+                  );
+                }
+              }}
+            >
+              <If
+                when={entry.folder}
+                else={
+                  <If when={meta?.type === "endpoint"}>
+                    <View class="w-3 shrink-0" />
+                  </If>
+                }
+              >
+                <TitleIcon
+                  name={expandedSet().has(entry.id) ? "chevron" : "chevronRight"}
+                  size={12}
+                />
+              </If>
+              <If when={meta?.type === "endpoint" && Boolean(meta.badge)}>
+                <ProtocolBadge label={meta?.badge?.label ?? ""} color={meta?.badge?.color ?? "#3b82f6"} />
+              </If>
+              <If when={meta?.type === "case"}>
+                <Text class="text-[10px] text-muted-foreground shrink-0">↳</Text>
+              </If>
+              <Text
+                class={
+                  meta?.type === "folder"
+                    ? "text-xs font-semibold text-foreground flex-1 min-w-0 line-clamp-1"
+                    : meta?.type === "case"
+                      ? "text-[11px] text-muted-foreground flex-1 min-w-0 line-clamp-1"
+                      : "text-xs text-foreground flex-1 min-w-0 line-clamp-1"
+                }
+              >
+                {entry.label}
+              </Text>
+              <If when={meta?.type === "folder" && Boolean(meta.folderPath)}>
+                <Button
+                  testID={`folder-settings-btn-${meta?.folderPath}`}
+                  accessibilityLabel={tr(`目录设置 ${entry.label}`, `Folder settings ${entry.label}`)}
+                  onPress={() => {
+                    if (active() && meta?.folderPath) openFolderSettingsTab(meta.folderPath);
+                  }}
+                  class="size-5 rounded hover:bg-primary/15 items-center justify-center shrink-0"
+                >
+                  <TitleIcon name="sliders" size={12} />
+                </Button>
+              </If>
+            </View>
+          );
+        }}
+      />
     </View>
   );
 }

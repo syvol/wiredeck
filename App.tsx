@@ -1,7 +1,7 @@
 //! Wiredeck Desktop Application Entry Point
 //! Ultra-fast, lightweight, local-first multi-protocol API Workbench built on `longbridge/nsh`.
 
-import { effect, keymap, mount, Overlay, setColorScheme, Text, View } from "nsh";
+import { computed, effect, keymap, mount, Overlay, setColorScheme, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Menu, Window } from "nsh/desktop";
 import { CloseConfirmModal } from "./src/modals/CloseConfirmModal";
@@ -34,13 +34,16 @@ import {
   commandOpen,
   envModalOpen,
   executeActiveAction,
+  folderDeletion,
   globalSettings,
   handleProgressiveClose,
+  importModalOpen,
   isFolderSettingsTab,
   isHome,
   isProjectSettingsTab,
   isSchemaTab,
   newEndpointModalOpen,
+  newFolderModalOpen,
   openGlobalSettings,
   openImportModal,
   openNewFolderModal,
@@ -49,6 +52,7 @@ import {
   openResponseDiffWithHistory,
   openSpecSyncPreview,
   project,
+  projectHubOpen,
   saveActiveTab,
   scratchpadModalOpen,
   setTabMode,
@@ -60,6 +64,29 @@ import {
   workspaceKey,
 } from "./src/state/store";
 import { MainWorkbench } from "./src/workbench/Workbench";
+
+// Preserve form fields and close animations after first use, but never carry
+// a dialog's local state (including revealed secrets) to another workspace.
+function WorkspaceDialogs() {
+  const onceOpened = (open: () => boolean) => computed<boolean>((seen) => seen || open());
+  const command = onceOpened(commandOpen);
+  const hub = onceOpened(projectHubOpen);
+  const environments = onceOpened(envModalOpen);
+  const imports = onceOpened(importModalOpen);
+  const endpoint = onceOpened(newEndpointModalOpen);
+  const folder = onceOpened(newFolderModalOpen);
+  return (
+    <>
+      <If when={command()}><CommandPalette /></If>
+      <If when={hub()}><ProjectHubModal /></If>
+      <If when={environments()}><EnvManagerModal /></If>
+      <If when={imports()}><ImportExportModal /></If>
+      <If when={endpoint()}><NewEndpointModal /></If>
+      <If when={folder()}><NewFolderModal /></If>
+      <If when={folderDeletion()}><FolderDeleteModal /></If>
+    </>
+  );
+}
 
 function WorkspaceContent() {
   return (
@@ -86,15 +113,13 @@ function WorkspaceContent() {
         </ResizablePanelGroup>
 
         {/* Collapsible Bottom Drawer (Console / MCP Terminal / Wire Monitor) */}
-        <BottomDrawer />
+        <Each of={[workspaceKey()]} key={(key) => key}>
+          {() => <BottomDrawer />}
+        </Each>
       </If>
-      <CommandPalette />
-      <ProjectHubModal />
-      <EnvManagerModal />
-      <ImportExportModal />
-      <NewEndpointModal />
-      <NewFolderModal />
-      <FolderDeleteModal />
+      <Each of={[workspaceKey()]} key={(key) => key}>
+        {() => <WorkspaceDialogs />}
+      </Each>
     </View>
   );
 }
@@ -364,10 +389,7 @@ function WiredeckApp() {
       {/* Integrated Frameless Desktop Title Bar */}
       <AppTitleBar />
 
-      {/* Remount local editor/secret fields even for projects with identical paths. */}
-      <Each of={[workspaceKey()]} key={(key) => key}>
-        {() => <WorkspaceContent />}
-      </Each>
+      <WorkspaceContent />
 
       <DiffModal />
       <NewScratchpadModal />
