@@ -59,7 +59,7 @@ export function UpdatesPane() {
     <View class="gap-4">
       <View class="p-4 rounded-xl bg-background border border-border gap-3">
         <View class="flex-row items-center gap-3">
-          <TitleIcon name="brand" size={32} />
+          <TitleIcon testID="updates-brand-icon" name="brand" size={32} />
           <View class="flex-1 gap-0.5">
             <Text class="text-sm font-bold text-foreground">Wiredeck {version}</Text>
             <Text testID="update-status" class="text-xs text-muted-foreground">{status()}</Text>

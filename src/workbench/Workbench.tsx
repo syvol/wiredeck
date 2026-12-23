@@ -1,9 +1,9 @@
 //! Main Multi-Tab Workbench Container implementing:
-//! - Multi-tab strip with blue `●` SQLite Draft indicator + side-by-side Split Tab mode
+//! - Multi-tab strip with a SQLite draft indicator and side-by-side split tabs
 //! - 3-layer State Isolation Controls (`Working Draft` -> `Save Case ⌘S` -> `Sync Spec ⌘⇧S`)
 //! - 4-Mode View Switcher (`🔀 融合` / `◫ 分屏` / `⚡ 纯调试` / `📖 纯文档`)
 
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { computed, Scroll, signal, Text, token, View } from "nsh";
 import {
   Button,
   Collapsible,
@@ -410,7 +410,7 @@ export function MainWorkbench() {
                 const badge = () => {
                   const item = tab();
                   if (isSchemaTab(item)) return { label: "模型", color: "#8b5cf6" };
-                  if (isProjectSettingsTab(item)) return { label: "项目", color: "#2563eb" };
+                  if (isProjectSettingsTab(item)) return { label: "项目", color: token("primary") };
                   if (isFolderSettingsTab(item)) return { label: "目录", color: "#0284c7" };
                   return protocolBadgeStyle(item.endpoint.kind, item.endpoint.method);
                 };

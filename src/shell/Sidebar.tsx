@@ -1,7 +1,7 @@
 //! Left Activity Bar + Multi-Protocol Asset Explorer (`<Tree>`),
 //! Shared Schemas (`schemas/*.schema.yaml`), Collection Runner (M7), and SQLite History (M8).
 
-import { Clipboard, colorScheme, computed, List, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, List, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Checkbox, Input, Popover, Tooltip, Tree, type TreeEntry, type TreeItem } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { InteropApi, type EndpointDoc, type ProtocolKind } from "wiredeck-native";
@@ -299,13 +299,7 @@ export function AppSidebar() {
               <TitleIcon
                 name={item().icon}
                 size={15}
-                color={
-                  sidebarSection() === item().id
-                    ? colorScheme() === "dark"
-                      ? "#83abff"
-                      : "#2563eb"
-                    : undefined
-                }
+                color={sidebarSection() === item().id ? token("primary") : undefined}
               />
               <Text
                 class={
@@ -361,8 +355,8 @@ export function AppSidebar() {
                         accessibilityLabel="新建接口、目录或速调"
                         class="h-[26px] px-1.5 rounded-md bg-primary hover:bg-primary/90 flex-row items-center justify-center gap-0.5 shrink-0"
                       >
-                        <TitleIcon name="plus" size={14} color="#ffffff" />
-                        <TitleIcon name="chevron" size={11} color="#ffffff" />
+                        <TitleIcon name="plus" size={14} color={token("primary-foreground")} />
+                        <TitleIcon name="chevron" size={11} color={token("primary-foreground")} />
                       </View>
                     }
                   >
@@ -375,11 +369,7 @@ export function AppSidebar() {
                       }}
                       class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2"
                     >
-                      <TitleIcon
-                        name="plus"
-                        size={14}
-                        color={colorScheme() === "dark" ? "#83abff" : "#2563eb"}
-                      />
+                      <TitleIcon name="plus" size={14} color={token("primary")} />
                       <Text class="text-xs font-medium text-popover-foreground flex-1">
                         新建接口
                       </Text>
@@ -703,7 +693,7 @@ export function AppSidebar() {
                   onPress={() => openSchemaTab()}
                   class="size-[26px] rounded-md bg-primary hover:bg-primary/90 items-center justify-center shrink-0"
                 >
-                  <TitleIcon name="plus" size={14} color="#ffffff" />
+                  <TitleIcon name="plus" size={14} color={token("primary-foreground")} />
                 </Button>
               </View>
 

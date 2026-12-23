@@ -250,7 +250,7 @@ Wiredeck 最核心的交互模块，打通「规范文档设计」与「极速�
 
 ```mermaid
 flowchart LR
-    EditVal["调试时修改 Value / Body"] --> Draft["Layer 1: Working Draft (本地 SQLite)\nTab 显示蓝点，零磁盘 YAML 写入，git status 绝对干净"]
+    EditVal["调试时修改 Value / Body"] --> Draft["Layer 1: Working Draft (本地 SQLite)\nTab 显示草稿圆点，零磁盘 YAML 写入，git status 绝对干净"]
     Draft -- "⌘S 保存 / 另存为 Case" --> Cases["Layer 2: Saved Cases (YAML cases: 节点)\n固化为可复用的命名测试场景，提交 Git 共享"]
     Draft -- "点击「同步至文档 Spec」\n(先用 DiffView 预览变更)" --> Spec["Layer 3: Endpoint Spec (YAML spec: 节点)\n正式更新接口契约参数与响应 Schema"]
     EditDoc["修改文档列 (类型/必填/说明)\n或在纯文档模式编辑"] -- "⌘S 保存" --> Spec

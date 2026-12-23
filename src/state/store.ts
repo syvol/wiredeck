@@ -56,7 +56,7 @@ export interface OpenTab {
   isScratchpad: boolean;
   mode: WorkbenchMode;
   activeCaseId: string; // "" means default / base endpoint
-  hasDraft: boolean; // Layer 1 SQLite draft dirty marker (blue dot)
+  hasDraft: boolean; // Layer 1 SQLite draft dirty marker
   hasSpecEdits: boolean; // Unsaved spec metadata edits
   endpoint: EndpointDoc;
   bodyDrafts?: Partial<Record<BodyType, string>>;

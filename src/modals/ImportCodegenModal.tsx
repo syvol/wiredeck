@@ -4,7 +4,7 @@
 
 import { Buffer } from "buffer";
 import { readFile } from "fs/promises";
-import { Clipboard, computed, linkedSignal, List, Picker, signal, Text, View } from "nsh";
+import { Clipboard, computed, linkedSignal, List, Picker, signal, Text, token, View } from "nsh";
 import { Button, Checkbox, Dialog, DiffView, Input, Tab, Tabs } from "nsh/base";
 import {
   InteropApi,
@@ -1295,7 +1295,7 @@ export function ImportExportModal() {
                         }
                       >
                         <View class="size-10 rounded-full bg-primary/10 border border-primary/25 items-center justify-center">
-                          <TitleIcon name="import" size={20} color="#3b82f6" />
+                          <TitleIcon name="import" size={20} color={token("primary")} />
                         </View>
                         <Text class="text-xs font-semibold text-foreground">
                           {dragActive() ? "松开鼠标即可载入文件" : "拖拽文件到此处，或点击选择本地文件"}
@@ -1315,7 +1315,7 @@ export function ImportExportModal() {
                   >
                     <View class="px-3 py-2 rounded-lg bg-muted/40 border border-border flex-row items-center justify-between gap-2 shrink-0">
                       <View class="flex-row items-center gap-2 min-w-0 flex-1">
-                        <TitleIcon name="import" size={14} color="#3b82f6" />
+                        <TitleIcon name="import" size={14} color={token("primary")} />
                         <Text
                           class="text-xs font-medium text-foreground min-w-0 shrink line-clamp-1"
                           style={{ textOverflow: "ellipsis-middle" }}
@@ -1434,7 +1434,7 @@ export function ImportExportModal() {
                     else={
                       <View class="flex-1 rounded-lg border border-dashed border-border bg-muted/20 items-center justify-center p-6 gap-2">
                         <View class="size-9 rounded-full bg-primary/10 border border-primary/25 items-center justify-center">
-                          <TitleIcon name="globe" size={18} color="#3b82f6" />
+                          <TitleIcon name="globe" size={18} color={token("primary")} />
                         </View>
                         <Text class="text-xs font-medium text-foreground">
                           通过 HTTP / HTTPS 链接远程拉取接口文档

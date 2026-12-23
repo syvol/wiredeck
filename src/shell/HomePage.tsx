@@ -10,6 +10,7 @@ import {
   createAnimatedValue,
   Scroll,
   Text,
+  token,
   View,
 } from "nsh";
 import { Button, Tooltip } from "nsh/base";
@@ -163,7 +164,7 @@ export function HomePage() {
                   <TitleIcon
                     name="folder"
                     size={14}
-                    color={colorScheme() === "dark" ? "#83abff" : "#2563eb"}
+                    color={token("primary")}
                   />
                   <Text class="text-xs font-medium text-foreground">{tr("打开", "Open")}</Text>
                 </Button>

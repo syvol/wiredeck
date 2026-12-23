@@ -249,6 +249,7 @@ test("centers modal dialogs and anchors toast overlay away from window origin", 
   expect(projPopBox).not.toBeNull();
   expect(projPopBox!.y).toBeGreaterThanOrEqual(36);
   expect(projPopBox!.y).toBeLessThanOrEqual(52);
+  expect(Math.abs(projPopBox!.x - app.layout("project-hub-btn")!.x)).toBeLessThanOrEqual(8);
   await app.back();
 
   await app.press("env-switcher");
@@ -427,6 +428,7 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
 test("keeps management icons before their selectors, search centered and home empty", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1360, height: 860 });
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  expect(app.shows("home-btn")).toBe(false);
   for (const width of [1360, 960]) {
     await app.setViewport(width, 740);
     const search = app.layout("command-palette-trigger")!;
@@ -444,7 +446,8 @@ test("keeps management icons before their selectors, search centered and home em
   }
 
   await app.press("mode-doc");
-  await app.press("home-btn");
+  await app.press("project-switcher");
+  await app.press("switch-home");
   expect(app.layout("home-page")!.y).toBe(44);
   expect(app.layout("home-page")!.height).toBe(696);
   expect(app.shows("project-hub-btn")).toBe(true);
@@ -457,11 +460,13 @@ test("keeps management icons before their selectors, search centered and home em
   await app.keyboard.press("enter");
   await app.waitUntil(() => app.texts().includes("客户端调用代码生成 (Codegen)"));
 
-  await app.press("home-btn");
+  await app.press("project-switcher");
+  await app.press("switch-home");
   await app.press("quick-request-btn");
   await app.press("scratchpad-pick-ws");
   expect(app.shows("ws-connect-btn")).toBe(true);
-  await app.press("home-btn");
+  await app.press("project-switcher");
+  await app.press("switch-home");
   await app.press("project-switcher");
   await app.press("switch-scratchpads");
   expect(app.shows("ws-connect-btn")).toBe(true);
@@ -543,7 +548,8 @@ test("renders single-column Layout A home page with quick protocols, scratchpads
   });
 
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
-  await app.press("home-btn");
+  await app.press("project-switcher");
+  await app.press("switch-home");
   await app.waitUntil(() => app.shows("home-container"), { timeout: 3000 });
 
   // Centered single-column container (max-w-[680px] centered at x=640)
@@ -603,12 +609,14 @@ test("renders single-column Layout A home page with quick protocols, scratchpads
   // 1-click protocol pill creates a WS scratchpad and surfaces it on Home
   await app.press("home-quick-ws");
   await app.waitUntil(() => app.shows("ws-connect-btn"), { timeout: 3000 });
-  await app.press("home-btn");
+  await app.press("project-switcher");
+  await app.press("switch-home");
   await app.waitUntil(() => app.shows("home-scratchpads-row"), { timeout: 3000 });
   expect(app.texts().join("\n")).toContain("echo.websocket.events");
   await app.press("home-scratchpads-row");
   await app.waitUntil(() => app.shows("ws-connect-btn"), { timeout: 3000 });
-  await app.press("home-btn");
+  await app.press("project-switcher");
+  await app.press("switch-home");
   await app.waitUntil(() => app.shows("home-open-item-0"), { timeout: 3000 });
 
   // Closing open project from Home moves it down into dormant recent projects and allows re-opening

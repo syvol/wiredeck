@@ -1,4 +1,4 @@
-import { colorScheme, computed, Scroll, signal, Text, View, windowSize } from "nsh";
+import { colorScheme, computed, Scroll, signal, Text, token, View, windowSize } from "nsh";
 import { Button, Dialog, TitleBar, Tooltip } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { tr } from "../i18n";
@@ -71,7 +71,7 @@ function ToolButton(props: {
           style={{ backgroundColor: props.tint }}
         />
       </If>
-      <TitleIcon name={props.icon} size={props.icon === "brand" ? 23 : props.tint ? 15 : 16} color={props.tint} />
+      <TitleIcon name={props.icon} size={props.tint ? 15 : 16} color={props.tint} />
       <If when={props.badge}>
         <View class="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary pointer-events-none" />
       </If>
@@ -116,13 +116,11 @@ export function AppTitleBar() {
   return (
     <TitleBar class="h-11 bg-[#f8f9fb] dark:bg-[#111925] border-b border-border/60 items-center">
       <View class="flex-row items-center pl-2 pr-2 min-w-0 shrink-0" style={{ width: leftWidth() }}>
-        <ToolButton id="home-btn" icon="brand" label={tr("返回首页", "Home")} onPress={showHome} />
-        <View class="h-[15px] w-px shrink-0 bg-[#d7dde6] dark:bg-[#344153]" style={{ marginHorizontal: compact() ? 6 : 10 }} />
         <View class="flex-row items-center min-w-0 shrink pl-0.5 rounded-lg hover:bg-accent/40">
           <ToolButton
             id="project-hub-btn"
             icon="folder"
-            tint={colorScheme() === "dark" ? "#83abff" : "#2563eb"}
+            tint={token("primary")}
             label={tr("项目管理", "Projects")}
             onPress={openHub}
           />
@@ -237,7 +235,7 @@ export function AppTitleBar() {
         onOpenChange={(e) => { if (!e.open) close(); }}
         backdropClass="bg-transparent"
         class="w-full h-full items-start justify-start"
-        style={{ pointerEvents: "box-none", paddingTop: 42, paddingLeft: titleBar().left + (compact() ? 49 : 57) }}
+        style={{ pointerEvents: "box-none", paddingTop: 42, paddingLeft: titleBar().left + 8 }}
       >
         <View
           testID="project-switcher-popover"

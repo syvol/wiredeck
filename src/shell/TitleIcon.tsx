@@ -1,6 +1,12 @@
 import { Canvas, colorScheme, Path2D } from "nsh";
 
-// Small monochrome strokes share a 24-point grid. The brand uses its own 32×26 grid.
+// Small monochrome strokes share a 24-point grid. The brand icon uses the 832×832 A1 squircle grid (96..928).
+const BRAND_SQUIRCLE =
+  "M 512.00,96.00 L 695.04,96.00 C 809.86,96.00 867.26,96.00 897.63,126.37 C 928.00,156.74 928.00,214.14 928.00,328.96 L 928.00,695.04 C 928.00,809.86 928.00,867.26 897.63,897.63 C 867.26,928.00 809.86,928.00 695.04,928.00 L 328.96,928.00 C 214.14,928.00 156.74,928.00 126.37,897.63 C 96.00,867.26 96.00,809.86 96.00,695.04 L 96.00,328.96 C 96.00,214.14 96.00,156.74 126.37,126.37 C 156.74,96.00 214.14,96.00 328.96,96.00 Z";
+const BRAND_LOWER =
+  "M 406.00,490.00 C 406.00,479.12 411.12,474.00 422.00,474.00 L 682.00,474.00 C 701.04,474.00 704.35,480.96 692.36,495.74 L 468.38,771.81 C 457.24,785.54 453.36,783.79 456.24,766.35 L 489.39,565.79 C 491.17,555.05 486.88,550.00 476.00,550.00 L 422.00,550.00 C 411.12,550.00 406.00,544.88 406.00,534.00 Z";
+const BRAND_UPPER =
+  "M 567.76,257.65 C 570.64,240.21 566.76,238.46 555.62,252.19 L 331.64,528.26 C 319.65,543.04 322.96,550.00 342.00,550.00 L 556.00,550.00 C 569.60,550.00 577.78,543.85 581.56,530.79 L 593.55,489.37 C 596.58,478.92 592.88,474.00 582.00,474.00 L 548.00,474.00 C 537.12,474.00 532.83,468.95 534.61,458.21 Z";
 const paths = {
   chevron: "M6 9l6 6 6-6",
   folder: "M2 6a2 2 0 0 1 2-2h4.5a2 2 0 0 1 1.5.7l2 2.3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20",
@@ -32,22 +38,112 @@ const paths = {
 
 export type TitleIconName = keyof typeof paths | "brand";
 
-export function TitleIcon(props: { name: TitleIconName; size?: number; color?: string }) {
+export function TitleIcon(props: { name: TitleIconName; size?: number; color?: string; testID?: string }) {
   const size = props.size ?? 16;
   return (
     <Canvas
+      testID={props.testID}
       class="shrink-0 pointer-events-none"
       style={{ width: size, height: size }}
       draw={(ctx) => {
         const dark = colorScheme() === "dark";
         const name = props.name;
         if (name === "brand") {
-          ctx.scale(size / 32, size / 32);
-          ctx.translate(0, 3);
-          ctx.fillStyle = dark ? "#659aff" : "#2563eb";
-          ctx.fill(new Path2D("M.7 3h6.1l4.6 13.2L16.4 3h5.7l-7.6 19a2 2 0 0 1-1.9 1.3H10a2 2 0 0 1-1.9-1.3z"));
-          ctx.globalAlpha = 0.78;
-          ctx.fill(new Path2D("M17.15 17.1 20 10l2 6.1L26.8 3h5l-7.2 19a2 2 0 0 1-1.9 1.3h-2.1a2 2 0 0 1-1.9-1.3z"));
+          const unit = 832 / size;
+          ctx.save();
+          ctx.scale(size / 832, size / 832);
+          ctx.translate(-96, -96);
+
+          const sq = new Path2D(BRAND_SQUIRCLE);
+          const lower = new Path2D(BRAND_LOWER);
+          const upper = new Path2D(BRAND_UPPER);
+          ctx.clip(sq);
+
+          // Vibrant multi-layer mint-emerald backdrop
+          const bgDiag = ctx.createLinearGradient(120, 96, 904, 928);
+          bgDiag.addColorStop(0, "#4ade80");
+          bgDiag.addColorStop(0.5, "#10b981");
+          bgDiag.addColorStop(1, "#0d9488");
+          ctx.fillStyle = bgDiag;
+          ctx.fillRect(96, 96, 832, 832);
+
+          const sunGlow = ctx.createRadialGradient(250, 190, 0, 250, 190, 560);
+          sunGlow.addColorStop(0, "rgba(167, 243, 208, 0.52)");
+          sunGlow.addColorStop(0.48, "rgba(110, 231, 183, 0.16)");
+          sunGlow.addColorStop(1, "rgba(110, 231, 183, 0)");
+          ctx.fillStyle = sunGlow;
+          ctx.fillRect(96, 96, 832, 832);
+
+          const bottomDepth = ctx.createRadialGradient(810, 850, 0, 810, 850, 520);
+          bottomDepth.addColorStop(0, "rgba(6, 95, 70, 0.34)");
+          bottomDepth.addColorStop(0.6, "rgba(4, 120, 87, 0.10)");
+          bottomDepth.addColorStop(1, "rgba(6, 95, 70, 0)");
+          ctx.fillStyle = bottomDepth;
+          ctx.fillRect(96, 96, 832, 832);
+
+          // Soft deterministic dual-layer bolt drop shadows
+          ctx.save();
+          ctx.translate(0, 18);
+          ctx.fillStyle = "rgba(2, 44, 34, 0.14)";
+          ctx.fill(lower);
+          ctx.fill(upper);
+          ctx.restore();
+
+          ctx.save();
+          ctx.translate(0, 7);
+          ctx.fillStyle = "rgba(6, 78, 59, 0.18)";
+          ctx.fill(lower);
+          ctx.fill(upper);
+          ctx.restore();
+
+          // Lower/Right frosted-crystal shard + waist cast shadow
+          const frosted = ctx.createLinearGradient(420, 450, 700, 790);
+          frosted.addColorStop(0, "rgba(255, 255, 255, 0.90)");
+          frosted.addColorStop(0.5, "rgba(236, 253, 245, 0.84)");
+          frosted.addColorStop(1, "rgba(209, 250, 229, 0.88)");
+          ctx.fillStyle = frosted;
+          ctx.fill(lower);
+
+          ctx.save();
+          ctx.clip(lower);
+          ctx.save();
+          ctx.translate(10, 14);
+          ctx.fillStyle = "rgba(6, 78, 59, 0.20)";
+          ctx.fill(upper);
+          ctx.restore();
+          ctx.save();
+          ctx.translate(4, 6);
+          ctx.fillStyle = "rgba(4, 120, 87, 0.18)";
+          ctx.fill(upper);
+          ctx.restore();
+          ctx.restore();
+
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+          ctx.lineWidth = unit * 0.6;
+          ctx.stroke(lower);
+
+          // Upper/Left solid porcelain-white shard
+          const porcelain = ctx.createLinearGradient(340, 220, 680, 790);
+          porcelain.addColorStop(0, "#ffffff");
+          porcelain.addColorStop(0.68, "#f8fffe");
+          porcelain.addColorStop(1, "#dcfce7");
+          ctx.fillStyle = porcelain;
+          ctx.fill(upper);
+
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+          ctx.lineWidth = unit * 0.6;
+          ctx.stroke(upper);
+
+          // Apple Sequoia inner specular rim (clipped inside squircle -> 1pt inner border)
+          const rim = ctx.createLinearGradient(200, 96, 824, 928);
+          rim.addColorStop(0, "rgba(255, 255, 255, 0.48)");
+          rim.addColorStop(0.4, "rgba(255, 255, 255, 0.16)");
+          rim.addColorStop(1, "rgba(2, 44, 34, 0.22)");
+          ctx.strokeStyle = rim;
+          ctx.lineWidth = unit * 2;
+          ctx.stroke(sq);
+
+          ctx.restore();
         } else {
           ctx.scale(size / 24, size / 24);
           ctx.lineCap = "round";

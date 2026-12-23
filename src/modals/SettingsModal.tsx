@@ -9,7 +9,7 @@
 //! 7. Software updates
 
 import { Buffer } from "buffer";
-import { colorScheme, computed, Picker, Scroll, signal, Text, View } from "nsh";
+import { computed, Picker, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Checkbox, Dialog, Input } from "nsh/base";
 import { WorkspaceApi } from "wiredeck-native";
 import { AppSelect, type AppSelectOption } from "../editors/AppSelect";
@@ -986,7 +986,7 @@ function AppearancePane() {
               <TitleIcon
                 name={opt.icon}
                 size={15}
-                color={theme() === opt.id ? (colorScheme() === "dark" ? "#83abff" : "#2563eb") : undefined}
+                color={theme() === opt.id ? token("primary") : undefined}
               />
               <Text
                 class={
@@ -1104,11 +1104,7 @@ function LanguagePane() {
                 <Text class="text-[11px] font-mono text-muted-foreground">{item.native}</Text>
               </View>
               <If when={currentLang() === item.code}>
-                <TitleIcon
-                  name="check"
-                  size={15}
-                  color={colorScheme() === "dark" ? "#83abff" : "#2563eb"}
-                />
+                <TitleIcon name="check" size={15} color={token("primary")} />
               </If>
             </Button>
           ))}
@@ -1274,11 +1270,7 @@ export function SettingsModal() {
         {/* Header */}
         <View class="px-4 py-3 border-b border-border bg-sidebar flex-row items-center justify-between gap-3">
           <View class="flex-row items-center gap-2 min-w-0 flex-1">
-            <TitleIcon
-              name="settings"
-              size={16}
-              color={colorScheme() === "dark" ? "#83abff" : "#2563eb"}
-            />
+            <TitleIcon name="settings" size={16} color={token("primary")} />
             <Text class="text-sm font-bold text-foreground line-clamp-1">
               {tr("全局设置", "Global Settings")}
             </Text>
@@ -1325,13 +1317,7 @@ export function SettingsModal() {
                   <TitleIcon
                     name={item.icon}
                     size={15}
-                    color={
-                      selected()
-                        ? colorScheme() === "dark"
-                          ? "#83abff"
-                          : "#2563eb"
-                        : undefined
-                    }
+                    color={selected() ? token("primary") : undefined}
                   />
                   <Text
                     class={

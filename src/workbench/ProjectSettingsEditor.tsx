@@ -488,8 +488,8 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                 <Text class="text-[10px] font-mono text-muted-foreground">环境 YAML</Text>
               </View>
               <Text class="text-[10px] text-muted-foreground">&gt;</Text>
-              <View class="px-1.5 py-0.5 rounded bg-blue-500/15 border border-blue-500/40">
-                <Text class="text-[10px] font-mono font-semibold text-blue-600 dark:text-blue-400">
+              <View class="px-1.5 py-0.5 rounded bg-primary/15 border border-primary/40">
+                <Text class="text-[10px] font-mono font-semibold text-primary">
                   项目 globals
                 </Text>
               </View>
@@ -580,8 +580,8 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
         <View class="flex-1 flex-col min-h-0 gap-2 overflow-hidden">
           <View class="px-3 py-1.5 rounded-lg bg-muted/40 border border-border flex-row items-center gap-1.5 flex-wrap">
             <Text class="text-[11px] text-muted-foreground">执行级联顺序:</Text>
-            <View class="px-1.5 py-0.5 rounded bg-blue-500/15 border border-blue-500/40">
-              <Text class="text-[10px] font-semibold text-blue-600 dark:text-blue-400">1. Project</Text>
+            <View class="px-1.5 py-0.5 rounded bg-primary/15 border border-primary/40">
+              <Text class="text-[10px] font-semibold text-primary">1. Project</Text>
             </View>
             <Text class="text-[10px] text-muted-foreground">→</Text>
             <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
@@ -845,8 +845,8 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
       {/* Top Header Bar */}
       <View class="flex-row items-center justify-between gap-2 min-w-0">
         <View class="flex-1 flex-row items-center gap-2 min-w-0">
-          <View class="px-2 py-0.5 rounded-md bg-blue-500/15 border border-blue-500/40 shrink-0">
-            <Text class="text-[11px] font-semibold text-blue-600 dark:text-blue-400">项目</Text>
+          <View class="px-2 py-0.5 rounded-md bg-primary/15 border border-primary/40 shrink-0">
+            <Text class="text-[11px] font-semibold text-primary">项目</Text>
           </View>
           <Input
             testID="project-settings-name-input"
