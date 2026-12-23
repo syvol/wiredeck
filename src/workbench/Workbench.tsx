@@ -15,6 +15,7 @@ import {
   ToggleGroup,
 } from "nsh/base";
 import { AppSelect } from "../editors/AppSelect";
+import { tr } from "../i18n";
 import { AiSsePanel } from "../protocols/AiSsePanel";
 import { GrpcPanel } from "../protocols/GrpcPanel";
 import { HttpPanel } from "../protocols/HttpPanel";
@@ -52,11 +53,11 @@ import { ProjectSettingsEditor } from "./ProjectSettingsEditor";
 import { SchemaEditor } from "./SchemaEditor";
 import { DocStudioView } from "./DocStudioView";
 
-const WORKBENCH_MODES: { id: WorkbenchMode; label: string; testId: string }[] = [
-  { id: "blended", label: "🔀 融合", testId: "mode-blended" },
-  { id: "split", label: "◫ 分屏", testId: "mode-split" },
-  { id: "debug", label: "⚡ 纯调试", testId: "mode-debug" },
-  { id: "doc", label: "📖 纯文档", testId: "mode-doc" },
+const WORKBENCH_MODES: { id: WorkbenchMode; zh: string; en: string; testId: string }[] = [
+  { id: "blended", zh: "🔀 融合", en: "🔀 Blended", testId: "mode-blended" },
+  { id: "split", zh: "◫ 分屏", en: "◫ Split", testId: "mode-split" },
+  { id: "debug", zh: "⚡ 纯调试", en: "⚡ Debug", testId: "mode-debug" },
+  { id: "doc", zh: "📖 纯文档", en: "📖 Docs", testId: "mode-doc" },
 ];
 
 function ProtocolBody(props: { tab: () => OpenTab; showDocMeta: () => boolean }) {
@@ -89,7 +90,12 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
 
   const firstSummaryLine = computed(() => {
     const desc = (props.tab().endpoint.description ?? "").trim();
-    if (!desc) return "暂无简要说明（可在「📖 纯文档」或「◫ 分屏」中编写完整 Markdown 文档）";
+    if (!desc) {
+      return tr(
+        "暂无简要说明（可在「📖 纯文档」或「◫ 分屏」中编写完整 Markdown 文档）",
+        'No summary yet (author full Markdown docs in "📖 Docs" or "◫ Split" mode)',
+      );
+    }
     return desc.split("\n")[0].replace(/^#+\s*/, "");
   });
 
@@ -102,7 +108,9 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
       >
         {/* Left: Saved Cases Selector */}
         <View class="flex-1 min-w-0 flex-row items-center gap-1.5 overflow-hidden">
-          <Text class="text-[11px] font-semibold text-muted-foreground shrink-0">用例:</Text>
+          <Text class="text-[11px] font-semibold text-muted-foreground shrink-0">
+            {tr("用例:", "Cases:")}
+          </Text>
           <Scroll horizontal={true} scrollbar={false} class="shrink min-w-0">
             <View class="flex-row items-center gap-1">
               <Button
@@ -120,7 +128,8 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
                       : "text-[11px] text-foreground"
                   }
                 >
-                  {props.tab().hasDraft ? "● " : ""}默认
+                  {props.tab().hasDraft ? "● " : ""}
+                  {tr("默认", "Default")}
                 </Text>
               </Button>
               <Each of={props.tab().endpoint.cases ?? []} key={(c) => c.id ?? ""}>
@@ -153,7 +162,9 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
               onPress={() => saveAsOpen.update((v) => !v)}
               class="px-1.5 py-0.5 rounded bg-secondary hover:bg-accent border border-border shrink-0"
             >
-              <Text class="text-[11px] text-secondary-foreground">{compact() ? "+ 另存" : "+ 另存用例"}</Text>
+              <Text class="text-[11px] text-secondary-foreground">
+                {compact() ? tr("+ 另存", "+ Save As") : tr("+ 另存用例", "+ Save Case")}
+              </Text>
             </Button>
           </If>
         </View>
@@ -162,10 +173,13 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
         <View class="flex-row items-center gap-1.5 shrink-0">
           <If when={props.tab().hasDraft && !props.tab().isScratchpad}>
             <Button
+              testID="reset-draft-btn"
               onPress={() => resetTabDraft(props.tab().id)}
-              class="px-2 py-0.5 rounded bg-muted hover:bg-accent border border-border shrink-0"
+              class="px-2 py-1 rounded bg-muted hover:bg-accent border border-border shrink-0"
             >
-              <Text class="text-[10px] text-muted-foreground">{compact() ? "重置" : "重置草稿"}</Text>
+              <Text class="text-[11px] font-medium text-muted-foreground">
+                {compact() ? tr("重置", "Reset") : tr("重置草稿", "Reset Draft")}
+              </Text>
             </Button>
           </If>
 
@@ -175,7 +189,11 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
             class="px-2 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
           >
             <Text class="text-[11px] font-medium text-secondary-foreground">
-              {props.tab().isScratchpad ? "归档至项目" : compact() ? "保存" : "保存用例 ⌘S"}
+              {props.tab().isScratchpad
+                ? tr("归档至项目", "Archive to Project")
+                : compact()
+                  ? tr("保存", "Save")
+                  : tr("保存用例 ⌘S", "Save Case ⌘S")}
             </Text>
           </Button>
 
@@ -196,7 +214,7 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
                     : "text-[11px] font-medium text-secondary-foreground"
                 }
               >
-                {compact() ? "同步" : "同步至文档 ⌘⇧S"}
+                {compact() ? tr("同步", "Sync") : tr("同步至文档 ⌘⇧S", "Sync to Spec ⌘⇧S")}
               </Text>
             </Button>
           </If>
@@ -222,7 +240,7 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
                         : "text-[11px] text-muted-foreground"
                     }
                   >
-                    {m.label}
+                    {tr(m.zh, m.en)}
                   </Text>
                 </Toggle>
               ))}
@@ -231,7 +249,7 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
             <AppSelect
               testID="compact-mode-picker"
               value={props.tab().mode}
-              options={WORKBENCH_MODES.map((m) => ({ value: m.id, title: m.label }))}
+              options={WORKBENCH_MODES.map((m) => ({ value: m.id, title: tr(m.zh, m.en) }))}
               align="end"
               popupClass="min-w-28"
               onChange={(value) => {
@@ -241,7 +259,11 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
               trigger={
                 <View class="h-6 px-2 rounded bg-secondary border border-border justify-center">
                   <Text class="text-[11px] font-medium text-foreground">
-                    {WORKBENCH_MODES.find((m) => m.id === props.tab().mode)?.label} ▾
+                    {(() => {
+                      const cur = WORKBENCH_MODES.find((m) => m.id === props.tab().mode);
+                      return cur ? tr(cur.zh, cur.en) : "";
+                    })()}{" "}
+                    ▾
                   </Text>
                 </View>
               }
@@ -255,7 +277,10 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
         <View class="flex-row items-center gap-2 px-2.5 py-1.5 rounded bg-card border border-primary/40">
           <Input
             value={newCaseName()}
-            placeholder="输入新调试用例名称（如：边界测试-优惠券过期）"
+            placeholder={tr(
+              "输入新调试用例名称（如：边界测试-优惠券过期）",
+              "Enter new case name (e.g., Edge Case - Expired Coupon)",
+            )}
             onChange={(e) => newCaseName.set(e.value)}
             class="flex-1 h-7 px-2 text-xs bg-background text-foreground border border-border rounded"
           />
@@ -270,7 +295,9 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
             }}
             class="h-7 px-3 rounded bg-primary items-center justify-center"
           >
-            <Text class="text-xs font-semibold text-primary-foreground">确认另存</Text>
+            <Text class="text-xs font-semibold text-primary-foreground">
+              {tr("确认另存", "Save Case")}
+            </Text>
           </Button>
         </View>
       </If>
@@ -284,7 +311,10 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
             content={
               <View class="pt-2 mt-1.5 border-t border-border/60">
                 <TextView
-                  markdown={props.tab().endpoint.description || "_暂无详细 Markdown 说明_"}
+                  markdown={
+                    props.tab().endpoint.description ||
+                    tr("_暂无详细 Markdown 说明_", "_No Markdown description yet_")
+                  }
                   selectable={true}
                 />
               </View>
@@ -309,7 +339,9 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
                 class="px-2 py-0.5 rounded bg-muted hover:bg-accent border border-border shrink-0"
               >
                 <Text class="text-[10px] text-muted-foreground">
-                  {docBannerOpen() ? "收起完整说明 ▴" : "展开完整说明 ▾"}
+                  {docBannerOpen()
+                    ? tr("收起完整说明 ▴", "Hide Full Docs ▴")
+                    : tr("展开完整说明 ▾", "Show Full Docs ▾")}
                 </Text>
               </Button>
             </View>
@@ -409,15 +441,19 @@ export function MainWorkbench() {
               {(tab) => {
                 const badge = () => {
                   const item = tab();
-                  if (isSchemaTab(item)) return { label: "模型", color: "#8b5cf6" };
-                  if (isProjectSettingsTab(item)) return { label: "项目", color: token("primary") };
-                  if (isFolderSettingsTab(item)) return { label: "目录", color: "#0284c7" };
+                  if (isSchemaTab(item)) return { label: tr("模型", "MODEL"), color: "#8b5cf6" };
+                  if (isProjectSettingsTab(item)) {
+                    return { label: tr("项目", "PROJ"), color: token("primary") };
+                  }
+                  if (isFolderSettingsTab(item)) return { label: tr("目录", "DIR"), color: "#0284c7" };
                   return protocolBadgeStyle(item.endpoint.kind, item.endpoint.method);
                 };
                 const title = () => {
                   const item = tab();
                   if (isSchemaTab(item)) return item.schema.name;
-                  if (isProjectSettingsTab(item)) return item.settings.name || "项目设置";
+                  if (isProjectSettingsTab(item)) {
+                    return item.settings.name || tr("项目设置", "Project Settings");
+                  }
                   if (isFolderSettingsTab(item)) return item.folder.name || item.folderPath;
                   return item.endpoint.name;
                 };
@@ -477,7 +513,7 @@ export function MainWorkbench() {
           onPress={() => scratchpadModalOpen.set(true)}
           class="h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
         >
-          <Text class="text-[11px] text-secondary-foreground">+ 速调</Text>
+          <Text class="text-[11px] text-secondary-foreground">{tr("+ 速调", "+ Quick")}</Text>
         </Button>
 
         <Button
@@ -488,7 +524,7 @@ export function MainWorkbench() {
               : "h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
           }
         >
-          <Text class="text-[11px] text-foreground">◫ 双页对比</Text>
+          <Text class="text-[11px] text-foreground">{tr("◫ 双页对比", "◫ Split Tabs")}</Text>
         </Button>
       </View>
 
@@ -498,9 +534,14 @@ export function MainWorkbench() {
         else={
           <View class="flex-1 items-center justify-center gap-3 p-6">
             <View class="items-center gap-3">
-              <Text class="text-lg font-bold text-foreground">当前没有打开的标签页</Text>
+              <Text class="text-lg font-bold text-foreground">
+                {tr("当前没有打开的标签页", "No open tabs")}
+              </Text>
               <Text class="text-xs text-muted-foreground">
-                从左侧选择接口或模型，按 ⌘N 新建速调，或按 ⌘W 关闭当前项目「{project()?.name}」
+                {tr(
+                  `从左侧选择接口或模型，按 ⌘N 新建速调，或按 ⌘W 关闭当前项目「${project()?.name}」`,
+                  `Select an endpoint or model from the sidebar, press ⌘N for Scratchpad, or press ⌘W to close "${project()?.name}"`,
+                )}
               </Text>
               <View class="flex-row items-center gap-2">
                 <Button
@@ -508,7 +549,7 @@ export function MainWorkbench() {
                   class="px-3.5 py-1.5 rounded bg-primary items-center justify-center"
                 >
                   <Text class="text-xs font-semibold text-primary-foreground">
-                    ⚡ 新建多协议速调 ⌘N
+                    {tr("⚡ 新建多协议速调 ⌘N", "⚡ New Scratchpad ⌘N")}
                   </Text>
                 </Button>
                 <Button
@@ -516,7 +557,9 @@ export function MainWorkbench() {
                   onPress={() => handleProgressiveClose()}
                   class="px-3 py-1.5 rounded bg-secondary hover:bg-destructive/15 border border-border"
                 >
-                  <Text class="text-xs text-secondary-foreground">关闭当前项目 ⌘W</Text>
+                  <Text class="text-xs text-secondary-foreground">
+                    {tr("关闭当前项目 ⌘W", "Close Project ⌘W")}
+                  </Text>
                 </Button>
               </View>
               <View class="flex-row gap-2 pt-1">

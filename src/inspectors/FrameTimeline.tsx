@@ -4,6 +4,7 @@
 import { computed, signal, Text, View } from "nsh";
 import { Button, DataTable, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import type { WireFrame } from "wiredeck-native";
+import { tr } from "../i18n";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 
 export interface FrameTimelineProps {
@@ -49,10 +50,10 @@ export function FrameTimeline(props: FrameTimelineProps) {
       seq: `#${f.seq ?? 0}`,
       dir:
         f.direction === "outgoing"
-          ? "↗ 发送"
+          ? tr("↗ 发送", "↗ Send")
           : f.direction === "incoming"
-            ? "↙ 接收"
-            : "• 系统",
+            ? tr("↙ 接收", "↙ Recv")
+            : tr("• 系统", "• Sys"),
       channel: f.matchedEvent ? `${f.channel} (${f.matchedEvent})` : (f.channel ?? ""),
       delta: `+${((f.deltaUs ?? 0) / 1000).toFixed(1)}ms`,
       size: `${f.sizeBytes ?? 0}B`,
@@ -95,12 +96,18 @@ export function FrameTimeline(props: FrameTimelineProps) {
       <View class="flex-row items-center justify-between gap-2">
         <Input
           value={filterText()}
-          placeholder="过滤帧内容 / channel / 匹配事件名..."
+          placeholder={tr(
+            "过滤帧内容 / channel / 匹配事件名...",
+            "Filter frame payload / channel / matched event...",
+          )}
           onChange={(e) => filterText.set(e.value)}
           class="flex-1 h-7 px-2 text-xs bg-background text-foreground border border-border rounded"
         />
         <Text class="text-[11px] font-mono text-muted-foreground">
-          {filtered().length} / {props.frames().length} 帧
+          {tr(
+            `${filtered().length} / ${props.frames().length} 帧`,
+            `${filtered().length} / ${props.frames().length} frames`,
+          )}
         </Text>
       </View>
 
@@ -118,10 +125,10 @@ export function FrameTimeline(props: FrameTimelineProps) {
             stripe={true}
             columns={[
               { key: "seq", title: "#", width: 52, align: "center" },
-              { key: "dir", title: "方向", width: 68 },
-              { key: "channel", title: "通道 / 事件", width: 148 },
-              { key: "delta", title: "间隔", width: 76, align: "center" },
-              { key: "summary", title: "载荷摘要", width: 260, grow: 1 },
+              { key: "dir", title: tr("方向", "Dir"), width: 68 },
+              { key: "channel", title: tr("通道 / 事件", "Channel / Event"), width: 148 },
+              { key: "delta", title: tr("间隔", "Delta"), width: 76, align: "center" },
+              { key: "summary", title: tr("载荷摘要", "Payload Summary"), width: 260, grow: 1 },
             ]}
             data={tableRows()}
             onSelectionChange={(e) => {
@@ -132,7 +139,7 @@ export function FrameTimeline(props: FrameTimelineProps) {
             empty={
               <View class="p-6 items-center justify-center">
                 <Text class="text-xs text-muted-foreground">
-                  {props.emptyText ?? "等待连接或消息帧..."}
+                  {props.emptyText ?? tr("等待连接或消息帧...", "Waiting for connection or frames...")}
                 </Text>
               </View>
             }
@@ -143,8 +150,11 @@ export function FrameTimeline(props: FrameTimelineProps) {
           <View class="flex-row items-center justify-between">
             <Text class="text-xs font-semibold text-foreground">
               {selectedFrame()
-                ? `帧 #${selectedFrame()?.seq} · ${selectedFrame()?.channel}`
-                : "选择帧查看详情"}
+                ? tr(
+                    `帧 #${selectedFrame()?.seq} · ${selectedFrame()?.channel}`,
+                    `Frame #${selectedFrame()?.seq} · ${selectedFrame()?.channel}`,
+                  )
+                : tr("选择帧查看详情", "Select a frame to inspect")}
             </Text>
             <View class="flex-row gap-1">
               {(["json", "text", "hex", "base64"] as const).map((m) => (
@@ -165,7 +175,10 @@ export function FrameTimeline(props: FrameTimelineProps) {
             value={formattedPayload}
             language={() => (formatMode() === "json" ? "json" : "text")}
             readOnly={true}
-            placeholder="选择左侧消息帧查看格式化载荷 (JSON / TEXT / HEX / BASE64)..."
+            placeholder={tr(
+              "选择左侧消息帧查看格式化载荷 (JSON / TEXT / HEX / BASE64)...",
+              "Select a frame on the left to inspect formatted payload (JSON / TEXT / HEX / BASE64)...",
+            )}
             showToolbar={false}
           />
         </ResizablePanel>

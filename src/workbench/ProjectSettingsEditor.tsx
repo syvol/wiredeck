@@ -16,6 +16,7 @@ import { WorkspaceApi } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
+import { tr } from "../i18n";
 import { TitleIcon } from "../shell/TitleIcon";
 import {
   editProjectSettingsTab,
@@ -66,7 +67,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
     try {
       return WorkspaceApi.previewProjectYaml(settings());
     } catch (err) {
-      return `# YAML 预览失败: ${String(err)}`;
+      return tr(`# YAML 预览失败: ${String(err)}`, `# YAML preview failed: ${String(err)}`);
     }
   });
 
@@ -86,11 +87,23 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
     const assertCount = (s.pipeline?.assertions ?? []).length;
     const protoCount = (s.protoDirs ?? []).length;
     return [
-      { id: "overview", label: "概览" },
-      { id: "auth", label: `公共鉴权 (${s.auth?.authType || "none"})` },
-      { id: "params", label: `公共参数 (${hdrCount + qryCount})` },
-      { id: "globals", label: `全局变量 (${globCount})` },
-      { id: "pipeline", label: `脚本与断言 (${assertCount})` },
+      { id: "overview", label: tr("概览", "Overview") },
+      {
+        id: "auth",
+        label: tr(
+          `公共鉴权 (${s.auth?.authType || "none"})`,
+          `Auth (${s.auth?.authType || "none"})`,
+        ),
+      },
+      {
+        id: "params",
+        label: tr(`公共参数 (${hdrCount + qryCount})`, `Common Params (${hdrCount + qryCount})`),
+      },
+      { id: "globals", label: tr(`全局变量 (${globCount})`, `Globals (${globCount})`) },
+      {
+        id: "pipeline",
+        label: tr(`脚本与断言 (${assertCount})`, `Scripts & Assertions (${assertCount})`),
+      },
       { id: "protos", label: `gRPC Proto (${protoCount})` },
     ];
   });
@@ -128,7 +141,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
             <View class="p-3 rounded-lg bg-card border border-border gap-3">
               <View class="flex-row items-center gap-3 flex-wrap">
                 <View class="flex-1 min-w-48 gap-1">
-                  <Text class="text-[11px] font-medium text-muted-foreground">项目名称</Text>
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    {tr("项目名称", "Project Name")}
+                  </Text>
                   <Input
                     value={settings().name ?? ""}
                     placeholder="Payment Platform API"
@@ -140,7 +155,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                 </View>
 
                 <View class="w-36 gap-1">
-                  <Text class="text-[11px] font-medium text-muted-foreground">API 版本 (OpenAPI)</Text>
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    {tr("API 版本 (OpenAPI)", "API Version (OpenAPI)")}
+                  </Text>
                   <Input
                     testID="project-settings-version-input"
                     value={settings().version ?? ""}
@@ -153,7 +170,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                 </View>
 
                 <View class="w-56 gap-1">
-                  <Text class="text-[11px] font-medium text-muted-foreground">默认激活环境</Text>
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    {tr("默认激活环境", "Default Environment")}
+                  </Text>
                   <AppSelect
                     testID="project-settings-default-env-select"
                     value={settings().defaultEnvironment || null}
@@ -182,12 +201,17 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
               </View>
 
               <View class="gap-1">
-                <Text class="text-[11px] font-medium text-muted-foreground">项目说明文档 (Markdown)</Text>
+                <Text class="text-[11px] font-medium text-muted-foreground">
+                  {tr("项目说明文档 (Markdown)", "Project Documentation (Markdown)")}
+                </Text>
                 <Input
                   testID="project-settings-desc-input"
                   multiline={true}
                   value={settings().description ?? ""}
-                  placeholder="补充项目架构说明、联调规范或鉴权约定..."
+                  placeholder={tr(
+                    "补充项目架构说明、联调规范或鉴权约定...",
+                    "Describe project architecture, integration guidelines, or auth conventions...",
+                  )}
                   onChange={(e) =>
                     editProjectSettingsTab((prev) => ({ ...prev, description: e.value }))
                   }
@@ -200,10 +224,10 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
             <View class="flex-row items-center gap-2 flex-wrap">
               {(
                 [
-                  ["目录数", String((project()?.folders ?? []).length), "collections/**/_folder.yaml"],
-                  ["接口资产", String((project()?.endpoints ?? []).length), "HTTP / WS / SSE / MCP / gRPC"],
-                  ["运行环境", String((project()?.environments ?? []).length), "environments/*.yaml"],
-                  ["共享模型", String((project()?.schemas ?? []).length), "schemas/*.schema.yaml"],
+                  [tr("目录数", "Folders"), String((project()?.folders ?? []).length), "collections/**/_folder.yaml"],
+                  [tr("接口资产", "Endpoints"), String((project()?.endpoints ?? []).length), "HTTP / WS / SSE / MCP / gRPC"],
+                  [tr("运行环境", "Environments"), String((project()?.environments ?? []).length), "environments/*.yaml"],
+                  [tr("共享模型", "Models"), String((project()?.schemas ?? []).length), "schemas/*.schema.yaml"],
                 ] as const
               ).map(([title, count, sub]) => (
                 <View class="flex-1 min-w-36 p-2.5 rounded-lg bg-card border border-border gap-0.5">
@@ -224,7 +248,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                 onPress={() => envModalOpen.set(true)}
                 class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
               >
-                <Text class="text-[11px] text-secondary-foreground">管理环境与密钥 ↗</Text>
+                <Text class="text-[11px] text-secondary-foreground">
+                  {tr("管理环境与密钥 ↗", "Environments & Secrets ↗")}
+                </Text>
               </Button>
             </View>
           </View>
@@ -236,15 +262,17 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
         <Scroll class="flex-1">
           <View class="p-3 rounded-lg bg-card border border-border gap-3">
             <View class="flex-row items-center gap-2">
-              <Text class="text-xs font-medium text-foreground w-24 shrink-0">默认鉴权</Text>
+              <Text class="text-xs font-medium text-foreground w-24 shrink-0">
+                {tr("默认鉴权", "Default Auth")}
+              </Text>
               <AppSelect
                 testID="project-auth-type-select"
                 value={settings().auth?.authType || "none"}
                 options={[
-                  { value: "none", title: "No Auth", subtitle: "项目默认不附加鉴权" },
+                  { value: "none", title: "No Auth", subtitle: tr("项目默认不附加鉴权", "No default auth on project") },
                   { value: "bearer", title: "Bearer Token", subtitle: "Authorization: Bearer <token>" },
                   { value: "basic", title: "Basic Auth", subtitle: "Username & Password" },
-                  { value: "apiKey", title: "API Key", subtitle: "Header 或 Query 注入" },
+                  { value: "apiKey", title: "API Key", subtitle: tr("Header 或 Query 注入", "Inject via Header or Query") },
                 ]}
                 onChange={(val) => {
                   if (val) {
@@ -286,7 +314,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
 
             <If when={settings().auth?.authType === "basic"}>
               <View class="flex-row items-center gap-2">
-                <Text class="text-xs text-muted-foreground w-24 shrink-0">凭据</Text>
+                <Text class="text-xs text-muted-foreground w-24 shrink-0">
+                  {tr("凭据", "Credentials")}
+                </Text>
                 <Input
                   testID="project-auth-basic-user"
                   value={settings().auth?.username ?? ""}
@@ -317,7 +347,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                   class="h-8 px-2.5 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
                 >
                   <Text class="text-[11px] text-secondary-foreground">
-                    {showBasicPassword() ? "隐藏" : "显示"}
+                    {showBasicPassword() ? tr("隐藏", "Hide") : tr("显示", "Show")}
                   </Text>
                 </Button>
               </View>
@@ -331,7 +361,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
             >
               <View class="gap-2">
                 <View class="flex-row items-center gap-2">
-                  <Text class="text-xs text-muted-foreground w-24 shrink-0">Key 名称</Text>
+                  <Text class="text-xs text-muted-foreground w-24 shrink-0">
+                    {tr("Key 名称", "Key Name")}
+                  </Text>
                   <Input
                     testID="project-auth-apikey-name"
                     value={settings().auth?.apiKeyName ?? ""}
@@ -346,7 +378,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                   />
                 </View>
                 <View class="flex-row items-center gap-2">
-                  <Text class="text-xs text-muted-foreground w-24 shrink-0">Key 值</Text>
+                  <Text class="text-xs text-muted-foreground w-24 shrink-0">
+                    {tr("Key 值", "Key Value")}
+                  </Text>
                   <Input
                     testID="project-auth-apikey-val"
                     value={settings().auth?.apiKeyValue ?? ""}
@@ -361,13 +395,15 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                   />
                 </View>
                 <View class="flex-row items-center gap-2">
-                  <Text class="text-xs text-muted-foreground w-24 shrink-0">注入位置</Text>
+                  <Text class="text-xs text-muted-foreground w-24 shrink-0">
+                    {tr("注入位置", "Add To")}
+                  </Text>
                   <AppSelect
                     testID="project-auth-apikey-in"
                     value={settings().auth?.apiKeyIn || "header"}
                     options={[
-                      { value: "header", title: "Header", subtitle: "请求头注入" },
-                      { value: "query", title: "Query", subtitle: "URL 查询参数注入" },
+                      { value: "header", title: "Header", subtitle: tr("请求头注入", "Request header") },
+                      { value: "query", title: "Query", subtitle: tr("URL 查询参数注入", "URL query param") },
                     ]}
                     onChange={(val) => {
                       if (val) {
@@ -414,7 +450,10 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                     : "text-xs text-secondary-foreground"
                 }
               >
-                公共 Headers ({(settings().headers ?? []).length})
+                {tr(
+                  `公共 Headers (${(settings().headers ?? []).length})`,
+                  `Common Headers (${(settings().headers ?? []).length})`,
+                )}
               </Text>
             </Button>
             <Button
@@ -433,7 +472,10 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                     : "text-xs text-secondary-foreground"
                 }
               >
-                公共 Query ({(settings().query ?? []).length})
+                {tr(
+                  `公共 Query (${(settings().query ?? []).length})`,
+                  `Common Query (${(settings().query ?? []).length})`,
+                )}
               </Text>
             </Button>
           </View>
@@ -444,8 +486,8 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
               showDocMeta={() => false}
               keyPlaceholder="X-Tenant-Id"
               valuePlaceholder="{{tenant_id}}"
-              emptyLabel="暂无项目公共 Header"
-              addLabel="+ 添加公共 Header"
+              emptyLabel={tr("暂无项目公共 Header", "No project common headers")}
+              addLabel={tr("+ 添加公共 Header", "+ Add Common Header")}
               testIDPrefix="project-header"
               onChange={(rows) =>
                 editProjectSettingsTab((prev) => ({ ...prev, headers: rows }))
@@ -459,8 +501,8 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
               showDocMeta={() => false}
               keyPlaceholder="region"
               valuePlaceholder="{{region}}"
-              emptyLabel="暂无项目公共 Query"
-              addLabel="+ 添加公共 Query"
+              emptyLabel={tr("暂无项目公共 Query", "No project common query params")}
+              addLabel={tr("+ 添加公共 Query", "+ Add Common Query")}
               testIDPrefix="project-query"
               onChange={(rows) =>
                 editProjectSettingsTab((prev) => ({ ...prev, query: rows }))
@@ -475,7 +517,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
         <View class="flex-1 flex-col min-h-0 gap-2 overflow-hidden">
           <View class="px-3 py-2 rounded-lg bg-muted/40 border border-border flex-row items-center justify-between gap-2 flex-wrap">
             <View class="flex-row items-center gap-1.5 flex-wrap">
-              <Text class="text-[11px] font-medium text-muted-foreground">四层变量优先级:</Text>
+              <Text class="text-[11px] font-medium text-muted-foreground">
+                {tr("四层变量优先级:", "4-Layer Precedence:")}
+              </Text>
               <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
                 <Text class="text-[10px] font-mono text-muted-foreground">Runtime</Text>
               </View>
@@ -485,12 +529,14 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
               </View>
               <Text class="text-[10px] text-muted-foreground">&gt;</Text>
               <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
-                <Text class="text-[10px] font-mono text-muted-foreground">环境 YAML</Text>
+                <Text class="text-[10px] font-mono text-muted-foreground">
+                  {tr("环境 YAML", "Env YAML")}
+                </Text>
               </View>
               <Text class="text-[10px] text-muted-foreground">&gt;</Text>
               <View class="px-1.5 py-0.5 rounded bg-primary/15 border border-primary/40">
                 <Text class="text-[10px] font-mono font-semibold text-primary">
-                  项目 globals
+                  {tr("项目 globals", "Project globals")}
                 </Text>
               </View>
             </View>
@@ -498,7 +544,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
               onPress={() => envModalOpen.set(true)}
               class="h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
             >
-              <Text class="text-[10px] text-secondary-foreground">环境与密钥 ↗</Text>
+              <Text class="text-[10px] text-secondary-foreground">
+                {tr("环境与密钥 ↗", "Envs & Secrets ↗")}
+              </Text>
             </Button>
           </View>
 
@@ -517,7 +565,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                 }
                 class="px-2 py-0.5 rounded bg-primary/15 hover:bg-primary/25 border border-primary/40"
               >
-                <Text class="text-[10px] font-semibold text-primary">+ 添加变量</Text>
+                <Text class="text-[10px] font-semibold text-primary">
+                  {tr("+ 添加变量", "+ Add Variable")}
+                </Text>
               </Button>
             </View>
             <Scroll class="flex-1">
@@ -526,7 +576,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                   when={globalRows().length > 0}
                   else={
                     <View class="py-8 items-center justify-center gap-2">
-                      <Text class="text-xs text-muted-foreground">暂无项目全局变量</Text>
+                      <Text class="text-xs text-muted-foreground">
+                        {tr("暂无项目全局变量", "No project global variables")}
+                      </Text>
                     </View>
                   }
                 >
@@ -536,7 +588,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                         <Input
                           testID={`project-global-key-${idx()}`}
                           value={row().key}
-                          placeholder="变量名（如 app_id）"
+                          placeholder={tr("变量名（如 app_id）", "Variable key (e.g. app_id)")}
                           onChange={(e) => {
                             const next = globalRows().map((r) =>
                               r.id === row().id ? { ...r, key: e.value } : r,
@@ -548,7 +600,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                         <Input
                           testID={`project-global-val-${idx()}`}
                           value={row().value}
-                          placeholder="默认值"
+                          placeholder={tr("默认值", "Default value")}
                           onChange={(e) => {
                             const next = globalRows().map((r) =>
                               r.id === row().id ? { ...r, value: e.value } : r,
@@ -579,17 +631,21 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
       <If when={props.tab().subTab === "pipeline"}>
         <View class="flex-1 flex-col min-h-0 gap-2 overflow-hidden">
           <View class="px-3 py-1.5 rounded-lg bg-muted/40 border border-border flex-row items-center gap-1.5 flex-wrap">
-            <Text class="text-[11px] text-muted-foreground">执行级联顺序:</Text>
+            <Text class="text-[11px] text-muted-foreground">
+              {tr("执行级联顺序:", "Cascade Order:")}
+            </Text>
             <View class="px-1.5 py-0.5 rounded bg-primary/15 border border-primary/40">
               <Text class="text-[10px] font-semibold text-primary">1. Project</Text>
             </View>
             <Text class="text-[10px] text-muted-foreground">→</Text>
             <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
-              <Text class="text-[10px] text-muted-foreground">2. 目录 (_folder.yaml)</Text>
+              <Text class="text-[10px] text-muted-foreground">
+                {tr("2. 目录 (_folder.yaml)", "2. Folder (_folder.yaml)")}
+              </Text>
             </View>
             <Text class="text-[10px] text-muted-foreground">→</Text>
             <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
-              <Text class="text-[10px] text-muted-foreground">3. 子接口</Text>
+              <Text class="text-[10px] text-muted-foreground">{tr("3. 子接口", "3. Endpoint")}</Text>
             </View>
           </View>
 
@@ -616,7 +672,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                         : "text-[11px] text-secondary-foreground"
                     }
                   >
-                    前置脚本 (Pre-request)
+                    {tr("前置脚本 (Pre-request)", "Pre-request Script")}
                   </Text>
                 </Button>
                 <Button
@@ -635,7 +691,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                         : "text-[11px] text-secondary-foreground"
                     }
                   >
-                    后置脚本 (Post-response)
+                    {tr("后置脚本 (Post-response)", "Post-response Script")}
                   </Text>
                 </Button>
               </View>
@@ -675,7 +731,10 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
               <View class="flex-1 flex-col bg-card border border-border rounded-lg overflow-hidden">
                 <View class="flex-row items-center justify-between px-2.5 py-1.5 bg-muted/60 border-b border-border">
                   <Text class="text-[11px] font-semibold text-muted-foreground">
-                    项目公共断言 (Rust 原生执行 · 级联所有接口)
+                    {tr(
+                      "项目公共断言 (Rust 原生执行 · 级联所有接口)",
+                      "Project Common Assertions (Native Rust · cascades to all endpoints)",
+                    )}
                   </Text>
                   <Button
                     testID="project-assertion-add-btn"
@@ -686,14 +745,16 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                           ...(prev.pipeline ?? {}),
                           assertions: [
                             ...(prev.pipeline?.assertions ?? []),
-                            { name: "响应耗时", expr: "latency_ms < 2000", enabled: true },
+                            { name: tr("响应耗时", "Latency"), expr: "latency_ms < 2000", enabled: true },
                           ],
                         },
                       }))
                     }
                     class="px-2 py-0.5 rounded bg-primary/15 hover:bg-primary/25 border border-primary/40"
                   >
-                    <Text class="text-[10px] font-semibold text-primary">+ 公共断言</Text>
+                    <Text class="text-[10px] font-semibold text-primary">
+                      {tr("+ 公共断言", "+ Common Assertion")}
+                    </Text>
                   </Button>
                 </View>
                 <Scroll class="flex-1">
@@ -723,7 +784,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                           />
                           <Input
                             value={rule().name ?? ""}
-                            placeholder="断言名称"
+                            placeholder={tr("断言名称", "Assertion name")}
                             onChange={(e) =>
                               editProjectSettingsTab((prev) => {
                                 const list = [...(prev.pipeline?.assertions ?? [])];
@@ -783,7 +844,10 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
         <View class="flex-1 flex-col bg-card border border-border rounded-lg overflow-hidden">
           <View class="flex-row items-center justify-between px-3 py-2 bg-muted/60 border-b border-border">
             <Text class="text-[11px] font-semibold text-muted-foreground">
-              protos.include_dirs · gRPC Protobuf 搜索根目录
+              {tr(
+                "protos.include_dirs · gRPC Protobuf 搜索根目录",
+                "protos.include_dirs · gRPC Protobuf Include Directories",
+              )}
             </Text>
             <Button
               testID="project-proto-add-btn"
@@ -795,7 +859,9 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
               }
               class="px-2 py-0.5 rounded bg-primary/15 hover:bg-primary/25 border border-primary/40"
             >
-              <Text class="text-[10px] font-semibold text-primary">+ 添加目录</Text>
+              <Text class="text-[10px] font-semibold text-primary">
+                {tr("+ 添加目录", "+ Add Directory")}
+              </Text>
             </Button>
           </View>
           <Scroll class="flex-1">
@@ -806,7 +872,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                     <Input
                       testID={`project-proto-dir-${idx()}`}
                       value={dir()}
-                      placeholder="./protos 或相对/绝对路径"
+                      placeholder={tr("./protos 或相对/绝对路径", "./protos or relative/absolute path")}
                       onChange={(e) =>
                         editProjectSettingsTab((prev) => {
                           const list = [...(prev.protoDirs ?? [])];
@@ -846,12 +912,12 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
       <View class="flex-row items-center justify-between gap-2 min-w-0">
         <View class="flex-1 flex-row items-center gap-2 min-w-0">
           <View class="px-2 py-0.5 rounded-md bg-primary/15 border border-primary/40 shrink-0">
-            <Text class="text-[11px] font-semibold text-primary">项目</Text>
+            <Text class="text-[11px] font-semibold text-primary">{tr("项目", "Project")}</Text>
           </View>
           <Input
             testID="project-settings-name-input"
             value={settings().name ?? ""}
-            placeholder="项目名称"
+            placeholder={tr("项目名称", "Project name")}
             onChange={(e) =>
               editProjectSettingsTab((prev) => ({ ...prev, name: e.value }))
             }
@@ -861,7 +927,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
             <Text class="text-[11px] font-mono text-muted-foreground">project.yaml</Text>
           </View>
           <Text class="text-[11px] text-muted-foreground shrink-0">
-            {props.tab().hasDraft ? "未保存" : "已保存"}
+            {props.tab().hasDraft ? tr("未保存", "Unsaved") : tr("已保存", "Saved")}
           </Text>
         </View>
 
@@ -891,7 +957,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
               onPress={resetProjectSettingsDraft}
               class="h-8 px-2.5 rounded-md bg-muted hover:bg-accent border border-border items-center justify-center"
             >
-              <Text class="text-xs text-muted-foreground">重置</Text>
+              <Text class="text-xs text-muted-foreground">{tr("重置", "Reset")}</Text>
             </Button>
           </If>
           <Button
@@ -901,7 +967,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
             class="h-8 px-3 rounded-md bg-primary items-center justify-center disabled:opacity-50"
           >
             <Text class="text-xs font-semibold text-primary-foreground">
-              {props.tab().saving ? "保存中…" : "保存 YAML  ⌘S"}
+              {props.tab().saving ? tr("保存中…", "Saving…") : tr("保存 YAML  ⌘S", "Save YAML  ⌘S")}
             </Text>
           </Button>
         </View>
@@ -930,7 +996,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
               value={() => yamlPreview()}
               language={() => "yaml"}
               readOnly={true}
-              toolbarLabel="project.yaml (实时预览)"
+              toolbarLabel={tr("project.yaml (实时预览)", "project.yaml (Live Preview)")}
             />
           </ResizablePanel>
         </ResizablePanelGroup>

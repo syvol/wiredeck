@@ -15,6 +15,7 @@ import {
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
+import { tr } from "../i18n";
 import { FrameTimeline } from "../inspectors/FrameTimeline";
 import {
   activeEnvironment,
@@ -83,8 +84,14 @@ export function GrpcPanel(props: GrpcPanelProps) {
         title: resolved.fallback ? `${explicitSvc} → ${resolved.key}` : resolved.key,
         subtitle: resolved.fallback
           ? resolved.url
-            ? `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`
-            : `当前环境未定义 ${explicitSvc}`
+            ? tr(
+                `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`,
+                `${explicitSvc} is not defined in this environment; falling back to ${resolved.url}`,
+              )
+            : tr(
+                `当前环境未定义 ${explicitSvc}`,
+                `${explicitSvc} is not defined in this environment`,
+              )
           : resolved.url,
       });
     }
@@ -110,7 +117,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
         <AppSelect
           value={props.tab().endpoint.grpcSchemaMode || "proto_file"}
           options={[
-            { value: "proto_file", title: "Proto 文件", subtitle: "protox 纯 Rust 解析" },
+            { value: "proto_file", title: tr("Proto 文件", "Proto File"), subtitle: tr("protox 纯 Rust 解析", "Pure-Rust protox parser") },
             { value: "reflection", title: "Server Reflection", subtitle: "v1 / v1alpha" },
           ]}
           onChange={(val) => {
@@ -164,7 +171,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
           onPress={() => void discoverGrpcForTab(props.tab().id)}
           class="h-8 px-2.5 rounded bg-secondary border border-border items-center justify-center"
         >
-          <Text class="text-xs text-secondary-foreground">解析 / 反射</Text>
+          <Text class="text-xs text-secondary-foreground">{tr("解析 / 反射", "Parse / Reflect")}</Text>
         </Button>
 
         <Button
@@ -185,7 +192,11 @@ export function GrpcPanel(props: GrpcPanelProps) {
           }
         >
           <Text class="text-xs font-semibold text-primary-foreground">
-            {isUnary() ? "调用 Unary ⌘↩" : isStreamingActive() ? "结束流" : "启动流 ⌘↩"}
+            {isUnary()
+              ? tr("调用 Unary ⌘↩", "Invoke Unary ⌘↩")
+              : isStreamingActive()
+                ? tr("结束流", "Stop Stream")
+                : tr("启动流 ⌘↩", "Start Stream ⌘↩")}
           </Text>
         </Button>
       </View>
@@ -194,7 +205,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
       <View class="flex-row items-center gap-2 flex-wrap px-2 py-1 rounded bg-muted/40 border border-border/60">
         <AppSelect
           value={props.tab().endpoint.grpcService || null}
-          placeholder="选择 Service"
+          placeholder={tr("选择 Service", "Select Service")}
           options={props.tab().grpcServices.map((s) => ({
             value: s.fullName ?? "",
             title: s.fullName ?? "",
@@ -214,7 +225,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
           trigger={
             <View class="h-7 px-2 flex-row items-center gap-1.5 rounded bg-card hover:bg-accent border border-input">
               <Text class="text-[11px] font-mono text-foreground">
-                {props.tab().endpoint.grpcService || "未选择 Service"}
+                {props.tab().endpoint.grpcService || tr("未选择 Service", "No Service Selected")}
               </Text>
               <Text class="text-xs text-muted-foreground">▾</Text>
             </View>
@@ -225,7 +236,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
 
         <AppSelect
           value={props.tab().endpoint.grpcMethod || null}
-          placeholder="选择 Method"
+          placeholder={tr("选择 Method", "Select Method")}
           options={(selectedService()?.methods ?? []).map((m) => ({
             value: m.name ?? "",
             title: m.name ?? "",
@@ -245,7 +256,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
           trigger={
             <View class="h-7 px-2 flex-row items-center gap-1.5 rounded bg-card hover:bg-accent border border-input">
               <Text class="text-[11px] font-mono text-primary font-semibold">
-                {props.tab().endpoint.grpcMethod || "未选择 Method"}
+                {props.tab().endpoint.grpcMethod || tr("未选择 Method", "No Method Selected")}
               </Text>
               <Text class="text-xs text-muted-foreground">▾</Text>
             </View>
@@ -268,7 +279,9 @@ export function GrpcPanel(props: GrpcPanelProps) {
             }
             class="px-2 py-0.5 rounded bg-secondary border border-border"
           >
-            <Text class="text-[10px] text-secondary-foreground">生成 Proto 示例 JSON</Text>
+            <Text class="text-[10px] text-secondary-foreground">
+              {tr("生成 Proto 示例 JSON", "Generate Proto Sample JSON")}
+            </Text>
           </Button>
         </If>
 
@@ -316,7 +329,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
                   }
                   class="px-2 py-0.5 rounded bg-primary"
                 >
-                  <Text class="text-[10px] text-primary-foreground">↗ 发送流消息</Text>
+                  <Text class="text-[10px] text-primary-foreground">{tr("↗ 发送流消息", "↗ Send Stream Message")}</Text>
                 </Button>
                 <Button
                   onPress={() => void halfCloseGrpcStream(props.tab().id)}
@@ -333,7 +346,10 @@ export function GrpcPanel(props: GrpcPanelProps) {
               value={() => props.tab().endpoint.body ?? "{}"}
               language={() => "json"}
               schemaFields={() => selectedMethod()?.inputFields ?? []}
-              toolbarLabel="JSON 请求体 (Rust prost-reflect 实时转码为 Protobuf Wire 帧)"
+              toolbarLabel={tr(
+                "JSON 请求体 (Rust prost-reflect 实时转码为 Protobuf Wire 帧)",
+                "JSON Request (encoded to Protobuf wire frame via Rust prost-reflect)",
+              )}
               onChange={(val) => updateTabDraft(props.tab().id, (ep) => ({ ...ep, body: val }))}
             />
           </If>
@@ -343,8 +359,8 @@ export function GrpcPanel(props: GrpcPanelProps) {
               rows={() => props.tab().endpoint.headers ?? []}
               showDocMeta={props.showDocMeta}
               keyPlaceholder="authorization"
-              emptyLabel="无 gRPC Initial Metadata"
-              addLabel="+ 添加 Metadata"
+              emptyLabel={tr("无 gRPC Initial Metadata", "No gRPC initial metadata")}
+              addLabel={tr("+ 添加 Metadata", "+ Add Metadata")}
               onChange={(rows, isSpec) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, headers: rows }), isSpec)
               }
@@ -368,7 +384,10 @@ export function GrpcPanel(props: GrpcPanelProps) {
                 </View>
                 <FrameTimeline
                   frames={() => st()?.frames ?? []}
-                  emptyText="点击「启动流 ⌘↩」订阅 gRPC 服务端/双向 Protobuf 消息流"
+                  emptyText={tr(
+                    "点击「启动流 ⌘↩」订阅 gRPC 服务端/双向 Protobuf 消息流",
+                    'Click "Start Stream ⌘↩" to subscribe to server or bidirectional Protobuf message streams',
+                  )}
                 />
               </View>
             }
@@ -378,7 +397,11 @@ export function GrpcPanel(props: GrpcPanelProps) {
               else={
                 <View class="flex-1 bg-card border border-border rounded-md items-center justify-center p-4">
                   <Text class="text-xs text-muted-foreground">
-                    {props.tab().error || "点击「调用 Unary ⌘↩」通过 HTTP/2 动态调用 gRPC 方法"}
+                    {props.tab().error ||
+                      tr(
+                        "点击「调用 Unary ⌘↩」通过 HTTP/2 动态调用 gRPC 方法",
+                        'Click "Invoke Unary ⌘↩" to dynamically invoke the gRPC method over HTTP/2',
+                      )}
                   </Text>
                 </View>
               }

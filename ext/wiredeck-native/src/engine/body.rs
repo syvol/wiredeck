@@ -62,14 +62,24 @@ struct Field {
 }
 
 fn decode(data: &str) -> Result<Vec<u8>, String> {
-    STANDARD
-        .decode(data.trim())
-        .map_err(|e| format!("无效的 Base64 文件内容: {e}"))
+    STANDARD.decode(data.trim()).map_err(|e| {
+        if crate::i18n::is_english() {
+            format!("Invalid Base64 file content: {e}")
+        } else {
+            format!("无效的 Base64 文件内容: {e}")
+        }
+    })
 }
 
 fn form_fields(body: &str, vars: &BTreeMap<String, String>) -> Result<Vec<Field>, String> {
     let mut fields: Vec<Field> = if body.trim_start().starts_with('[') {
-        serde_json::from_str(body).map_err(|e| format!("无效的表单字段: {e}"))?
+        serde_json::from_str(body).map_err(|e| {
+            if crate::i18n::is_english() {
+                format!("Invalid form fields: {e}")
+            } else {
+                format!("无效的表单字段: {e}")
+            }
+        })?
     } else {
         // Legacy 'form' endpoints contain a URL-encoded string.
         url::form_urlencoded::parse(body.as_bytes())
@@ -105,7 +115,11 @@ fn multipart(fields: Vec<Field>, boundary: &str) -> Result<Vec<u8>, String> {
         );
         if let Some(file) = field.file {
             if file.name.is_empty() {
-                return Err(format!("请为字段 {name} 选择文件"));
+                return Err(if crate::i18n::is_english() {
+                    format!("Please choose a file for field {name}")
+                } else {
+                    format!("请为字段 {name} 选择文件")
+                });
             }
             let filename = quoted(&file.name);
             let mime = if file.mime.is_empty() {
@@ -113,7 +127,8 @@ fn multipart(fields: Vec<Field>, boundary: &str) -> Result<Vec<u8>, String> {
             } else {
                 &file.mime
             };
-            http::HeaderValue::from_str(mime).map_err(|_| "无效的文件类型")?;
+            http::HeaderValue::from_str(mime)
+                .map_err(|_| crate::i18n::tr("无效的文件类型", "Invalid file media type"))?;
             out.extend_from_slice(
                 format!("; filename=\"{filename}\"\r\nContent-Type: {mime}\r\n\r\n").as_bytes(),
             );
@@ -138,7 +153,7 @@ fn graphql(body: &str, vars: &BTreeMap<String, String>) -> Result<Vec<u8>, Strin
     let query = payload["query"]
         .as_str()
         .filter(|q| !q.trim().is_empty())
-        .ok_or("请输入 GraphQL 查询")?;
+        .ok_or_else(|| crate::i18n::tr("请输入 GraphQL 查询", "Please enter a GraphQL query"))?;
     payload["query"] = Value::String(interpolate(query, vars));
     if let Some(name) = payload["operationName"].as_str() {
         if name.trim().is_empty() {
@@ -155,10 +170,19 @@ fn graphql(body: &str, vars: &BTreeMap<String, String>) -> Result<Vec<u8>, Strin
         if raw.trim().is_empty() {
             payload.as_object_mut().unwrap().remove("variables");
         } else {
-            let parsed: Value = serde_json::from_str(&interpolate(&raw, vars))
-                .map_err(|e| format!("GraphQL Variables 不是有效的 JSON: {e}"))?;
+            let parsed: Value = serde_json::from_str(&interpolate(&raw, vars)).map_err(|e| {
+                if crate::i18n::is_english() {
+                    format!("GraphQL Variables is not valid JSON: {e}")
+                } else {
+                    format!("GraphQL Variables 不是有效的 JSON: {e}")
+                }
+            })?;
             if !parsed.is_object() && !parsed.is_null() {
-                return Err("GraphQL Variables 必须是 JSON 对象".into());
+                return Err(crate::i18n::tr(
+                    "GraphQL Variables 必须是 JSON 对象",
+                    "GraphQL Variables must be a JSON object",
+                )
+                .into());
             }
             *value = parsed;
         }
@@ -227,20 +251,36 @@ pub fn encode(
         }
         "binary" => {
             if body.trim().is_empty() {
-                return Err("请先选择二进制文件".into());
+                return Err(crate::i18n::tr("请先选择二进制文件", "Please choose a binary file first").into());
             }
             if body.trim_start().starts_with('{') {
-                let file: Attachment =
-                    serde_json::from_str(body).map_err(|e| format!("无效的二进制文件: {e}"))?;
+                let file: Attachment = serde_json::from_str(body).map_err(|e| {
+                    if crate::i18n::is_english() {
+                        format!("Invalid binary file: {e}")
+                    } else {
+                        format!("无效的二进制文件: {e}")
+                    }
+                })?;
                 decode(&file.base64)?
             } else {
                 decode(body)?
             }
         }
         "msgpack" => {
-            let value: Value = serde_json::from_str(&interpolate(body, vars))
-                .map_err(|e| format!("MessagePack 输入不是有效的 JSON: {e}"))?;
-            rmp_serde::to_vec_named(&value).map_err(|e| format!("MessagePack 编码失败: {e}"))?
+            let value: Value = serde_json::from_str(&interpolate(body, vars)).map_err(|e| {
+                if crate::i18n::is_english() {
+                    format!("MessagePack input is not valid JSON: {e}")
+                } else {
+                    format!("MessagePack 输入不是有效的 JSON: {e}")
+                }
+            })?;
+            rmp_serde::to_vec_named(&value).map_err(|e| {
+                if crate::i18n::is_english() {
+                    format!("MessagePack encoding failed: {e}")
+                } else {
+                    format!("MessagePack 编码失败: {e}")
+                }
+            })?
         }
         "graphql" => {
             // The editor always sends a JSON envelope, including when the

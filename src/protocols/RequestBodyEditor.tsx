@@ -4,6 +4,7 @@ import { Button, Checkbox, Input } from "nsh/base";
 import type { KvParam } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
+import { tr } from "../i18n";
 import { notify, type OpenTab, updateTabDraft, workspaceKey } from "../state/store";
 import { BODY_TYPES, bodyType } from "./bodyTypes";
 
@@ -64,12 +65,12 @@ function FileButton(props: { id: string; file?: FileValue; inline?: boolean; onP
     try {
       const [picked] = await Picker.pickFiles({ multiple: false });
       if (!picked || !mounted) return;
-      if (!picked.file) throw new Error("所选文件过大，无法读取");
+      if (!picked.file) throw new Error(tr("所选文件过大，无法读取", "Selected file is too large to read"));
       const base64 = Buffer.from(await picked.file.arrayBuffer()).toString("base64");
       if (!mounted || workspace !== workspaceKey()) return;
       props.onPick({ name: picked.name, type: picked.type, size: picked.size, base64 });
     } catch (err) {
-      notify(`选择文件失败 · ${String(err)}`, "error");
+      notify(tr(`选择文件失败 · ${String(err)}`, `Failed to pick file · ${String(err)}`), "error");
     }
   };
   return (
@@ -80,7 +81,9 @@ function FileButton(props: { id: string; file?: FileValue; inline?: boolean; onP
         ? "h-7 px-2 flex-row gap-2 items-center rounded hover:bg-accent"
         : "h-7 px-2.5 flex-row gap-2 items-center rounded-md border border-input bg-card hover:bg-accent"}
     >
-      <Text class="text-xs text-primary font-medium">{props.file?.name ? "更换文件" : "选择文件"}</Text>
+      <Text class="text-xs text-primary font-medium">
+        {props.file?.name ? tr("更换文件", "Replace File") : tr("选择文件", "Choose File")}
+      </Text>
       <If when={props.file?.name}>
         <Text class="text-xs text-foreground min-w-0 shrink line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>
           {props.file?.name}
@@ -122,10 +125,10 @@ function formRows(body: string): FormRow[] {
 
 // Header and cells use the same proportions, including in the split workbench.
 const formColumns = [
-  { label: "参数名", flex: 21 },
-  { label: "参数值", flex: 28 },
-  { label: "类型", flex: 15 },
-  { label: "说明", flex: 36 },
+  { zh: "参数名", en: "Key", flex: 21 },
+  { zh: "参数值", en: "Value", flex: 28 },
+  { zh: "类型", en: "Type", flex: 15 },
+  { zh: "说明", en: "Description", flex: 36 },
 ];
 
 function FormEditor(props: BodyProps) {
@@ -151,7 +154,7 @@ function FormEditor(props: BodyProps) {
         <View class="w-9 shrink-0" />
         {formColumns.map((column) => (
           <View class="min-w-0" style={{ flex: column.flex }}>
-            <Text class="px-2 text-[13px] font-medium text-muted-foreground">{column.label}</Text>
+            <Text class="px-2 text-[13px] font-medium text-muted-foreground">{tr(column.zh, column.en)}</Text>
           </View>
         ))}
         <View class="w-8 shrink-0" />
@@ -181,7 +184,7 @@ function FormEditor(props: BodyProps) {
                     ref={(input) => { names[index()] = input; }}
                     value={row().key}
                     onChange={(e) => patch(index(), { key: e.value })}
-                    placeholder={existing() ? "参数名" : "添加参数"}
+                    placeholder={existing() ? tr("参数名", "Key") : tr("添加参数", "Add parameter")}
                     autoCorrect={false}
                     autoCapitalize="none"
                     submitBehavior="submit"
@@ -201,7 +204,7 @@ function FormEditor(props: BodyProps) {
                         ref={(input) => { valueInput = input; }}
                         value={row().value ?? ""}
                         onChange={(e) => patch(index(), { value: e.value })}
-                        placeholder="参数值"
+                        placeholder={tr("参数值", "Value")}
                         autoCorrect={false}
                         autoCapitalize="none"
                         submitBehavior="submit"
@@ -213,18 +216,23 @@ function FormEditor(props: BodyProps) {
                     </If>
                   </View>
                   <View class="min-w-0" style={{ flex: formColumns[2].flex }}>
-                    <If when={multipart()} else={<Text class="px-2 text-xs text-muted-foreground">文本</Text>}>
+                    <If when={multipart()} else={<Text class="px-2 text-xs text-muted-foreground">{tr("文本", "Text")}</Text>}>
                       <AppSelect
                         testID={`body-field-type-${index()}`}
                         value={row().file ? "file" : "text"}
-                        options={[{ value: "text", title: "文本" }, { value: "file", title: "文件" }]}
+                        options={[
+                          { value: "text", title: tr("文本", "Text") },
+                          { value: "file", title: tr("文件", "File") },
+                        ]}
                         onChange={(value) => {
                           if (value === "text") patch(index(), { file: undefined });
                           if (value === "file" && !row().file) patch(index(), { file: { name: "", type: "", size: 0, base64: "" } });
                         }}
                         trigger={
                           <View class="h-7 px-2 justify-center rounded hover:bg-accent">
-                            <Text class="text-xs text-foreground">{row().file ? "文件 ▾" : "文本 ▾"}</Text>
+                            <Text class="text-xs text-foreground">
+                              {row().file ? tr("文件 ▾", "File ▾") : tr("文本 ▾", "Text ▾")}
+                            </Text>
                           </View>
                         }
                       />
@@ -235,14 +243,14 @@ function FormEditor(props: BodyProps) {
                       testID={`body-field-description-${index()}`}
                       value={row().description ?? ""}
                       onChange={(e) => patch(index(), { description: e.value })}
-                      placeholder="说明"
+                      placeholder={tr("说明", "Description")}
                       submitBehavior="submit"
                       onSubmit={nextName}
                       class="h-8 px-2 text-[13px] text-foreground rounded focus:bg-primary/5"
                     />
                   </View>
                   <Button
-                    accessibilityLabel="删除参数"
+                    accessibilityLabel={tr("删除参数", "Delete parameter")}
                     testID={`body-field-remove-${index()}`}
                     onPress={() => replace(rows().filter((_, i) => i !== index()))}
                     class="size-8 rounded hover:bg-destructive/10 items-center justify-center"
@@ -256,7 +264,9 @@ function FormEditor(props: BodyProps) {
         </Each>
       </Scroll>
       <If when={rows().some((row) => row.file?.name)}>
-        <Text class="px-2 py-1.5 text-[11px] text-muted-foreground">保存用例或同步文档时，文件内容也会写入 YAML。</Text>
+        <Text class="px-2 py-1.5 text-[11px] text-muted-foreground">
+          {tr("保存用例或同步文档时，文件内容也会写入 YAML。", "File contents are also saved to YAML when saving a case or syncing to spec.")}
+        </Text>
       </If>
     </View>
   );
@@ -291,7 +301,7 @@ function GraphqlEditor(props: BodyProps) {
         ))}
         <Input
           testID="graphql-operation-name"
-          placeholder="operationName（可选）"
+          placeholder={tr("operationName（可选）", "operationName (optional)")}
           value={payload().operationName ?? ""}
           onChange={(e) => update("operationName", e.value)}
           class="h-6 px-2 rounded border border-input bg-card text-xs text-foreground flex-1 min-w-0"
@@ -332,12 +342,15 @@ function BinaryEditor(props: BodyProps) {
         <FileButton id="body-binary-file" file={file()} onPick={(picked) => setBody(JSON.stringify(picked))} />
         <If when={props.tab().endpoint.body}>
           <Button testID="body-binary-remove" onPress={() => setBody("")} class="px-2 py-1 rounded hover:bg-accent">
-            <Text class="text-xs text-muted-foreground">移除</Text>
+            <Text class="text-xs text-muted-foreground">{tr("移除", "Remove")}</Text>
           </Button>
         </If>
       </View>
       <Text class="text-[11px] text-muted-foreground">
-        默认以 application/octet-stream 发送原始字节，保存用例或同步文档时文件内容会写入 YAML。
+        {tr(
+          "默认以 application/octet-stream 发送原始字节，保存用例或同步文档时文件内容会写入 YAML。",
+          "Raw bytes are sent as application/octet-stream by default; file contents are written to YAML when saving a case or syncing to spec.",
+        )}
       </Text>
     </View>
   );
@@ -351,7 +364,9 @@ export function RequestBodyEditor(props: BodyProps & { schemaFields: () => KvPar
         <View class="flex-1 min-w-0 min-h-0">
           <If when={kind() === "none"}>
             <View testID="body-none" class="flex-1 rounded-md border border-border items-center justify-center">
-              <Text class="text-xs text-muted-foreground">此请求不发送 Body</Text>
+              <Text class="text-xs text-muted-foreground">
+                {tr("此请求不发送 Body", "This request does not have a body")}
+              </Text>
             </View>
           </If>
           <If when={kind() === "form-data" || kind() === "x-www-form-urlencoded"}><FormEditor tab={props.tab} /></If>
@@ -362,7 +377,11 @@ export function RequestBodyEditor(props: BodyProps & { schemaFields: () => KvPar
               testID={`body-editor-${kind()}`}
               value={() => props.tab().endpoint.body ?? ""}
               language={() => kind() === "msgpack" ? "json" : kind()}
-              toolbarLabel={kind() === "msgpack" ? "JSON 输入 · 发送时编码为 MessagePack" : kind().toUpperCase()}
+              toolbarLabel={
+                kind() === "msgpack"
+                  ? tr("JSON 输入 · 发送时编码为 MessagePack", "JSON Input · Encoded as MessagePack on Send")
+                  : kind().toUpperCase()
+              }
               diagnostics={() => props.tab().diagnostics}
               schemaFields={props.schemaFields}
               onChange={(body) => updateTabDraft(props.tab().id, (ep) => ({ ...ep, body }))}

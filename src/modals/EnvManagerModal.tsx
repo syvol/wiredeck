@@ -390,10 +390,13 @@ export function EnvManagerModal() {
       <View class="px-4 py-3 border-b border-border bg-sidebar flex-row items-center justify-between gap-3">
         <View class="flex-1 min-w-0 gap-0.5">
           <Text class="text-sm font-bold text-foreground">
-            环境、多前置服务与四层变量管理
+            {tr("环境、多前置服务与四层变量管理", "Environments, Services & 4-Layer Variables")}
           </Text>
           <Text class="text-[11px] text-muted-foreground line-clamp-1">
-            优先级：Runtime (SQLite) &gt; .env.local 密钥 (Git 忽略) &gt; 当前环境 YAML &gt; 全局变量
+            {tr(
+              "优先级：Runtime (SQLite) > .env.local 密钥 (Git 忽略) > 当前环境 YAML > 全局变量",
+              "Precedence: Runtime (SQLite) > .env.local Secrets (Git-ignored) > Active Env YAML > Globals",
+            )}
           </Text>
         </View>
         <Button
@@ -401,7 +404,7 @@ export function EnvManagerModal() {
           onPress={requestCloseModal}
           class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
         >
-          <Text class="text-xs text-secondary-foreground">关闭</Text>
+          <Text class="text-xs text-secondary-foreground">{tr("关闭", "Close")}</Text>
         </Button>
       </View>
 
@@ -412,7 +415,10 @@ export function EnvManagerModal() {
           class="px-4 py-2 border-b border-amber-500/40 bg-amber-500/10 flex-row items-center justify-between gap-3"
         >
           <Text class="text-xs font-medium text-amber-700 dark:text-amber-300 flex-1 min-w-0">
-            检测到 {dirtyEnvIds().length} 个环境有未保存的 YAML 修改，是否先保存再关闭？
+            {tr(
+              `检测到 ${dirtyEnvIds().length} 个环境有未保存的 YAML 修改，是否先保存再关闭？`,
+              `${dirtyEnvIds().length} environment(s) have unsaved YAML changes. Save before closing?`,
+            )}
           </Text>
           <View class="flex-row items-center gap-2 shrink-0">
             <Button
@@ -420,21 +426,21 @@ export function EnvManagerModal() {
               onPress={() => void saveAndCloseModal()}
               class="h-7 px-3 rounded bg-primary items-center justify-center"
             >
-              <Text class="text-xs font-semibold text-primary-foreground">保存并关闭</Text>
+              <Text class="text-xs font-semibold text-primary-foreground">{tr("保存并关闭", "Save & Close")}</Text>
             </Button>
             <Button
               testID="env-discard-and-close-btn"
               onPress={discardAndCloseModal}
               class="h-7 px-2.5 rounded bg-destructive/15 hover:bg-destructive/25 border border-destructive/40 items-center justify-center"
             >
-              <Text class="text-xs font-medium text-destructive">放弃修改</Text>
+              <Text class="text-xs font-medium text-destructive">{tr("放弃修改", "Discard")}</Text>
             </Button>
             <Button
               testID="env-cancel-close-btn"
               onPress={() => confirmClose.set(false)}
               class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
             >
-              <Text class="text-xs text-secondary-foreground">继续编辑</Text>
+              <Text class="text-xs text-secondary-foreground">{tr("继续编辑", "Keep Editing")}</Text>
             </Button>
           </View>
         </View>
@@ -456,7 +462,7 @@ export function EnvManagerModal() {
                   : "text-xs font-medium text-muted-foreground"
               }
             >
-              环境与多服务 (YAML){dirtyEnvIds().length > 0 ? " ●" : ""}
+              {tr("环境与多服务 (YAML)", "Environments & Services (YAML)")}{dirtyEnvIds().length > 0 ? " ●" : ""}
             </Text>
           </Tab>
           <Tab
@@ -472,7 +478,7 @@ export function EnvManagerModal() {
                   : "text-xs font-medium text-muted-foreground"
               }
             >
-              🔒 本地私有密钥 (.env.local)
+              {tr("🔒 本地私有密钥 (.env.local)", "🔒 Local Secrets (.env.local)")}
             </Text>
           </Tab>
           <Tab
@@ -487,7 +493,7 @@ export function EnvManagerModal() {
                   : "text-xs font-medium text-muted-foreground"
               }
             >
-              ⚡ Runtime 运行态变量 (SQLite)
+              {tr("⚡ Runtime 运行态变量 (SQLite)", "⚡ Runtime Variables (SQLite)")}
             </Text>
           </Tab>
         </Tabs>
@@ -526,7 +532,7 @@ export function EnvManagerModal() {
                       <If when={activeEnvId() === env().id}>
                         <View class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 shrink-0">
                           <Text class="text-[9px] font-semibold text-emerald-600 dark:text-emerald-400">
-                            生效中
+                            {tr("生效中", "Active")}
                           </Text>
                         </View>
                       </If>
@@ -544,7 +550,7 @@ export function EnvManagerModal() {
                   onPress={() => creatingEnv.set(true)}
                   class="h-7 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                 >
-                  <Text class="text-[11px] font-medium text-secondary-foreground">+ 新建环境</Text>
+                  <Text class="text-[11px] font-medium text-secondary-foreground">{tr("+ 新建环境", "+ New Environment")}</Text>
                 </Button>
               }
             >
@@ -552,7 +558,7 @@ export function EnvManagerModal() {
                 <Input
                   testID="env-new-name-input"
                   value={newEnvName()}
-                  placeholder="环境名称 (如 QA)"
+                  placeholder={tr("环境名称 (如 QA)", "Environment name (e.g. QA)")}
                   onChange={(e) => newEnvName.set(e.value)}
                   class="h-7 px-2 text-xs bg-background text-foreground border border-input rounded"
                 />
@@ -562,7 +568,7 @@ export function EnvManagerModal() {
                     onPress={() => void createNewEnvironment()}
                     class="flex-1 h-6 rounded bg-primary items-center justify-center"
                   >
-                    <Text class="text-[10px] font-semibold text-primary-foreground">创建</Text>
+                    <Text class="text-[10px] font-semibold text-primary-foreground">{tr("创建", "Create")}</Text>
                   </Button>
                   <Button
                     onPress={() => {
@@ -571,7 +577,7 @@ export function EnvManagerModal() {
                     }}
                     class="h-6 px-2 rounded bg-secondary border border-border items-center justify-center"
                   >
-                    <Text class="text-[10px] text-secondary-foreground">取消</Text>
+                    <Text class="text-[10px] text-secondary-foreground">{tr("取消", "Cancel")}</Text>
                   </Button>
                 </View>
               </View>
@@ -594,7 +600,7 @@ export function EnvManagerModal() {
                       onPress={() => clearEnvDraft(effectiveEnvId())}
                       class="h-8 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                     >
-                      <Text class="text-xs text-muted-foreground">放弃修改</Text>
+                      <Text class="text-xs text-muted-foreground">{tr("放弃修改", "Discard")}</Text>
                     </Button>
                   </If>
                   <Button
@@ -602,7 +608,7 @@ export function EnvManagerModal() {
                     onPress={() => void activateSelectedEnv()}
                     class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                   >
-                    <Text class="text-xs text-secondary-foreground">设为激活环境</Text>
+                    <Text class="text-xs text-secondary-foreground">{tr("设为激活环境", "Set Active")}</Text>
                   </Button>
                   <Button
                     testID="env-save-btn"
@@ -610,7 +616,7 @@ export function EnvManagerModal() {
                     class="h-8 px-3 rounded bg-primary items-center justify-center"
                   >
                     <Text class="text-xs font-semibold text-primary-foreground">
-                      保存环境 YAML{isEnvDirty(effectiveEnvId()) ? " ●" : ""}
+                      {tr("保存环境 YAML", "Save Env YAML")}{isEnvDirty(effectiveEnvId()) ? " ●" : ""}
                     </Text>
                   </Button>
                 </View>
@@ -723,7 +729,10 @@ export function EnvManagerModal() {
               <View class="gap-1.5">
                 <View class="flex-row items-center justify-between">
                   <Text class="text-xs font-semibold text-foreground">
-                    多前置服务地址 (Services — HTTP / AI SSE / WS / gRPC 一键联动)
+                    {tr(
+                      "多前置服务地址 (Services — HTTP / AI SSE / WS / gRPC 一键联动)",
+                      "Multi-Service Base URLs (Services — HTTP / AI SSE / WS / gRPC)",
+                    )}
                   </Text>
                   <Button
                     testID="env-add-service-btn"
@@ -738,11 +747,14 @@ export function EnvManagerModal() {
                     }
                     class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
                   >
-                    <Text class="text-[10px] text-secondary-foreground">+ 添加服务</Text>
+                    <Text class="text-[10px] text-secondary-foreground">{tr("+ 添加服务", "+ Add Service")}</Text>
                   </Button>
                 </View>
                 <Text class="text-[11px] text-muted-foreground">
-                  各环境使用相同服务名（如 default）配置不同地址，切换环境后接口会自动切换至对应地址。
+                  {tr(
+                    "各环境使用相同服务名（如 default）配置不同地址，切换环境后接口会自动切换至对应地址。",
+                    "Use matching service names (e.g. default) across environments so endpoints switch base URLs automatically.",
+                  )}
                 </Text>
                 <Each of={editServices()} key="index">
                   {(pair, idx) => (
@@ -794,7 +806,9 @@ export function EnvManagerModal() {
               {/* Shared Variables */}
               <View class="gap-1.5">
                 <View class="flex-row items-center justify-between">
-                  <Text class="text-xs font-semibold text-foreground">团队共享变量 (Git 跟踪)</Text>
+                  <Text class="text-xs font-semibold text-foreground">
+                    {tr("团队共享变量 (Git 跟踪)", "Shared Team Variables (Git-Tracked)")}
+                  </Text>
                   <Button
                     onPress={() =>
                       updateCurrentDraft((d) => ({
@@ -804,7 +818,7 @@ export function EnvManagerModal() {
                     }
                     class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
                   >
-                    <Text class="text-[10px] text-secondary-foreground">+ 添加变量</Text>
+                    <Text class="text-[10px] text-secondary-foreground">{tr("+ 添加变量", "+ Add Variable")}</Text>
                   </Button>
                 </View>
                 <Each of={editVars()} key="index">
@@ -861,7 +875,10 @@ export function EnvManagerModal() {
         <View class="flex-1 p-4 gap-3 min-h-0 overflow-hidden">
           <View class="flex-row items-center justify-between gap-2">
             <Text class="text-xs text-muted-foreground flex-1 min-w-0">
-              存放个人 API Key / 数据库密码等机密，落盘于 environments/.env.local 并自动写入 .gitignore。
+              {tr(
+                "存放个人 API Key / 数据库密码等机密，落盘于 environments/.env.local 并自动写入 .gitignore。",
+                "Store personal API keys and passwords in environments/.env.local (auto-added to .gitignore).",
+              )}
             </Text>
             <View class="flex-row gap-2 shrink-0">
               <Button
@@ -880,20 +897,22 @@ export function EnvManagerModal() {
                       : "text-xs text-secondary-foreground"
                   }
                 >
-                  {revealAllSecrets() ? "隐藏全部原值" : "显示全部原值"}
+                  {revealAllSecrets() ? tr("隐藏全部原值", "Hide All Values") : tr("显示全部原值", "Reveal All Values")}
                 </Text>
               </Button>
               <Button
                 onPress={() => editSecrets.update((prev) => [...prev, ["NEW_SECRET", ""]])}
                 class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
               >
-                <Text class="text-xs text-secondary-foreground">+ 密钥</Text>
+                <Text class="text-xs text-secondary-foreground">{tr("+ 密钥", "+ Secret")}</Text>
               </Button>
               <Button
                 onPress={() => void saveSecrets()}
                 class="h-7 px-3 rounded bg-primary items-center justify-center"
               >
-                <Text class="text-xs font-semibold text-primary-foreground">保存 .env.local</Text>
+                <Text class="text-xs font-semibold text-primary-foreground">
+                  {tr("保存 .env.local", "Save .env.local")}
+                </Text>
               </Button>
             </View>
           </View>
@@ -903,7 +922,10 @@ export function EnvManagerModal() {
               else={
                 <View class="py-10 items-center justify-center">
                   <Text class="text-xs text-muted-foreground">
-                    尚无本地私有密钥，点击右上角「+ 密钥」添加（绝不会提交至 Git）
+                    {tr(
+                      "尚无本地私有密钥，点击右上角「+ 密钥」添加（绝不会提交至 Git）",
+                      'No local secrets yet — click "+ Secret" above to add one (never committed to Git)',
+                    )}
                   </Text>
                 </View>
               }
@@ -984,7 +1006,7 @@ export function EnvManagerModal() {
                                 : "text-[11px] text-secondary-foreground"
                             }
                           >
-                            {isRevealed() ? "隐藏" : "显示"}
+                            {isRevealed() ? tr("隐藏", "Hide") : tr("显示", "Show")}
                           </Text>
                         </Button>
                         <Button
@@ -1011,13 +1033,13 @@ export function EnvManagerModal() {
           <View class="flex-row items-center gap-2">
             <Input
               value={newRtKey()}
-              placeholder="变量名 (e.g. access_token)"
+              placeholder={tr("变量名 (e.g. access_token)", "Variable name (e.g. access_token)")}
               onChange={(e) => newRtKey.set(e.value)}
               class="w-44 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
             />
             <Input
               value={newRtVal()}
-              placeholder="临时覆盖值（存 SQLite，不弄脏 Git）"
+              placeholder={tr("临时覆盖值（存 SQLite，不弄脏 Git）", "Ephemeral override (stored in SQLite, keeps Git clean)")}
               onChange={(e) => newRtVal.set(e.value)}
               class="flex-1 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
             />
@@ -1031,7 +1053,7 @@ export function EnvManagerModal() {
               }}
               class="h-8 px-3 rounded bg-primary items-center justify-center shrink-0"
             >
-              <Text class="text-xs font-semibold text-primary-foreground">写入 Runtime</Text>
+              <Text class="text-xs font-semibold text-primary-foreground">{tr("写入 Runtime", "Save Runtime")}</Text>
             </Button>
           </View>
 
@@ -1041,7 +1063,10 @@ export function EnvManagerModal() {
               else={
                 <View class="py-10 items-center justify-center">
                   <Text class="text-xs text-muted-foreground">
-                    尚无运行态临时变量（请求后置提取器或脚本写入的变量会自动出现在此处）
+                    {tr(
+                      "尚无运行态临时变量（请求后置提取器或脚本写入的变量会自动出现在此处）",
+                      "No runtime variables yet (values extracted by response extractors or scripts appear here)",
+                    )}
                   </Text>
                 </View>
               }
@@ -1060,7 +1085,7 @@ export function EnvManagerModal() {
                         onPress={() => void deleteRuntimeVariable(entry()[0])}
                         class="px-2 py-0.5 rounded bg-destructive/15 border border-destructive/40 shrink-0"
                       >
-                        <Text class="text-[10px] text-destructive">删除</Text>
+                        <Text class="text-[10px] text-destructive">{tr("删除", "Delete")}</Text>
                       </Button>
                     </View>
                   )}

@@ -130,7 +130,7 @@ function WiredeckApp() {
         ],
       },
       {
-        label: "File",
+        label: tr("文件", "File"),
         submenu: [
           {
             label: tr("新建速调请求 (Scratchpad)...", "New Scratchpad Request..."),
@@ -208,7 +208,7 @@ function WiredeckApp() {
         ],
       },
       {
-        label: "Edit",
+        label: tr("编辑", "Edit"),
         submenu: [
           { role: "undo" },
           { role: "redo" },
@@ -220,7 +220,7 @@ function WiredeckApp() {
         ],
       },
       {
-        label: "View",
+        label: tr("视图", "View"),
         submenu: [
           { label: tr("返回首页", "Home"), disabled: isHome(), onSelect: showHome },
           { type: "separator" },

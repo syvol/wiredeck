@@ -22,6 +22,7 @@ import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
 import { SchemaDocTreeView } from "../editors/VisualSchemaTree";
+import { tr } from "../i18n";
 import { TitleIcon } from "../shell/TitleIcon";
 import {
   activeEnvironment,
@@ -46,17 +47,17 @@ export interface HttpPanelProps {
   showDocMeta: () => boolean;
 }
 
-const HTTP_METHODS: { value: string; color: string; desc: string }[] = [
-  { value: "GET", color: "#22c55e", desc: "获取资源" },
-  { value: "HEAD", color: "#64748b", desc: "仅响应头" },
-  { value: "POST", color: "#f59e0b", desc: "提交实体" },
-  { value: "PUT", color: "#3b82f6", desc: "全量替换" },
-  { value: "DELETE", color: "#ef4444", desc: "删除资源" },
-  { value: "CONNECT", color: "#06b6d4", desc: "建立隧道" },
-  { value: "OPTIONS", color: "#0ea5e9", desc: "通信选项" },
-  { value: "TRACE", color: "#14b8a6", desc: "回环诊断" },
-  { value: "PATCH", color: "#8b5cf6", desc: "局部修改" },
-  { value: "QUERY", color: "#10b981", desc: "带体安全查询" },
+const HTTP_METHODS: { value: string; color: string; descZh: string; descEn: string }[] = [
+  { value: "GET", color: "#22c55e", descZh: "获取资源", descEn: "Retrieve resource" },
+  { value: "HEAD", color: "#64748b", descZh: "仅响应头", descEn: "Headers only" },
+  { value: "POST", color: "#f59e0b", descZh: "提交实体", descEn: "Submit entity" },
+  { value: "PUT", color: "#3b82f6", descZh: "全量替换", descEn: "Replace resource" },
+  { value: "DELETE", color: "#ef4444", descZh: "删除资源", descEn: "Delete resource" },
+  { value: "CONNECT", color: "#06b6d4", descZh: "建立隧道", descEn: "Establish tunnel" },
+  { value: "OPTIONS", color: "#0ea5e9", descZh: "通信选项", descEn: "Communication options" },
+  { value: "TRACE", color: "#14b8a6", descZh: "回环诊断", descEn: "Loopback diagnostic" },
+  { value: "PATCH", color: "#8b5cf6", descZh: "局部修改", descEn: "Partial update" },
+  { value: "QUERY", color: "#10b981", descZh: "带体安全查询", descEn: "Safe query with body" },
 ];
 
 const CUSTOM_METHOD_SENTINEL = "__CUSTOM__";
@@ -106,13 +107,13 @@ export function HttpPanel(props: HttpPanelProps) {
     ...HTTP_METHODS.map((m) => ({
       value: m.value,
       title: m.value,
-      subtitle: m.desc,
+      subtitle: tr(m.descZh, m.descEn),
       badgeColor: m.color,
     })),
     {
       value: CUSTOM_METHOD_SENTINEL,
-      title: "✎ 自定义 Method...",
-      subtitle: "如 PURGE / PROPFIND / LOCK",
+      title: tr("✎ 自定义 Method...", "✎ Custom Method..."),
+      subtitle: tr("如 PURGE / PROPFIND / LOCK", "e.g. PURGE / PROPFIND / LOCK"),
       badgeColor: "#ec4899",
     },
   ]);
@@ -175,8 +176,14 @@ export function HttpPanel(props: HttpPanelProps) {
         title: resolved.fallback ? `${explicitSvc} → ${resolved.key}` : resolved.key,
         subtitle: resolved.fallback
           ? resolved.url
-            ? `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`
-            : `当前环境未定义 ${explicitSvc}`
+            ? tr(
+                `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`,
+                `${explicitSvc} is not defined in this environment; falling back to ${resolved.url}`,
+              )
+            : tr(
+                `当前环境未定义 ${explicitSvc}`,
+                `${explicitSvc} is not defined in this environment`,
+              )
           : resolved.url,
       });
     }
@@ -185,11 +192,20 @@ export function HttpPanel(props: HttpPanelProps) {
       const resolvedInh = resolveEffectiveEnvService(services, inh.serviceKey);
       const inhTitle =
         resolvedInh.fallback && resolvedInh.url
-          ? `继承目录服务 (${inh.serviceKey} → ${resolvedInh.key})`
-          : `继承目录服务 (${resolvedInh.key})`;
+          ? tr(
+              `继承目录服务 (${inh.serviceKey} → ${resolvedInh.key})`,
+              `Inherit Folder Service (${inh.serviceKey} → ${resolvedInh.key})`,
+            )
+          : tr(
+              `继承目录服务 (${resolvedInh.key})`,
+              `Inherit Folder Service (${resolvedInh.key})`,
+            );
       const inhSubtitle = resolvedInh.url
         ? resolvedInh.fallback
-          ? `${inh.sourceLabel} · 已回退至 ${resolvedInh.url}`
+          ? tr(
+              `${inh.sourceLabel} · 已回退至 ${resolvedInh.url}`,
+              `${inh.sourceLabel} · fell back to ${resolvedInh.url}`,
+            )
           : `${inh.sourceLabel} · ${resolvedInh.url}`
         : inh.sourceLabel;
       return [
@@ -215,7 +231,7 @@ export function HttpPanel(props: HttpPanelProps) {
       return resolveEffectiveEnvService(services, "default").key;
     }
     const resolvedInh = resolveEffectiveEnvService(services, inheritedService().serviceKey);
-    return `继承 (${resolvedInh.key})`;
+    return tr(`继承 (${resolvedInh.key})`, `Inherit (${resolvedInh.key})`);
   });
 
   const schemaFields = computed<KvParam[]>(() => {
@@ -270,13 +286,13 @@ export function HttpPanel(props: HttpPanelProps) {
     const docSchema = props.tab().endpoint.responseSchemas?.[statusKey] ?? "{}";
     diffModal.set({
       open: true,
-      title: `契约偏离对比 · HTTP ${statusKey} Schema`,
-      oldLabel: `文档声明的 ${statusKey} Schema`,
-      newLabel: "实际响应合并后的 Schema",
+      title: tr(`契约偏离对比 · HTTP ${statusKey} Schema`, `Contract Drift Diff · HTTP ${statusKey} Schema`),
+      oldLabel: tr(`文档声明的 ${statusKey} Schema`, `Declared ${statusKey} Spec Schema`),
+      newLabel: tr("实际响应合并后的 Schema", "Merged Actual Response Schema"),
       oldValue: docSchema,
       newValue: res.mergedSpecSchemaJson || res.inferredSchemaJson || "{}",
       language: "json",
-      confirmLabel: "确认回写至文档 Spec",
+      confirmLabel: tr("确认回写至文档 Spec", "Confirm & Write to Spec"),
       onConfirm: syncDriftToSpec,
     });
   };
@@ -395,7 +411,7 @@ export function HttpPanel(props: HttpPanelProps) {
         <Input
           testID="http-path-input"
           value={props.tab().endpoint.path ?? ""}
-          placeholder="/v1/orders 或直接粘贴完整 URL / curl 命令..."
+          placeholder={tr("/v1/orders 或直接粘贴完整 URL / curl 命令...", "/v1/orders or paste full URL / curl command...")}
           onChange={(e) => {
             const val = e.value;
             if (val.trim().toLowerCase().startsWith("curl ")) {
@@ -423,7 +439,7 @@ export function HttpPanel(props: HttpPanelProps) {
           class="h-8 px-4 rounded bg-primary hover:bg-primary/90 items-center justify-center disabled:opacity-50"
         >
           <Text class="text-xs font-semibold text-primary-foreground">
-            {props.tab().loading ? "发送中..." : "Send ⌘↩"}
+            {props.tab().loading ? tr("发送中...", "Sending...") : "Send ⌘↩"}
           </Text>
         </Button>
       </View>
@@ -441,7 +457,7 @@ export function HttpPanel(props: HttpPanelProps) {
               class="px-1.5 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30"
             >
               <Text class="text-[10px] font-medium text-sky-600 dark:text-sky-400">
-                目录: {owningFolderName()} ↗
+                {tr("目录", "Folder")}: {owningFolderName()} ↗
               </Text>
             </Button>
           </If>
@@ -470,9 +486,12 @@ export function HttpPanel(props: HttpPanelProps) {
                 ["auth", `Auth (${props.tab().endpoint.auth?.authType || "inherit"})`],
                 [
                   "pipeline",
-                  `提取与断言 (${(props.tab().endpoint.pipeline?.assertions ?? []).length})`,
+                  tr(
+                    `提取与断言 (${(props.tab().endpoint.pipeline?.assertions ?? []).length})`,
+                    `Extract & Assert (${(props.tab().endpoint.pipeline?.assertions ?? []).length})`,
+                  ),
                 ],
-                ["scripts", "Pre/Post 脚本"],
+                ["scripts", tr("Pre/Post 脚本", "Pre/Post Scripts")],
               ] as const
             ).map(([id, label]) => (
               <Tab
@@ -503,14 +522,19 @@ export function HttpPanel(props: HttpPanelProps) {
                 >
                   <View class="flex-row items-center justify-between bg-muted/60 border-b border-border px-2 py-1 gap-2">
                     <Text class="text-[11px] font-semibold text-foreground">
-                      Path 参数 ({(props.tab().endpoint.pathParams ?? []).length})
+                      {tr(
+                        `Path 参数 (${(props.tab().endpoint.pathParams ?? []).length})`,
+                        `Path Params (${(props.tab().endpoint.pathParams ?? []).length})`,
+                      )}
                     </Text>
                     <Button
                       testID="http-jump-path-tab-btn"
                       onPress={() => setReqSubTab("path")}
                       class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                     >
-                      <Text class="text-[10px] text-secondary-foreground">Path 规范与详情 ↗</Text>
+                      <Text class="text-[10px] text-secondary-foreground">
+                        {tr("Path 规范与详情 ↗", "Path Spec & Details ↗")}
+                      </Text>
                     </Button>
                   </View>
                   <Scroll class="max-h-24">
@@ -549,7 +573,7 @@ export function HttpPanel(props: HttpPanelProps) {
                                     <Input
                                       testID={`http-inline-path-val-${idx()}`}
                                       value={row().value ?? ""}
-                                      placeholder={row().example || "输入路径参数值 或 {{var}}"}
+                                      placeholder={row().example || tr("输入路径参数值 或 {{var}}", "Path param value or {{var}}")}
                                       onChange={(e) =>
                                         updatePathParamRow(idx(), { value: e.value })
                                       }
@@ -572,7 +596,7 @@ export function HttpPanel(props: HttpPanelProps) {
                                     trigger={
                                       <View class="h-7 px-2 flex-row items-center justify-between bg-background border border-primary/50 hover:bg-accent/50 rounded">
                                         <Text class="text-xs font-mono text-foreground line-clamp-1">
-                                          {row().value || row().enumValues?.[0] || "选择枚举"}
+                                          {row().value || row().enumValues?.[0] || tr("选择枚举", "Select enum")}
                                         </Text>
                                         <Text class="text-xs text-muted-foreground shrink-0">
                                           ▾
@@ -586,7 +610,7 @@ export function HttpPanel(props: HttpPanelProps) {
                                 <View class="flex-row items-center gap-1.5 shrink-0 max-w-52">
                                   <If when={row().required ?? true}>
                                     <Text class="text-[10px] font-semibold text-destructive shrink-0">
-                                      *必填
+                                      {tr("*必填", "*Req")}
                                     </Text>
                                   </If>
                                   <If when={Boolean(row().description)}>
@@ -609,8 +633,8 @@ export function HttpPanel(props: HttpPanelProps) {
                 rows={() => props.tab().endpoint.query ?? []}
                 inheritedRows={() => inheritedQuery()}
                 showDocMeta={props.showDocMeta}
-                emptyLabel="无 Query 参数"
-                addLabel="+ 添加 Query"
+                emptyLabel={tr("无 Query 参数", "No query parameters")}
+                addLabel={tr("+ 添加 Query", "+ Add Query")}
                 testIDPrefix="http-query"
                 onChange={(rows, isSpec) =>
                   updateTabDraft(props.tab().id, (ep) => ({ ...ep, query: rows }), isSpec)
@@ -624,9 +648,12 @@ export function HttpPanel(props: HttpPanelProps) {
               rows={() => props.tab().endpoint.pathParams ?? []}
               showDocMeta={props.showDocMeta}
               keyPlaceholder="id"
-              valuePlaceholder="路径参数值 或 {{var}}"
-              emptyLabel="无 Path 参数（在上方请求路径中输入 {id} 或 :id 将自动识别）"
-              addLabel="+ 添加 Path"
+              valuePlaceholder={tr("路径参数值 或 {{var}}", "Path value or {{var}}")}
+              emptyLabel={tr(
+                "无 Path 参数（在上方请求路径中输入 {id} 或 :id 将自动识别）",
+                "No path parameters (enter {id} or :id in the request path above to auto-detect)",
+              )}
+              addLabel={tr("+ 添加 Path", "+ Add Path")}
               testIDPrefix="http-path"
               onChange={(rows, isSpec) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, pathParams: rows }), isSpec)
@@ -639,8 +666,8 @@ export function HttpPanel(props: HttpPanelProps) {
               rows={() => props.tab().endpoint.headers ?? []}
               inheritedRows={() => inheritedHeaders()}
               showDocMeta={props.showDocMeta}
-              emptyLabel="无自定义 Header（默认继承项目与目录公共 Header）"
-              addLabel="+ 添加 Header"
+              emptyLabel={tr("无自定义 Header（默认继承项目与目录公共 Header）", "No custom headers (inherits project and folder headers)")}
+              addLabel={tr("+ 添加 Header", "+ Add Header")}
               testIDPrefix="http-header"
               onChange={(rows, isSpec) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, headers: rows }), isSpec)
@@ -658,14 +685,16 @@ export function HttpPanel(props: HttpPanelProps) {
                       onPress={applySampleFromSchema}
                       class="px-2 py-0.5 rounded bg-secondary border border-border"
                     >
-                      <Text class="text-[10px] text-secondary-foreground">填入文档示例</Text>
+                      <Text class="text-[10px] text-secondary-foreground">{tr("填入文档示例", "Fill Spec Example")}</Text>
                     </Button>
                     <Button
                       onPress={() => showSchemaSidebar.update((v) => !v)}
                       class="px-2 py-0.5 rounded bg-secondary border border-border"
                     >
                       <Text class="text-[10px] text-secondary-foreground">
-                        {showSchemaSidebar() ? "收起约束侧栏" : "展开约束侧栏"}
+                        {showSchemaSidebar()
+                          ? tr("收起约束侧栏", "Hide Schema Sidebar")
+                          : tr("展开约束侧栏", "Show Schema Sidebar")}
                       </Text>
                     </Button>
                   </View>
@@ -677,7 +706,7 @@ export function HttpPanel(props: HttpPanelProps) {
                 <If when={props.showDocMeta() && showSchemaSidebar() && schemaFields().length > 0}>
                   <View class="w-64 bg-sidebar border border-border rounded-md p-2 flex-col gap-1.5">
                     <Text class="text-[11px] font-semibold text-foreground">
-                      📖 Body 字段约束 ({props.tab().endpoint.bodySchemaRef || "Inline Schema"})
+                      {tr("📖 Body 字段约束", "📖 Body Field Constraints")} ({props.tab().endpoint.bodySchemaRef || "Inline Schema"})
                     </Text>
                     <Scroll class="flex-1">
                       <View class="gap-1.5">
@@ -719,15 +748,15 @@ export function HttpPanel(props: HttpPanelProps) {
             <Scroll class="flex-1 p-3 bg-card border border-border rounded-md">
               <View class="gap-3">
                 <View class="flex-row items-center gap-2">
-                  <Text class="text-xs font-medium text-foreground w-24 shrink-0">鉴权类型</Text>
+                  <Text class="text-xs font-medium text-foreground w-24 shrink-0">{tr("鉴权类型", "Auth Type")}</Text>
                   <AppSelect
                     value={props.tab().endpoint.auth?.authType || "inherit"}
                     options={[
-                      { value: "inherit", title: "Inherit", subtitle: "继承目录 / 项目鉴权" },
-                      { value: "none", title: "No Auth", subtitle: "不使用鉴权" },
+                      { value: "inherit", title: "Inherit", subtitle: tr("继承目录 / 项目鉴权", "Inherit folder / project auth") },
+                      { value: "none", title: "No Auth", subtitle: tr("不使用鉴权", "No authentication") },
                       { value: "bearer", title: "Bearer Token", subtitle: "Authorization: Bearer" },
                       { value: "basic", title: "Basic Auth", subtitle: "Username & Password" },
-                      { value: "apiKey", title: "API Key", subtitle: "Header / Query 注入" },
+                      { value: "apiKey", title: "API Key", subtitle: tr("Header / Query 注入", "Header / Query injection") },
                     ]}
                     onChange={(val) => {
                       if (val) {
@@ -754,7 +783,10 @@ export function HttpPanel(props: HttpPanelProps) {
                     when={!props.tab().isScratchpad && Boolean(project())}
                     else={
                       <Text class="text-xs text-muted-foreground pl-26">
-                        当前接口自动继承所属目录 (_folder.yaml) 或项目 (project.yaml) 的公共鉴权配置。
+                        {tr(
+                          "当前接口自动继承所属目录 (_folder.yaml) 或项目 (project.yaml) 的公共鉴权配置。",
+                          "Automatically inherits shared auth from its parent folder (_folder.yaml) or project (project.yaml).",
+                        )}
                       </Text>
                     }
                   >
@@ -763,21 +795,21 @@ export function HttpPanel(props: HttpPanelProps) {
                         <View class="flex-row items-center gap-1.5">
                           <TitleIcon name="key" size={13} />
                           <Text class="text-xs font-semibold text-foreground">
-                            当前生效:{" "}
+                            {tr("当前生效:", "Effective:")}{" "}
                             {(() => {
                               const a = inheritedAuth().auth;
                               const t = a?.authType || "none";
-                              if (t === "bearer") return `Bearer Token (${a?.token || "未设置"})`;
-                              if (t === "basic") return `Basic Auth (${a?.username || "未设置"})`;
+                              if (t === "bearer") return `Bearer Token (${a?.token || tr("未设置", "not set")})`;
+                              if (t === "basic") return `Basic Auth (${a?.username || tr("未设置", "not set")})`;
                               if (t === "apiKey" || t === "apikey") {
                                 return `API Key · ${a?.apiKeyName || "X-API-Key"} (${a?.apiKeyIn || "header"})`;
                               }
-                              return "No Auth（无鉴权）";
+                              return tr("No Auth（无鉴权）", "No Auth");
                             })()}
                           </Text>
                         </View>
                         <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1">
-                          继承来源:{" "}
+                          {tr("继承来源:", "Inherited from:")}{" "}
                           {inheritedAuth().sourceKind === "folder"
                             ? `${inheritedAuth().folderPath}/_folder.yaml`
                             : "project.yaml"}
@@ -796,7 +828,7 @@ export function HttpPanel(props: HttpPanelProps) {
                         class="h-7 px-2.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 items-center justify-center shrink-0"
                       >
                         <Text class="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
-                          来自 {inheritedAuth().sourceKind === "project" ? "Project" : inheritedAuth().sourceLabel} ↗
+                          {tr("来自", "From")} {inheritedAuth().sourceKind === "project" ? "Project" : inheritedAuth().sourceLabel} ↗
                         </Text>
                       </Button>
                     </View>
@@ -822,7 +854,7 @@ export function HttpPanel(props: HttpPanelProps) {
 
                 <If when={props.tab().endpoint.auth?.authType === "basic"}>
                   <View class="flex-row items-center gap-2">
-                    <Text class="text-xs text-muted-foreground w-24 shrink-0">凭据</Text>
+                    <Text class="text-xs text-muted-foreground w-24 shrink-0">{tr("凭据", "Credentials")}</Text>
                     <Input
                       value={props.tab().endpoint.auth?.username ?? ""}
                       placeholder="Username"
@@ -869,7 +901,7 @@ export function HttpPanel(props: HttpPanelProps) {
                       class="h-8 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
                     >
                       <Text class="text-[11px] text-secondary-foreground">
-                        {showBasicPassword() ? "隐藏" : "显示"}
+                        {showBasicPassword() ? tr("隐藏", "Hide") : tr("显示", "Show")}
                       </Text>
                     </Button>
                   </View>
@@ -883,7 +915,7 @@ export function HttpPanel(props: HttpPanelProps) {
                 >
                   <View class="gap-2">
                     <View class="flex-row items-center gap-2">
-                      <Text class="text-xs text-muted-foreground w-24 shrink-0">Key 名称</Text>
+                      <Text class="text-xs text-muted-foreground w-24 shrink-0">{tr("Key 名称", "Key Name")}</Text>
                       <Input
                         value={props.tab().endpoint.auth?.apiKeyName ?? ""}
                         placeholder="X-API-Key"
@@ -897,7 +929,7 @@ export function HttpPanel(props: HttpPanelProps) {
                       />
                     </View>
                     <View class="flex-row items-center gap-2">
-                      <Text class="text-xs text-muted-foreground w-24 shrink-0">Key 值</Text>
+                      <Text class="text-xs text-muted-foreground w-24 shrink-0">{tr("Key 值", "Key Value")}</Text>
                       <Input
                         value={props.tab().endpoint.auth?.apiKeyValue ?? ""}
                         placeholder="{{API_KEY}}"
@@ -911,12 +943,12 @@ export function HttpPanel(props: HttpPanelProps) {
                       />
                     </View>
                     <View class="flex-row items-center gap-2">
-                      <Text class="text-xs text-muted-foreground w-24 shrink-0">注入位置</Text>
+                      <Text class="text-xs text-muted-foreground w-24 shrink-0">{tr("注入位置", "Add To")}</Text>
                       <AppSelect
                         value={props.tab().endpoint.auth?.apiKeyIn || "header"}
                         options={[
-                          { value: "header", title: "Header", subtitle: "请求头" },
-                          { value: "query", title: "Query", subtitle: "URL 查询参数" },
+                          { value: "header", title: "Header", subtitle: tr("请求头", "Request header") },
+                          { value: "query", title: "Query", subtitle: tr("URL 查询参数", "URL query parameter") },
                         ]}
                         onChange={(val) => {
                           if (val) {
@@ -949,7 +981,7 @@ export function HttpPanel(props: HttpPanelProps) {
                 <View class="gap-1.5">
                   <View class="flex-row items-center justify-between">
                     <Text class="text-xs font-semibold text-foreground">
-                      零代码变量提取 (Rust JSONPath → Runtime 变量)
+                      {tr("零代码变量提取 (Rust JSONPath → Runtime 变量)", "Zero-Code Variable Extraction (Rust JSONPath → Runtime Vars)")}
                     </Text>
                     <Button
                       onPress={() =>
@@ -966,7 +998,7 @@ export function HttpPanel(props: HttpPanelProps) {
                       }
                       class="px-2 py-0.5 rounded bg-secondary border border-border"
                     >
-                      <Text class="text-[10px] text-secondary-foreground">+ 提取规则</Text>
+                      <Text class="text-[10px] text-secondary-foreground">{tr("+ 提取规则", "+ Add Rule")}</Text>
                     </Button>
                   </View>
                   <Each of={props.tab().endpoint.pipeline?.extract ?? []} key="index">
@@ -974,7 +1006,7 @@ export function HttpPanel(props: HttpPanelProps) {
                       <View class="flex-row items-center gap-1.5">
                         <Input
                           value={rule().varName ?? ""}
-                          placeholder="变量名"
+                          placeholder={tr("变量名", "Variable name")}
                           onChange={(e) =>
                             updateTabDraft(props.tab().id, (ep) => {
                               const list = [...(ep.pipeline?.extract ?? [])];
@@ -987,9 +1019,9 @@ export function HttpPanel(props: HttpPanelProps) {
                         <AppSelect
                           value={rule().source || "body.jsonpath"}
                           options={[
-                            { value: "body.jsonpath", title: "JSONPath", subtitle: "响应体 JSON" },
-                            { value: "header", title: "Header", subtitle: "响应头字段" },
-                            { value: "status", title: "Status", subtitle: "状态码" },
+                            { value: "body.jsonpath", title: "JSONPath", subtitle: tr("响应体 JSON", "Response JSON body") },
+                            { value: "header", title: "Header", subtitle: tr("响应头字段", "Response header") },
+                            { value: "status", title: "Status", subtitle: tr("状态码", "Status code") },
                           ]}
                           onChange={(val) => {
                             if (val) {
@@ -1012,7 +1044,7 @@ export function HttpPanel(props: HttpPanelProps) {
                         />
                         <Input
                           value={rule().expr ?? ""}
-                          placeholder="$.order_id 或 X-Request-Id"
+                          placeholder={tr("$.order_id 或 X-Request-Id", "$.order_id or X-Request-Id")}
                           onChange={(e) =>
                             updateTabDraft(props.tab().id, (ep) => {
                               const list = [...(ep.pipeline?.extract ?? [])];
@@ -1044,7 +1076,7 @@ export function HttpPanel(props: HttpPanelProps) {
                 <View class="gap-1.5">
                   <View class="flex-row items-center justify-between">
                     <Text class="text-xs font-semibold text-foreground">
-                      声明式断言 (Rust 原生执行 &lt; 0.1ms)
+                      {tr("声明式断言 (Rust 原生执行 < 0.1ms)", "Declarative Assertions (Native Rust < 0.1ms)")}
                     </Text>
                     <Button
                       onPress={() =>
@@ -1054,14 +1086,14 @@ export function HttpPanel(props: HttpPanelProps) {
                             ...(ep.pipeline ?? {}),
                             assertions: [
                               ...(ep.pipeline?.assertions ?? []),
-                              { name: "新断言", expr: "status == 200", enabled: true },
+                              { name: tr("新断言", "New Assertion"), expr: "status == 200", enabled: true },
                             ],
                           },
                         }))
                       }
                       class="px-2 py-0.5 rounded bg-secondary border border-border"
                     >
-                      <Text class="text-[10px] text-secondary-foreground">+ 断言</Text>
+                      <Text class="text-[10px] text-secondary-foreground">{tr("+ 断言", "+ Add Assertion")}</Text>
                     </Button>
                   </View>
                   <Each of={props.tab().endpoint.pipeline?.assertions ?? []} key="index">
@@ -1086,7 +1118,7 @@ export function HttpPanel(props: HttpPanelProps) {
                         />
                         <Input
                           value={rule().name ?? ""}
-                          placeholder="断言名称"
+                          placeholder={tr("断言名称", "Assertion name")}
                           onChange={(e) =>
                             updateTabDraft(props.tab().id, (ep) => {
                               const list = [...(ep.pipeline?.assertions ?? [])];
@@ -1138,7 +1170,7 @@ export function HttpPanel(props: HttpPanelProps) {
                 toolbarLabel="Pre-request Script (wd.* / pm.*)"
                 language={() => "javascript"}
                 value={() => props.tab().endpoint.pipeline?.preScript ?? ""}
-                placeholder="// 示例: wd.env.set('req_ts', Date.now());"
+                placeholder={tr("// 示例: wd.env.set('req_ts', Date.now());", "// Example: wd.env.set('req_ts', Date.now());")}
                 onChange={(val) =>
                   updateTabDraft(props.tab().id, (ep) => ({
                     ...ep,
@@ -1150,7 +1182,10 @@ export function HttpPanel(props: HttpPanelProps) {
                 toolbarLabel="Post-response Script (wd.* / pm.*)"
                 language={() => "javascript"}
                 value={() => props.tab().endpoint.pipeline?.postScript ?? ""}
-                placeholder="// 示例: pm.test('ok', () => pm.expect(pm.response.code).to.eql(200));"
+                placeholder={tr(
+                  "// 示例: pm.test('ok', () => pm.expect(pm.response.code).to.eql(200));",
+                  "// Example: pm.test('ok', () => pm.expect(pm.response.code).to.eql(200));",
+                )}
                 onChange={(val) =>
                   updateTabDraft(props.tab().id, (ep) => ({
                     ...ep,
@@ -1172,7 +1207,10 @@ export function HttpPanel(props: HttpPanelProps) {
                   <Text class="text-xs font-mono text-destructive">{props.tab().error}</Text>
                 </If>
                 <Text class="text-xs text-muted-foreground">
-                  点击「Send ⌘↩」执行请求 — 将采集 DNS / TCP / TLS / TTFB / 下载五段微秒耗时并自动执行契约偏离检测
+                  {tr(
+                    "点击「Send ⌘↩」执行请求 — 将采集 DNS / TCP / TLS / TTFB / 下载五段微秒耗时并自动执行契约偏离检测",
+                    'Click "Send ⌘↩" to execute — captures 5-stage microsecond timings (DNS/TCP/TLS/TTFB/Download) and checks contract drift',
+                  )}
                 </Text>
               </View>
             }
@@ -1214,7 +1252,10 @@ export function HttpPanel(props: HttpPanelProps) {
                         class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/50"
                       >
                         <Text class="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                          ⚠️ 契约偏离 ({(res().contractDrift ?? []).length}) · 查看 Diff
+                          {tr(
+                            `⚠️ 契约偏离 (${(res().contractDrift ?? []).length}) · 查看 Diff`,
+                            `⚠️ Contract Drift (${(res().contractDrift ?? []).length}) · View Diff`,
+                          )}
                         </Text>
                       </Button>
                     </If>
@@ -1224,7 +1265,7 @@ export function HttpPanel(props: HttpPanelProps) {
                         class="px-2 py-0.5 rounded bg-primary/15 border border-primary/40"
                       >
                         <Text class="text-[11px] font-medium text-primary">
-                          同步至 {res().statusCode} 响应文档
+                          {tr(`同步至 ${res().statusCode} 响应文档`, `Sync to ${res().statusCode} Spec`)}
                         </Text>
                       </Button>
                     </If>
@@ -1235,11 +1276,17 @@ export function HttpPanel(props: HttpPanelProps) {
                 <Tabs orientation="horizontal" class="flex-row items-center gap-1">
                   {(
                     [
-                      ["body", "响应 Body"],
+                      ["body", tr("响应 Body", "Response Body")],
                       ["headers", `Headers (${(res().headers ?? []).length})`],
-                      ["waterfall", "五段耗时瀑布 & TLS"],
-                      ["assertions", `断言 (${(res().assertions ?? []).filter((a) => a.passed).length}/${(res().assertions ?? []).length})`],
-                      ["spec", "期望响应文档"],
+                      ["waterfall", tr("五段耗时瀑布 & TLS", "Timing Waterfall & TLS")],
+                      [
+                        "assertions",
+                        tr(
+                          `断言 (${(res().assertions ?? []).filter((a) => a.passed).length}/${(res().assertions ?? []).length})`,
+                          `Assertions (${(res().assertions ?? []).filter((a) => a.passed).length}/${(res().assertions ?? []).length})`,
+                        ),
+                      ],
+                      ["spec", tr("期望响应文档", "Expected Spec")],
                     ] as const
                   ).map(([id, label]) => (
                     <Tab
@@ -1291,15 +1338,15 @@ export function HttpPanel(props: HttpPanelProps) {
                 <If when={respSubTab() === "waterfall"}>
                   <View class="flex-1 bg-card border border-border rounded-md p-3 gap-2">
                     <Text class="text-xs font-semibold text-foreground">
-                      五段微秒级耗时瀑布 · {res().remoteAddr} · {res().tlsSummary}
+                      {tr("五段微秒级耗时瀑布", "5-Stage Microsecond Timing Waterfall")} · {res().remoteAddr} · {res().tlsSummary}
                     </Text>
                     {(
                       [
-                        ["DNS 解析", res().timing?.dnsUs ?? 0, "#38bdf8"],
-                        ["TCP 握手", res().timing?.tcpUs ?? 0, "#22c55e"],
-                        ["TLS 握手", res().timing?.tlsUs ?? 0, "#a855f7"],
-                        ["TTFB 首包", res().timing?.ttfbUs ?? 0, "#f59e0b"],
-                        ["正文下载", res().timing?.downloadUs ?? 0, "#3b82f6"],
+                        [tr("DNS 解析", "DNS Lookup"), res().timing?.dnsUs ?? 0, "#38bdf8"],
+                        [tr("TCP 握手", "TCP Handshake"), res().timing?.tcpUs ?? 0, "#22c55e"],
+                        [tr("TLS 握手", "TLS Handshake"), res().timing?.tlsUs ?? 0, "#a855f7"],
+                        [tr("TTFB 首包", "TTFB"), res().timing?.ttfbUs ?? 0, "#f59e0b"],
+                        [tr("正文下载", "Download"), res().timing?.downloadUs ?? 0, "#3b82f6"],
                       ] as const
                     ).map(([label, us, color]) => {
                       const total = Math.max(res().timing?.totalUs ?? 1, 1);
@@ -1344,7 +1391,7 @@ export function HttpPanel(props: HttpPanelProps) {
                       <If when={Object.keys(res().extractedVars ?? {}).length > 0}>
                         <View class="mt-2 p-2 rounded bg-primary/10 border border-primary/30 gap-1">
                           <Text class="text-xs font-semibold text-primary">
-                            已提取至本地 Runtime 变量（未改动 Git 文件）：
+                            {tr("已提取至本地 Runtime 变量（未改动 Git 文件）：", "Extracted to local Runtime variables (Git files untouched):")}
                           </Text>
                           <Each of={Object.entries(res().extractedVars ?? {})} key={(e) => e[0]}>
                             {(entry) => (
@@ -1365,7 +1412,10 @@ export function HttpPanel(props: HttpPanelProps) {
                       when={Boolean(props.tab().endpoint.responseSchemas?.[String(res().statusCode ?? 200)])}
                       else={
                         <Text class="text-xs text-muted-foreground">
-                          尚未定义 HTTP {res().statusCode ?? 200} 的期望响应文档结构
+                          {tr(
+                            `尚未定义 HTTP ${res().statusCode ?? 200} 的期望响应文档结构`,
+                            `No expected response schema defined for HTTP ${res().statusCode ?? 200}`,
+                          )}
                         </Text>
                       }
                     >

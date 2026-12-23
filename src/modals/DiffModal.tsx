@@ -3,6 +3,7 @@
 
 import { signal, Text, View } from "nsh";
 import { Button, Dialog, DiffView } from "nsh/base";
+import { tr } from "../i18n";
 import { diffModal } from "../state/store";
 
 export function DiffModal() {
@@ -37,7 +38,9 @@ export function DiffModal() {
             class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
           >
             <Text class="text-xs text-secondary-foreground">
-              {layout() === "split" ? "切换 Unified" : "切换 Split"}
+              {layout() === "split"
+                ? tr("切换 Unified", "Switch to Unified")
+                : tr("切换 Split", "Switch to Split")}
             </Text>
           </Button>
           <If when={Boolean(diffModal().onConfirm)}>
@@ -47,7 +50,7 @@ export function DiffModal() {
               class="h-7 px-3 rounded bg-primary items-center justify-center shrink-0"
             >
               <Text class="text-xs font-semibold text-primary-foreground">
-                {diffModal().confirmLabel || "确认应用"}
+                {diffModal().confirmLabel || tr("确认应用", "Confirm & Apply")}
               </Text>
             </Button>
           </If>
@@ -56,7 +59,7 @@ export function DiffModal() {
             onPress={() => diffModal.update((m) => ({ ...m, open: false }))}
             class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
           >
-            <Text class="text-xs text-secondary-foreground">关闭</Text>
+            <Text class="text-xs text-secondary-foreground">{tr("关闭", "Close")}</Text>
           </Button>
         </View>
       </View>

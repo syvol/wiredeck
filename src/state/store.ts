@@ -36,6 +36,7 @@ import {
 import { bodyType, type BodyType } from "../protocols/bodyTypes";
 import { ensurePathParams } from "../protocols/pathParams";
 import { runUserScript } from "../pipeline/scriptRunner";
+import { setAppLanguage, tr } from "../i18n";
 import { DEFAULT_SHORTCUTS } from "./shortcuts";
 
 export type WorkbenchMode = "blended" | "split" | "debug" | "doc";
@@ -517,7 +518,9 @@ export function applyVisualSettings(s: GlobalSettings) {
   appAppearance.set(colorScheme());
   const scale = s.fontScale && s.fontScale > 0 ? s.fontScale : 1;
   setFontScale(scale);
-  setLocale(s.language || "zh-CN");
+  const lang = s.language || "zh-CN";
+  setAppLanguage(lang);
+  setLocale(lang);
 }
 
 export function loadGlobalSettingsFromDb() {
@@ -540,8 +543,11 @@ export function updateGlobalSettings(mutator: (prev: GlobalSettings) => GlobalSe
     const saved = WorkspaceApi.saveGlobalSettings(merged);
     const normalized = mergeWithDefaultSettings(saved);
     globalSettings.set(normalized);
+    const lang = normalized.language || "zh-CN";
+    setAppLanguage(lang);
+    setLocale(lang);
   } catch (err) {
-    notify(`保存全局设置失败: ${String(err)}`, "error");
+    notify(tr(`保存全局设置失败: ${String(err)}`, `Failed to save global settings: ${String(err)}`), "error");
   }
 }
 
@@ -552,7 +558,7 @@ export function resetGlobalSettings() {
   try {
     WorkspaceApi.saveGlobalSettings(fresh);
   } catch (err) {
-    notify(`重置全局设置失败: ${String(err)}`, "error");
+    notify(tr(`重置全局设置失败: ${String(err)}`, `Failed to reset global settings: ${String(err)}`), "error");
   }
 }
 
@@ -742,7 +748,7 @@ async function openProject(
   const version = ++navigationVersion;
   try {
     const p = await load();
-    if (!p.rootPath) throw new Error("项目目录为空");
+    if (!p.rootPath) throw new Error(tr("项目目录为空", "Project directory is empty"));
     // The Rust loader returns a canonical path, including for symlinks.
     const existing = workspaces().find((w) => w.key === p.rootPath);
     const owner = existing ?? createWorkspace(p.rootPath);
@@ -770,7 +776,10 @@ export function bootstrapWorkspace() {
   } catch {
     // Recent projects can still be loaded after initDefaultProject succeeds.
   }
-  return openProject(() => WorkspaceApi.initDefaultProject(), "加载工作区失败");
+  return openProject(
+    () => WorkspaceApi.initDefaultProject(),
+    tr("加载工作区失败", "Failed to load workspace"),
+  );
 }
 
 export async function switchProject(rootPath: string): Promise<boolean> {
@@ -781,11 +790,17 @@ export async function switchProject(rootPath: string): Promise<boolean> {
     selectWorkspace(existing);
     return true;
   }
-  return openProject(() => WorkspaceApi.loadProject(target, null), "打开项目失败");
+  return openProject(
+    () => WorkspaceApi.loadProject(target, null),
+    tr("打开项目失败", "Failed to open project"),
+  );
 }
 
 export function createNewProjectAt(rootPath: string, name: string): Promise<boolean> {
-  return openProject(() => WorkspaceApi.createProject(rootPath, name), "创建项目失败");
+  return openProject(
+    () => WorkspaceApi.createProject(rootPath, name),
+    tr("创建项目失败", "Failed to create project"),
+  );
 }
 
 export function requestCloseProject(rootPath: string) {
@@ -839,9 +854,9 @@ export async function switchEnvironment(envId: string) {
     applyLoadedProject(owner, updated);
     const envName =
       (updated.environments ?? []).find((e) => e.id === envId)?.name ?? envId;
-    notify(`已切换环境 -> ${envName}`, "info", owner);
+    notify(tr(`已切换环境 -> ${envName}`, `Switched environment -> ${envName}`), "info", owner);
   } catch (err) {
-    notify(`切换环境失败: ${String(err)}`, "error", owner);
+    notify(tr(`切换环境失败: ${String(err)}`, `Failed to switch environment: ${String(err)}`), "error", owner);
   }
 }
 
@@ -866,14 +881,28 @@ export async function saveEnvironmentDoc(
       const switched = await WorkspaceApi.switchEnvironment(p.rootPath, envDoc.id);
       if (version !== owner.environmentVersion) return true;
       applyLoadedProject(owner, switched);
-      notify(`已保存并切换环境 -> ${envDoc.name || envDoc.id}`, "success", owner);
+      notify(
+        tr(
+          `已保存并切换环境 -> ${envDoc.name || envDoc.id}`,
+          `Saved and switched environment -> ${envDoc.name || envDoc.id}`,
+        ),
+        "success",
+        owner,
+      );
     } else {
       applyLoadedProject(owner, updated);
-      notify(`已保存环境 YAML: ${envDoc.name || envDoc.id}`, "success", owner);
+      notify(
+        tr(
+          `已保存环境 YAML: ${envDoc.name || envDoc.id}`,
+          `Saved environment YAML: ${envDoc.name || envDoc.id}`,
+        ),
+        "success",
+        owner,
+      );
     }
     return true;
   } catch (err) {
-    notify(`保存环境失败: ${String(err)}`, "error", owner);
+    notify(tr(`保存环境失败: ${String(err)}`, `Failed to save environment: ${String(err)}`), "error", owner);
     return false;
   }
 }
@@ -889,9 +918,16 @@ export async function saveLocalSecretsMap(secrets: Record<string, string>) {
       secrets,
     );
     applyLoadedProject(owner, updated);
-    notify("已保存本地密钥 (.env.local，已加入 .gitignore)", "success", owner);
+    notify(
+      tr(
+        "已保存本地密钥 (.env.local，已加入 .gitignore)",
+        "Saved local secrets (.env.local, added to .gitignore)",
+      ),
+      "success",
+      owner,
+    );
   } catch (err) {
-    notify(`保存密钥失败: ${String(err)}`, "error", owner);
+    notify(tr(`保存密钥失败: ${String(err)}`, `Failed to save secrets: ${String(err)}`), "error", owner);
   }
 }
 
@@ -1186,7 +1222,10 @@ export function toggleSplitRightTab() {
   if (other) {
     splitRightTabId.set(other.id);
   } else {
-    notify("再打开一个标签页即可左右分屏对照", "info");
+    notify(
+      tr("再打开一个标签页即可左右分屏对照", "Open another tab to compare side-by-side"),
+      "info",
+    );
   }
 }
 
@@ -1365,7 +1404,10 @@ export function resetTabDraft(tabId: string) {
     // ignore
   }
   selectTabCase(tabId, tab.activeCaseId);
-  notify("已重置本地草稿，恢复磁盘 YAML 状态", "info");
+  notify(
+    tr("已重置本地草稿，恢复磁盘 YAML 状态", "Reset local draft and restored disk YAML"),
+    "info",
+  );
 }
 
 /** Layer 2: Saves debug values to YAML `cases:` ONLY without altering `spec:`. */
@@ -1389,7 +1431,7 @@ export async function saveCurrentCase(tabId: string, customName?: string) {
   const caseName =
     customName ||
     existingCase?.name ||
-    `用例 ${(ep.cases?.length ?? 0) + 1}`;
+    `${tr("用例", "Case")} ${(ep.cases?.length ?? 0) + 1}`;
 
   const savedCase: SavedCase = {
     id: caseId,
@@ -1419,9 +1461,16 @@ export async function saveCurrentCase(tabId: string, customName?: string) {
       ),
     );
     applyLoadedProject(owner, updated);
-    notify(`已保存用例「${caseName}」至 YAML (未改动文档 Spec)`, "success", owner);
+    notify(
+      tr(
+        `已保存用例「${caseName}」至 YAML (未改动文档 Spec)`,
+        `Saved case "${caseName}" to YAML (Spec unchanged)`,
+      ),
+      "success",
+      owner,
+    );
   } catch (err) {
-    notify(`保存用例失败: ${String(err)}`, "error", owner);
+    notify(tr(`保存用例失败: ${String(err)}`, `Failed to save case: ${String(err)}`), "error", owner);
   }
 }
 
@@ -1441,19 +1490,31 @@ export function openSpecSyncPreview(tabId: string, endpointOverride?: EndpointDo
     const preview = WorkspaceApi.previewSpecSync(p.rootPath, targetEp);
     diffModal.set({
       open: true,
-      title: `同步至接口文档 Spec · ${targetEp.name}`,
-      oldLabel: `${tab.relPath} (当前磁盘 YAML)`,
-      newLabel: `${tab.relPath} (同步后 YAML)`,
+      title: tr(
+        `同步至接口文档 Spec · ${targetEp.name}`,
+        `Sync to Endpoint Spec · ${targetEp.name}`,
+      ),
+      oldLabel: tr(
+        `${tab.relPath} (当前磁盘 YAML)`,
+        `${tab.relPath} (Current Disk YAML)`,
+      ),
+      newLabel: tr(
+        `${tab.relPath} (同步后 YAML)`,
+        `${tab.relPath} (Synced YAML)`,
+      ),
       oldValue: preview.oldYaml ?? "",
       newValue: preview.newYaml ?? "",
       language: "yaml",
-      confirmLabel: "确认写入 YAML 文档",
+      confirmLabel: tr("确认写入 YAML 文档", "Write to YAML Spec"),
       onConfirm: () => {
         void commitEndpointSpec(tabId, targetEp);
       },
     });
   } catch (err) {
-    notify(`生成 YAML 预览失败: ${String(err)}`, "error");
+    notify(
+      tr(`生成 YAML 预览失败: ${String(err)}`, `Failed to generate YAML preview: ${String(err)}`),
+      "error",
+    );
   }
 }
 
@@ -1474,15 +1535,31 @@ export async function commitEndpointSpec(tabId: string, ep: EndpointDoc) {
     );
     if (owner === current()) diffModal.update((m) => ({ ...m, open: false }));
     applyLoadedProject(owner, updated);
-    notify(`已同步接口文档至 ${ep.relPath || ep.name}`, "success", owner);
+    notify(
+      tr(
+        `已同步接口文档至 ${ep.relPath || ep.name}`,
+        `Synced endpoint spec to ${ep.relPath || ep.name}`,
+      ),
+      "success",
+      owner,
+    );
   } catch (err) {
-    notify(`写入 YAML 文档失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`写入 YAML 文档失败: ${String(err)}`, `Failed to write YAML spec: ${String(err)}`),
+      "error",
+      owner,
+    );
   }
 }
 
 export function openArchiveScratchpadModal(tabId: string) {
   if (!project() && !openProjects().length) {
-    notify("请先打开项目，再从项目菜单回到速调请求进行归档。");
+    notify(
+      tr(
+        "请先打开项目，再从项目菜单回到速调请求进行归档。",
+        "Open a project first, then return to Scratchpad from the project menu to archive.",
+      ),
+    );
     projectHubOpen.set(true);
     return;
   }
@@ -1530,7 +1607,7 @@ export async function archiveScratchpadToProject(
       if (owner === current() && !target.closed) {
         selectWorkspace(target);
         if (created) openEndpointTab(created);
-        notify(`已保存至「${p.name}」`, "success");
+        notify(tr(`已保存至「${p.name}」`, `Saved to "${p.name}"`), "success");
       }
       return;
     }
@@ -1556,9 +1633,16 @@ export async function archiveScratchpadToProject(
     if (closeAfterArchive) {
       removeTab(tabId, owner);
     }
-    notify(`已归档至项目: ${created?.relPath ?? ep.name}`, "success", owner);
+    notify(
+      tr(
+        `已归档至项目: ${created?.relPath ?? ep.name}`,
+        `Archived to project: ${created?.relPath ?? ep.name}`,
+      ),
+      "success",
+      owner,
+    );
   } catch (err) {
-    notify(`归档失败: ${String(err)}`, "error", owner);
+    notify(tr(`归档失败: ${String(err)}`, `Failed to archive: ${String(err)}`), "error", owner);
   }
 }
 
@@ -1573,9 +1657,13 @@ export async function deleteEndpointFromProject(relPath: string) {
       removeTab(tabToClose.id, owner);
     }
     applyLoadedProject(owner, updated);
-    notify(`已删除接口文件: ${relPath}`, "info", owner);
+    notify(tr(`已删除接口文件: ${relPath}`, `Deleted endpoint file: ${relPath}`), "info", owner);
   } catch (err) {
-    notify(`删除接口失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`删除接口失败: ${String(err)}`, `Failed to delete endpoint: ${String(err)}`),
+      "error",
+      owner,
+    );
   }
 }
 
@@ -1591,15 +1679,22 @@ export async function checkExternalProjectChanges(forceReload = false) {
       applyLoadedProject(owner, updated);
       notify(
         changed
-          ? "检测到磁盘 YAML / .proto 变更，已自动热重载项目（本地草稿已保留）"
-          : "已重新扫描磁盘 YAML 项目资产",
+          ? tr(
+              "检测到磁盘 YAML / .proto 变更，已自动热重载项目（本地草稿已保留）",
+              "Detected disk YAML / .proto changes and reloaded project (local drafts preserved)",
+            )
+          : tr("已重新扫描磁盘 YAML 项目资产", "Rescanned disk YAML project assets"),
         "info",
         owner,
       );
     }
     owner.fingerprint = fp;
   } catch (err) {
-    notify(`扫描磁盘变更失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`扫描磁盘变更失败: ${String(err)}`, `Failed to scan disk changes: ${String(err)}`),
+      "error",
+      owner,
+    );
   }
 }
 
@@ -1635,7 +1730,10 @@ export async function createEndpointInProject(name: string, kind: ProtocolKind, 
           : kind === "grpc"
             ? "/order.v1.OrderService/GetOrder"
             : "/v1/example",
-    description: "在此补充接口业务说明与接入注意事项。",
+    description: tr(
+      "在此补充接口业务说明与接入注意事项。",
+      "Add endpoint documentation and integration notes here.",
+    ),
     auth: { authType: "inherit" },
     bodyType: "json",
     body: kind === "aisse"
@@ -1653,9 +1751,20 @@ export async function createEndpointInProject(name: string, kind: ProtocolKind, 
     applyLoadedProject(owner, updated);
     const created = (updated.endpoints ?? []).find((e) => e.name === ep.name);
     if (created && !owner.closed) openEndpointTab(created, "", owner);
-    notify(`已新建 ${kind.toUpperCase()} 接口: ${ep.name}`, "success", owner);
+    notify(
+      tr(
+        `已新建 ${kind.toUpperCase()} 接口: ${ep.name}`,
+        `Created ${kind.toUpperCase()} endpoint: ${ep.name}`,
+      ),
+      "success",
+      owner,
+    );
   } catch (err) {
-    notify(`新建接口失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`新建接口失败: ${String(err)}`, `Failed to create endpoint: ${String(err)}`),
+      "error",
+      owner,
+    );
   }
 }
 
@@ -1698,7 +1807,9 @@ export function openSchemaTab(schema?: SchemaDoc) {
           {
             type: "object",
             required: ["id"],
-            properties: { id: { type: "string", description: "唯一标识" } },
+            properties: {
+              id: { type: "string", description: tr("唯一标识", "Unique identifier") },
+            },
           },
           null,
           2,
@@ -1754,7 +1865,9 @@ export function resetSchemaTabDraft(id: string) {
     ),
   );
   notify(
-    isPersisted ? "已放弃修改，恢复到原始模型定义" : "已恢复到初始模型模板",
+    isPersisted
+      ? tr("已放弃修改，恢复到原始模型定义", "Discarded changes and restored saved schema")
+      : tr("已恢复到初始模型模板", "Reset to initial schema template"),
     "info",
     owner,
   );
@@ -1778,23 +1891,32 @@ export async function saveSchemaTab(id: string) {
     owner.openTabs.update((tabs) => tabs.map((t) => t.id === id && isSchemaTab(t) ? update(t) : t));
   const name = tab.schema.name?.trim();
   try {
-    if (!name) throw new Error("请填写模型名称");
+    if (!name) throw new Error(tr("请填写模型名称", "Please enter a schema name"));
     if (p.schemas?.some((s) => s.name === name && s.relPath !== tab.schema.relPath)) {
-      throw new Error("已有同名模型，请更换名称");
+      throw new Error(
+        tr("已有同名模型，请更换名称", "A schema with this name already exists"),
+      );
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(tab.schema.schemaJson || "");
     } catch (err) {
-      throw new Error(`JSON Schema 格式错误 · ${String(err)}`);
+      throw new Error(
+        tr(`JSON Schema 格式错误 · ${String(err)}`, `Invalid JSON Schema · ${String(err)}`),
+      );
     }
     if (typeof parsed !== "boolean" && (!parsed || typeof parsed !== "object" || Array.isArray(parsed))) {
-      throw new Error("JSON Schema 必须是对象或布尔值");
+      throw new Error(
+        tr(
+          "JSON Schema 必须是对象或布尔值",
+          "JSON Schema must be an object or boolean",
+        ),
+      );
     }
     patchTab((t) => ({ ...t, saving: true, error: "" }));
     const updated = await WorkspaceApi.saveSchema(p.rootPath, { ...tab.schema, name }, owner.activeEnvId());
     const saved = updated.schemas?.find((s) => tab.schema.relPath ? s.relPath === tab.schema.relPath : s.name === name);
-    if (!saved) throw new Error("未能重新加载模型文件");
+    if (!saved) throw new Error(tr("未能重新加载模型文件", "Failed to reload saved schema file"));
     batch(() => {
       // Keep any keystrokes entered while the filesystem write was in flight.
       patchTab((t) =>
@@ -1815,7 +1937,7 @@ export async function saveSchemaTab(id: string) {
       );
       applyLoadedProject(owner, updated);
     });
-    notify(`已保存数据模型 ${name}`, "success", owner);
+    notify(tr(`已保存数据模型 ${name}`, `Saved data model ${name}`), "success", owner);
   } catch (err) {
     patchTab((t) => ({ ...t, saving: false, error: String(err) }));
   }
@@ -1920,7 +2042,10 @@ export async function saveProjectSettingsTab(owner = current()): Promise<boolean
     owner.openTabs.update((tabs) => tabs.map((t) => (isProjectSettingsTab(t) ? update(t) : t)));
   const name = tab.settings.name?.trim() ?? "";
   if (!name) {
-    patchTab((t) => ({ ...t, error: "项目名称不能为空" }));
+    patchTab((t) => ({
+      ...t,
+      error: tr("项目名称不能为空", "Project name cannot be empty"),
+    }));
     return false;
   }
   const snapshot = tab.settings;
@@ -1956,14 +2081,29 @@ export async function saveProjectSettingsTab(owner = current()): Promise<boolean
     if (shouldSwitchEnv) {
       const envName =
         (updated.environments ?? []).find((e) => e.id === nextDefaultEnv)?.name ?? nextDefaultEnv;
-      notify(`已保存项目设置并切换环境 -> ${envName}`, "success", owner);
+      notify(
+        tr(
+          `已保存项目设置并切换环境 -> ${envName}`,
+          `Saved project settings and switched environment -> ${envName}`,
+        ),
+        "success",
+        owner,
+      );
     } else {
-      notify(`已保存项目设置 (project.yaml)`, "success", owner);
+      notify(
+        tr("已保存项目设置 (project.yaml)", "Saved project settings (project.yaml)"),
+        "success",
+        owner,
+      );
     }
     return true;
   } catch (err) {
     patchTab((t) => ({ ...t, saving: false, error: String(err) }));
-    notify(`保存项目设置失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`保存项目设置失败: ${String(err)}`, `Failed to save project settings: ${String(err)}`),
+      "error",
+      owner,
+    );
     return false;
   }
 }
@@ -2106,11 +2246,22 @@ export async function saveFolderSettingsTab(tabId: string, owner = current()): P
       );
       applyLoadedProject(owner, updated);
     });
-    notify(`已保存目录设置: ${tab.folderPath}/_folder.yaml`, "success", owner);
+    notify(
+      tr(
+        `已保存目录设置: ${tab.folderPath}/_folder.yaml`,
+        `Saved folder settings: ${tab.folderPath}/_folder.yaml`,
+      ),
+      "success",
+      owner,
+    );
     return true;
   } catch (err) {
     patchTab((t) => ({ ...t, saving: false, error: String(err) }));
-    notify(`保存目录设置失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`保存目录设置失败: ${String(err)}`, `Failed to save folder settings: ${String(err)}`),
+      "error",
+      owner,
+    );
     return false;
   }
 }
@@ -2153,10 +2304,18 @@ export async function createFolderInProject(
         openFolderSettingsTab(created.relPath);
       }
     });
-    notify(`已创建目录: ${created?.relPath ?? name}`, "success", owner);
+    notify(
+      tr(`已创建目录: ${created?.relPath ?? name}`, `Created folder: ${created?.relPath ?? name}`),
+      "success",
+      owner,
+    );
     return created?.relPath ?? null;
   } catch (err) {
-    notify(`创建目录失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`创建目录失败: ${String(err)}`, `Failed to create folder: ${String(err)}`),
+      "error",
+      owner,
+    );
     return null;
   }
 }
@@ -2185,10 +2344,14 @@ export async function deleteFolderFromProject(folderPath: string): Promise<boole
       }
       applyLoadedProject(owner, updated);
     });
-    notify(`已删除目录: ${clean}`, "info", owner);
+    notify(tr(`已删除目录: ${clean}`, `Deleted folder: ${clean}`), "info", owner);
     return true;
   } catch (err) {
-    notify(`删除目录失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`删除目录失败: ${String(err)}`, `Failed to delete folder: ${String(err)}`),
+      "error",
+      owner,
+    );
     return false;
   }
 }
@@ -2229,7 +2392,7 @@ export function resolveInheritedAuthInfo(
   auth: AuthConfig;
 } {
   if (!p) {
-    return { sourceKind: "none", sourceLabel: "无", auth: { authType: "none" } };
+    return { sourceKind: "none", sourceLabel: tr("无", "None"), auth: { authType: "none" } };
   }
   const targetPath = includeSelfFolder ? folderPath : parentFolderPathOf(folderPath);
   const ancestors = getAncestorFolders(targetPath, p.folders ?? []);
@@ -2240,7 +2403,7 @@ export function resolveInheritedAuthInfo(
     if (t !== "inherit" && t !== "") {
       return {
         sourceKind: "folder",
-        sourceLabel: f.name || f.relPath || "目录",
+        sourceLabel: f.name || f.relPath || tr("目录", "Folder"),
         folderPath: f.relPath,
         auth: f.auth ?? { authType: "none" },
       };
@@ -2311,13 +2474,17 @@ export function resolveInheritedServiceInfo(
         return {
           serviceKey: f.service.trim(),
           sourceKind: "folder",
-          sourceLabel: f.name || f.relPath || "目录",
+          sourceLabel: f.name || f.relPath || tr("目录", "Folder"),
           folderPath: f.relPath,
         };
       }
     }
   }
-  return { serviceKey: "default", sourceKind: "default", sourceLabel: "默认服务" };
+  return {
+    serviceKey: "default",
+    sourceKind: "default",
+    sourceLabel: tr("默认服务", "Default Service"),
+  };
 }
 
 export function resolveInheritedKvRows(
@@ -2350,7 +2517,7 @@ export function resolveInheritedKvRows(
   for (const f of getAncestorFolders(targetPath, p.folders ?? [])) {
     layers.push({
       sourceKind: "folder",
-      sourceLabel: f.name || f.relPath || "目录",
+      sourceLabel: f.name || f.relPath || tr("目录", "Folder"),
       folderPath: f.relPath,
       rows: (field === "headers" ? f.headers : f.query) ?? [],
     });
@@ -2534,7 +2701,7 @@ export async function sendHttpForTab(tabId: string) {
     owner.openTabs.update((tabs) =>
       tabs.map((t) => (t.id === tabId ? { ...t, loading: false, error: msg } : t)),
     );
-    notify(`HTTP 请求失败: ${msg}`, "error", owner);
+    notify(tr(`HTTP 请求失败: ${msg}`, `HTTP request failed: ${msg}`), "error", owner);
   }
 }
 
@@ -2565,7 +2732,7 @@ export async function sendGrpcUnaryForTab(tabId: string) {
     owner.openTabs.update((tabs) =>
       tabs.map((t) => (t.id === tabId ? { ...t, loading: false, error: msg } : t)),
     );
-    notify(`gRPC 调用失败: ${msg}`, "error", owner);
+    notify(tr(`gRPC 调用失败: ${msg}`, `gRPC call failed: ${msg}`), "error", owner);
   }
 }
 
@@ -2646,7 +2813,11 @@ export async function startStreamForTab(tabId: string, bodyOverride?: string, ow
       ...prev,
       [tabId]: { ...defaultStreamState(), status: "error", error: String(err) },
     }));
-    notify(`启动流会话失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`启动流会话失败: ${String(err)}`, `Failed to start stream session: ${String(err)}`),
+      "error",
+      owner,
+    );
     return;
   }
 
@@ -2730,13 +2901,13 @@ export async function sendStreamMessage(tabId: string, payload: string) {
   const owner = current();
   const session = owner.sessions.get(tabId);
   if (!session) {
-    notify("当前连接未处于活跃状态", "warn", owner);
+    notify(tr("当前连接未处于活跃状态", "Connection is not active"), "warn", owner);
     return;
   }
   try {
     await session.send(payload);
   } catch (err) {
-    notify(`发送消息失败: ${String(err)}`, "error", owner);
+    notify(tr(`发送消息失败: ${String(err)}`, `Failed to send message: ${String(err)}`), "error", owner);
   }
 }
 
@@ -2746,9 +2917,13 @@ export async function halfCloseGrpcStream(tabId: string) {
   if (!session) return;
   try {
     await session.halfClose();
-    notify("已发送 Half-Close 结束客户端发送流", "info", owner);
+    notify(
+      tr("已发送 Half-Close 结束客户端发送流", "Sent Half-Close to finish client send stream"),
+      "info",
+      owner,
+    );
   } catch (err) {
-    notify(`Half-Close 失败: ${String(err)}`, "error", owner);
+    notify(tr(`Half-Close 失败: ${String(err)}`, `Half-Close failed: ${String(err)}`), "error", owner);
   }
 }
 
@@ -2760,7 +2935,7 @@ export async function invokeMcpToolOnTab(
   const owner = current();
   const session = owner.sessions.get(tabId);
   if (!session) {
-    throw new Error("MCP Server 未连接，请先点击 Connect");
+    throw new Error(tr("MCP Server 未连接，请先点击 Connect", "MCP Server is not connected; click Connect first"));
   }
   return await session.callMcpTool(toolName, argumentsJson);
 }
@@ -2794,7 +2969,10 @@ export async function executeAiToolCallAndContinue(
     }
     if (!foundMcpTabId) {
       notify(
-        `请先连接挂载的 MCP Server（或在下方填写模拟返回结果）再执行 ${toolName}`,
+        tr(
+          `请先连接挂载的 MCP Server（或在下方填写模拟返回结果）再执行 ${toolName}`,
+          `Connect a mounted MCP Server (or enter a mock result below) before running ${toolName}`,
+        ),
         "warn",
       );
       return;
@@ -2803,7 +2981,14 @@ export async function executeAiToolCallAndContinue(
       toolOutput = await invokeMcpToolOnTab(foundMcpTabId, toolName, argumentsJson);
       appendConsole(`[ai×mcp] ${toolName} -> ${toolOutput.slice(0, 160)}`, owner);
     } catch (err) {
-      notify(`MCP 执行工具 ${toolName} 失败: ${String(err)}`, "error", owner);
+      notify(
+        tr(
+          `MCP 执行工具 ${toolName} 失败: ${String(err)}`,
+          `Failed to execute MCP tool ${toolName}: ${String(err)}`,
+        ),
+        "error",
+        owner,
+      );
       return;
     }
   }
@@ -2834,9 +3019,23 @@ export async function executeAiToolCallAndContinue(
     if (owner.closed || requestTab(owner, aiTabId)?.endpoint !== tab.endpoint) return;
     updateTabDraft(aiTabId, (ep) => ({ ...ep, body: nextBody }), false, owner);
     await startStreamForTab(aiTabId, nextBody, owner);
-    notify(`已携带 ${toolName} 结果发起下一轮 AI SSE 流式续写`, "success", owner);
+    notify(
+      tr(
+        `已携带 ${toolName} 结果发起下一轮 AI SSE 流式续写`,
+        `Started next AI SSE streaming turn with ${toolName} result`,
+      ),
+      "success",
+      owner,
+    );
   } catch (err) {
-    notify(`组装多轮对话 JSON 失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(
+        `组装多轮对话 JSON 失败: ${String(err)}`,
+        `Failed to build multi-turn message JSON: ${String(err)}`,
+      ),
+      "error",
+      owner,
+    );
   }
 }
 
@@ -2887,12 +3086,19 @@ export async function runCollectionAdvancedSuite(opts: {
     });
     owner.runnerReport.set(report);
     notify(
-      `集合运行完成: ${report.passed ?? 0}/${report.total ?? 0} 通过 (P50 ${report.p50Ms ?? 0}ms · P95 ${report.p95Ms ?? 0}ms)`,
+      tr(
+        `集合运行完成: ${report.passed ?? 0}/${report.total ?? 0} 通过 (P50 ${report.p50Ms ?? 0}ms · P95 ${report.p95Ms ?? 0}ms)`,
+        `Collection run finished: ${report.passed ?? 0}/${report.total ?? 0} passed (P50 ${report.p50Ms ?? 0}ms · P95 ${report.p95Ms ?? 0}ms)`,
+      ),
       (report.failed ?? 0) === 0 ? "success" : "warn",
       owner,
     );
   } catch (err) {
-    notify(`集合测试失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`集合测试失败: ${String(err)}`, `Collection run failed: ${String(err)}`),
+      "error",
+      owner,
+    );
   } finally {
     owner.runnerBusy.set(false);
   }
@@ -2924,7 +3130,11 @@ export function deleteImportHistoryRecord(historyId: string) {
     InteropApi.deleteImportHistoryItem(historyId);
     refreshImportHistory(owner);
   } catch (err) {
-    notify(`删除导入历史失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`删除导入历史失败: ${String(err)}`, `Failed to delete import history: ${String(err)}`),
+      "error",
+      owner,
+    );
   }
 }
 
@@ -2935,9 +3145,17 @@ export function clearProjectImportHistory() {
   try {
     InteropApi.clearImportHistory(pid);
     owner.importHistoryEntries.set([]);
-    notify("已清空当前项目的导入历史", "info", owner);
+    notify(
+      tr("已清空当前项目的导入历史", "Cleared import history for current project"),
+      "info",
+      owner,
+    );
   } catch (err) {
-    notify(`清空导入历史失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`清空导入历史失败: ${String(err)}`, `Failed to clear import history: ${String(err)}`),
+      "error",
+      owner,
+    );
   }
 }
 
@@ -2968,14 +3186,24 @@ export async function commitStagedImport(req: ImportCommitRequest): Promise<bool
     }
     notify(
       schemaCount > 0
-        ? `已导入至 ${req.targetFolder || "collections"}/（接口 ${endpointFiles.length} 个，数据模型 ${schemaCount} 个 · 可在左侧「模型」栏查看）`
-        : `已成功导入 ${written.length} 个文件至 ${req.targetFolder || "collections"}/`,
+        ? tr(
+            `已导入至 ${req.targetFolder || "collections"}/（接口 ${endpointFiles.length} 个，数据模型 ${schemaCount} 个 · 可在左侧「模型」栏查看）`,
+            `Imported to ${req.targetFolder || "collections"}/ (${endpointFiles.length} endpoints, ${schemaCount} models · view in Models sidebar)`,
+          )
+        : tr(
+            `已成功导入 ${written.length} 个文件至 ${req.targetFolder || "collections"}/`,
+            `Imported ${written.length} file(s) to ${req.targetFolder || "collections"}/`,
+          ),
       "success",
       owner,
     );
     return true;
   } catch (err) {
-    notify(`提交导入失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`提交导入失败: ${String(err)}`, `Failed to commit import: ${String(err)}`),
+      "error",
+      owner,
+    );
     return false;
   }
 }
@@ -3014,14 +3242,27 @@ export async function importPostmanOrApifoxJson(
     const assetCount = created.length - schemaCount;
     notify(
       schemaCount > 0
-        ? `已导入 Postman / Apifox 资产至 ${targetFolder || "collections"}（接口/环境 ${assetCount} 个，数据模型 ${schemaCount} 个 · 可在左侧「模型」栏查看）`
-        : `已导入 Postman / Apifox 资产至 ${targetFolder || "collections"}（共 ${created.length} 个文件，已有用例已保留）`,
+        ? tr(
+            `已导入 Postman / Apifox 资产至 ${targetFolder || "collections"}（接口/环境 ${assetCount} 个，数据模型 ${schemaCount} 个 · 可在左侧「模型」栏查看）`,
+            `Imported Postman / Apifox assets to ${targetFolder || "collections"} (${assetCount} endpoints/envs, ${schemaCount} models · view in Models sidebar)`,
+          )
+        : tr(
+            `已导入 Postman / Apifox 资产至 ${targetFolder || "collections"}（共 ${created.length} 个文件，已有用例已保留）`,
+            `Imported Postman / Apifox assets to ${targetFolder || "collections"} (${created.length} files, existing cases preserved)`,
+          ),
       "success",
       owner,
     );
     return true;
   } catch (err) {
-    notify(`导入 Postman / Apifox 失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(
+        `导入 Postman / Apifox 失败: ${String(err)}`,
+        `Failed to import Postman / Apifox: ${String(err)}`,
+      ),
+      "error",
+      owner,
+    );
     return false;
   }
 }
@@ -3045,9 +3286,20 @@ export function openResponseDiffWithHistory(targetHistory?: HistoryEntry) {
     }
     diffModal.set({
       open: true,
-      title: `响应回归 / 跨环境 Diff · ${targetHistory.methodOrRpc} ${targetHistory.targetUrl}`,
-      oldLabel: `历史记录 (${targetHistory.envName || "env"} · ${targetHistory.statusCode})`,
-      newLabel: curTab ? `当前工作台 (${activeEnvId()} · ${curUnary?.statusCode ?? "-"})` : "当前内容",
+      title: tr(
+        `响应回归 / 跨环境 Diff · ${targetHistory.methodOrRpc} ${targetHistory.targetUrl}`,
+        `Response Regression / Cross-Env Diff · ${targetHistory.methodOrRpc} ${targetHistory.targetUrl}`,
+      ),
+      oldLabel: tr(
+        `历史记录 (${targetHistory.envName || "env"} · ${targetHistory.statusCode})`,
+        `History (${targetHistory.envName || "env"} · ${targetHistory.statusCode})`,
+      ),
+      newLabel: curTab
+        ? tr(
+            `当前工作台 (${activeEnvId()} · ${curUnary?.statusCode ?? "-"})`,
+            `Current Workbench (${activeEnvId()} · ${curUnary?.statusCode ?? "-"})`,
+          )
+        : tr("当前内容", "Current Content"),
       oldValue: histBody,
       newValue: curBody,
       language: "json",
@@ -3056,7 +3308,7 @@ export function openResponseDiffWithHistory(targetHistory?: HistoryEntry) {
   }
 
   if (!curTab) {
-    notify("当前没有打开的工作台标签页可供对比", "warn");
+    notify(tr("当前没有打开的工作台标签页可供对比", "No open workbench tab to compare"), "warn");
     return;
   }
 
@@ -3074,11 +3326,14 @@ export function openResponseDiffWithHistory(targetHistory?: HistoryEntry) {
     "{}";
   diffModal.set({
     open: true,
-    title: `期望规范 vs 当前响应 Diff · ${curTab.endpoint.name}`,
-    oldLabel: "文档期望 Schema / 标杆示例",
-    newLabel: "当前最新响应",
+    title: tr(
+      `期望规范 vs 当前响应 Diff · ${curTab.endpoint.name}`,
+      `Expected Spec vs Current Response Diff · ${curTab.endpoint.name}`,
+    ),
+    oldLabel: tr("文档期望 Schema / 标杆示例", "Documented Schema / Benchmark"),
+    newLabel: tr("当前最新响应", "Latest Response"),
     oldValue: expectedDoc,
-    newValue: curBody || "(尚无执行响应)",
+    newValue: curBody || tr("(尚无执行响应)", "(No response yet)"),
     language: "json",
   });
 }
@@ -3088,12 +3343,15 @@ export function importCurlCommand(rawCurl: string): boolean {
     const parsed = InteropApi.parseCurl(rawCurl);
     createScratchpadTab(parsed.kind ?? "http", parsed);
     notify(
-      `已解析 cURL -> ${(parsed.kind ?? "http").toUpperCase()} ${parsed.method} ${parsed.path}`,
+      tr(
+        `已解析 cURL -> ${(parsed.kind ?? "http").toUpperCase()} ${parsed.method} ${parsed.path}`,
+        `Parsed cURL -> ${(parsed.kind ?? "http").toUpperCase()} ${parsed.method} ${parsed.path}`,
+      ),
       "success",
     );
     return true;
   } catch (err) {
-    notify(`解析 cURL 失败: ${String(err)}`, "error");
+    notify(tr(`解析 cURL 失败: ${String(err)}`, `Failed to parse cURL: ${String(err)}`), "error");
     return false;
   }
 }
@@ -3117,10 +3375,18 @@ export async function importCurlToFolder(
     if (created && !owner.closed) {
       openEndpointTab(created, "", owner);
     }
-    notify(`已导入 cURL 接口至 ${relPath}`, "success", owner);
+    notify(
+      tr(`已导入 cURL 接口至 ${relPath}`, `Imported cURL endpoint to ${relPath}`),
+      "success",
+      owner,
+    );
     return true;
   } catch (err) {
-    notify(`导入 cURL 失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`导入 cURL 失败: ${String(err)}`, `Failed to import cURL: ${String(err)}`),
+      "error",
+      owner,
+    );
     return false;
   }
 }
@@ -3141,14 +3407,24 @@ export async function importOpenApiSpec(
     const endpointCount = created.length - schemaCount;
     notify(
       schemaCount > 0
-        ? `已同步 OpenAPI / Swagger 至 ${targetFolder || "collections"}（接口 ${endpointCount} 个，数据模型 ${schemaCount} 个 · 可在左侧「模型」栏查看）`
-        : `已增量同步 OpenAPI / Swagger 至 ${targetFolder || "collections"}（导入/更新 ${created.length} 个文件，已有用例已保留）`,
+        ? tr(
+            `已同步 OpenAPI / Swagger 至 ${targetFolder || "collections"}（接口 ${endpointCount} 个，数据模型 ${schemaCount} 个 · 可在左侧「模型」栏查看）`,
+            `Synced OpenAPI / Swagger to ${targetFolder || "collections"} (${endpointCount} endpoints, ${schemaCount} models · view in Models sidebar)`,
+          )
+        : tr(
+            `已增量同步 OpenAPI / Swagger 至 ${targetFolder || "collections"}（导入/更新 ${created.length} 个文件，已有用例已保留）`,
+            `Incrementally synced OpenAPI / Swagger to ${targetFolder || "collections"} (${created.length} files imported/updated, existing cases preserved)`,
+          ),
       "success",
       owner,
     );
     return true;
   } catch (err) {
-    notify(`导入 OpenAPI 失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(`导入 OpenAPI 失败: ${String(err)}`, `Failed to import OpenAPI: ${String(err)}`),
+      "error",
+      owner,
+    );
     return false;
   }
 }
@@ -3165,10 +3441,24 @@ export async function importMcpServersJson(
     const updated = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
     expandFolderAncestorsInSidebar(owner, targetFolder);
     applyLoadedProject(owner, updated);
-    notify(`已导入 ${created.length} 个 MCP Server 配置至 ${targetFolder || "mcp"}`, "success", owner);
+    notify(
+      tr(
+        `已导入 ${created.length} 个 MCP Server 配置至 ${targetFolder || "mcp"}`,
+        `Imported ${created.length} MCP Server config(s) to ${targetFolder || "mcp"}`,
+      ),
+      "success",
+      owner,
+    );
     return true;
   } catch (err) {
-    notify(`导入 mcpServers JSON 失败: ${String(err)}`, "error", owner);
+    notify(
+      tr(
+        `导入 mcpServers JSON 失败: ${String(err)}`,
+        `Failed to import mcpServers JSON: ${String(err)}`,
+      ),
+      "error",
+      owner,
+    );
     return false;
   }
 }
@@ -3178,8 +3468,8 @@ export function clearProjectHistory() {
   try {
     WorkspaceApi.clearHistory(p?.id ?? "");
     historyEntries.set([]);
-    notify("已清空本地执行历史", "info");
+    notify(tr("已清空本地执行历史", "Cleared local execution history"), "info");
   } catch (err) {
-    notify(`清空历史失败: ${String(err)}`, "error");
+    notify(tr(`清空历史失败: ${String(err)}`, `Failed to clear history: ${String(err)}`), "error");
   }
 }

@@ -8,6 +8,7 @@ import { InteropApi, type EndpointStatus } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { SchemaDocTreeView } from "../editors/VisualSchemaTree";
+import { tr } from "../i18n";
 import { protocolBadgeStyle } from "../shell/Sidebar";
 import {
   activeEnvId,
@@ -74,7 +75,13 @@ export function DocStudioView(props: DocStudioViewProps) {
 
   const copySnippet = async () => {
     await Clipboard.writeText(generatedSnippet());
-    notify(`已复制 ${codeLang().toUpperCase()} 调用代码`, "success");
+    notify(
+      tr(
+        `已复制 ${codeLang().toUpperCase()} 调用代码`,
+        `Copied ${codeLang().toUpperCase()} snippet`,
+      ),
+      "success",
+    );
   };
 
   return (
@@ -103,7 +110,7 @@ export function DocStudioView(props: DocStudioViewProps) {
                 when={editing()}
                 else={
                   <Text class="text-lg font-bold text-foreground">
-                    {props.tab().endpoint.name || "未命名接口"}
+                    {props.tab().endpoint.name || tr("未命名接口", "Untitled Endpoint")}
                   </Text>
                 }
               >
@@ -119,10 +126,10 @@ export function DocStudioView(props: DocStudioViewProps) {
               <AppSelect
                 value={props.tab().endpoint.status || "developing"}
                 options={[
-                  { value: "designing", title: "设计中", subtitle: "designing" },
-                  { value: "developing", title: "开发中", subtitle: "developing" },
-                  { value: "released", title: "已发布", subtitle: "released" },
-                  { value: "deprecated", title: "已废弃", subtitle: "deprecated" },
+                  { value: "designing", title: tr("设计中", "Designing"), subtitle: "designing" },
+                  { value: "developing", title: tr("开发中", "Developing"), subtitle: "developing" },
+                  { value: "released", title: tr("已发布", "Released"), subtitle: "released" },
+                  { value: "deprecated", title: tr("已废弃", "Deprecated"), subtitle: "deprecated" },
                 ]}
                 onChange={(val) => {
                   if (val) {
@@ -159,34 +166,46 @@ export function DocStudioView(props: DocStudioViewProps) {
               class="h-7 px-2.5 rounded bg-secondary border border-border items-center justify-center"
             >
               <Text class="text-xs text-secondary-foreground">
-                {editing() ? "完成编辑" : "✎ 编辑说明"}
+                {editing() ? tr("完成编辑", "Done") : tr("✎ 编辑说明", "✎ Edit Docs")}
               </Text>
             </Button>
             <Button
               onPress={() => openSpecSyncPreview(props.tab().id)}
               class="h-7 px-2.5 rounded bg-secondary border border-border items-center justify-center"
             >
-              <Text class="text-xs text-secondary-foreground">保存 YAML Spec</Text>
+              <Text class="text-xs text-secondary-foreground">
+                {tr("保存 YAML Spec", "Save YAML Spec")}
+              </Text>
             </Button>
             <Button
               testID="doc-jump-debug-btn"
               onPress={() => setTabMode(props.tab().id, "blended")}
               class="h-7 px-3 rounded bg-primary items-center justify-center"
             >
-              <Text class="text-xs font-semibold text-primary-foreground">▶ 带入示例去调试</Text>
+              <Text class="text-xs font-semibold text-primary-foreground">
+                {tr("▶ 带入示例去调试", "▶ Try in Debugger")}
+              </Text>
             </Button>
           </View>
         </View>
 
         {/* Markdown Description (Read or Edit) */}
         <View class="gap-1.5">
-          <Text class="text-xs font-semibold text-muted-foreground uppercase">接口说明 (Markdown)</Text>
+          <Text class="text-xs font-semibold text-muted-foreground uppercase">
+            {tr("接口说明 (Markdown)", "Description (Markdown)")}
+          </Text>
           <If
             when={editing()}
             else={
               <View class="p-3 rounded-md bg-background/60 border border-border/70">
                 <TextView
-                  markdown={props.tab().endpoint.description || "_暂无接口说明，点击右上角「编辑说明」补充文档。_"}
+                  markdown={
+                    props.tab().endpoint.description ||
+                    tr(
+                      "_暂无接口说明，点击右上角「编辑说明」补充文档。_",
+                      '_No description yet. Click "Edit Docs" above to add documentation._',
+                    )
+                  }
                   selectable={true}
                 />
               </View>
@@ -195,7 +214,10 @@ export function DocStudioView(props: DocStudioViewProps) {
             <Input
               multiline={true}
               value={props.tab().endpoint.description ?? ""}
-              placeholder="支持完整 Markdown 语法编写接口业务规则与注意事项..."
+              placeholder={tr(
+                "支持完整 Markdown 语法编写接口业务规则与注意事项...",
+                "Write endpoint rules and notes using Markdown...",
+              )}
               onChange={(e) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, description: e.value }), true)
               }
@@ -214,7 +236,7 @@ export function DocStudioView(props: DocStudioViewProps) {
         >
           <View class="gap-1.5">
             <Text class="text-xs font-semibold text-muted-foreground">
-              请求参数与 Header 规范
+              {tr("请求参数与 Header 规范", "Request Parameters & Headers")}
             </Text>
             <View class="border border-border rounded-md overflow-hidden">
               <If
@@ -222,10 +244,18 @@ export function DocStudioView(props: DocStudioViewProps) {
                 else={
                   <View>
                     <View class="flex-row bg-muted/60 px-3 py-1.5 border-b border-border gap-2">
-                      <Text class="w-36 text-[11px] font-semibold text-muted-foreground shrink-0">参数名</Text>
-                      <Text class="w-16 text-[11px] font-semibold text-muted-foreground shrink-0">位置</Text>
-                      <Text class="w-24 text-[11px] font-semibold text-muted-foreground shrink-0">类型 / 必填</Text>
-                      <Text class="flex-1 min-w-0 text-[11px] font-semibold text-muted-foreground">说明与枚举</Text>
+                      <Text class="w-36 text-[11px] font-semibold text-muted-foreground shrink-0">
+                        {tr("参数名", "Name")}
+                      </Text>
+                      <Text class="w-16 text-[11px] font-semibold text-muted-foreground shrink-0">
+                        {tr("位置", "In")}
+                      </Text>
+                      <Text class="w-24 text-[11px] font-semibold text-muted-foreground shrink-0">
+                        {tr("类型 / 必填", "Type / Req")}
+                      </Text>
+                      <Text class="flex-1 min-w-0 text-[11px] font-semibold text-muted-foreground">
+                        {tr("说明与枚举", "Description & Enum")}
+                      </Text>
                     </View>
                     <Each
                       of={[
@@ -317,14 +347,16 @@ export function DocStudioView(props: DocStudioViewProps) {
         <If when={props.tab().endpoint.kind === "ws" && (props.tab().endpoint.wsEvents ?? []).length > 0}>
           <View class="gap-1.5">
             <Text class="text-xs font-semibold text-muted-foreground">
-              WebSocket 收发消息事件字典 (Events Catalog)
+              {tr("WebSocket 收发消息事件字典 (Events Catalog)", "WebSocket Events Catalog")}
             </Text>
             <Each of={props.tab().endpoint.wsEvents ?? []} key="index">
               {(ev) => (
                 <View class="p-2.5 rounded-md bg-background border border-border gap-1">
                   <View class="flex-row items-center gap-2">
                     <Text class="text-xs font-bold font-mono text-sky-600 dark:text-sky-400">
-                      {ev().direction === "receive" ? "↙ 服务端推送" : "↗ 客户端发送"}
+                      {ev().direction === "receive"
+                        ? tr("↙ 服务端推送", "↙ Server Push")
+                        : tr("↗ 客户端发送", "↗ Client Send")}
                     </Text>
                     <Text class="text-xs font-semibold text-foreground">{ev().name}</Text>
                     <If when={Boolean(ev().matchExpr)}>
@@ -349,7 +381,10 @@ export function DocStudioView(props: DocStudioViewProps) {
         <If when={props.tab().endpoint.kind === "mcp"}>
           <View class="gap-1.5">
             <Text class="text-xs font-semibold text-muted-foreground">
-              MCP Tools 离线文档快照 ({(props.tab().endpoint.mcpToolsSnapshot ?? []).length} 个工具)
+              {tr(
+                `MCP Tools 离线文档快照 (${(props.tab().endpoint.mcpToolsSnapshot ?? []).length} 个工具)`,
+                `MCP Tools Offline Snapshot (${(props.tab().endpoint.mcpToolsSnapshot ?? []).length} tool(s))`,
+              )}
             </Text>
             <Each of={props.tab().endpoint.mcpToolsSnapshot ?? []} key={(t) => t.name ?? ""}>
               {(tool) => (
@@ -372,7 +407,10 @@ export function DocStudioView(props: DocStudioViewProps) {
         <If when={props.tab().endpoint.kind === "grpc" && props.tab().grpcServices.length > 0}>
           <View class="gap-1.5">
             <Text class="text-xs font-semibold text-muted-foreground">
-              gRPC Protobuf 服务契约 (protox 自动解析源码注释)
+              {tr(
+                "gRPC Protobuf 服务契约 (protox 自动解析源码注释)",
+                "gRPC Protobuf Contract (parsed from .proto via protox)",
+              )}
             </Text>
             <Each of={props.tab().grpcServices} key={(s) => s.fullName ?? ""}>
               {(svc) => (
@@ -403,7 +441,7 @@ export function DocStudioView(props: DocStudioViewProps) {
         <If when={Boolean(props.tab().endpoint.bodySchemaJson)}>
           <View class="gap-1.5">
             <Text class="text-xs font-semibold text-muted-foreground">
-              请求体数据结构
+              {tr("请求体数据结构", "Request Body Schema")}
             </Text>
             <SchemaDocTreeView
               schemaJson={() => props.tab().endpoint.bodySchemaJson ?? "{}"}
@@ -416,7 +454,9 @@ export function DocStudioView(props: DocStudioViewProps) {
         <If when={responseEntries().length > 0}>
           <View class="gap-2">
             <View class="flex-row items-center justify-between gap-2 flex-wrap">
-              <Text class="text-xs font-semibold text-muted-foreground">期望响应数据结构</Text>
+              <Text class="text-xs font-semibold text-muted-foreground">
+                {tr("期望响应数据结构", "Expected Response Schema")}
+              </Text>
               <View class="flex-row items-center gap-1 flex-wrap">
                 <Each of={responseEntries()} key={(e) => e[0]}>
                   {(entry) => (
@@ -454,13 +494,13 @@ export function DocStudioView(props: DocStudioViewProps) {
         <View class="gap-1.5">
           <View class="flex-row items-center justify-between">
             <Text class="text-xs font-semibold text-muted-foreground">
-              客户端调用代码生成 (Codegen)
+              {tr("客户端调用代码生成 (Codegen)", "Client Code Generator (Codegen)")}
             </Text>
             <Button
               onPress={() => void copySnippet()}
               class="px-2.5 py-0.5 rounded bg-secondary border border-border"
             >
-              <Text class="text-[11px] text-secondary-foreground">复制代码</Text>
+              <Text class="text-[11px] text-secondary-foreground">{tr("复制代码", "Copy Code")}</Text>
             </Button>
           </View>
           <Tabs orientation="horizontal" class="flex-row gap-1">

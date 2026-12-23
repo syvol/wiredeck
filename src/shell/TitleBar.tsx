@@ -248,7 +248,7 @@ export function AppTitleBar() {
             class="px-2 h-8 rounded-md hover:bg-accent flex-row items-center gap-2"
           >
             <TitleIcon name="home" />
-            <Text class="text-xs font-medium text-foreground flex-1">首页</Text>
+            <Text class="text-xs font-medium text-foreground flex-1">{tr("首页", "Home")}</Text>
             <If when={isHome()}><TitleIcon name="check" /></If>
           </Button>
           <If when={hasScratchpads()}>
@@ -258,13 +258,15 @@ export function AppTitleBar() {
               class="px-2 h-8 rounded-md hover:bg-accent flex-row items-center gap-2"
             >
               <TitleIcon name="quick" />
-              <Text class="text-xs font-medium text-foreground flex-1">速调请求</Text>
+              <Text class="text-xs font-medium text-foreground flex-1">{tr("速调请求", "Scratchpad")}</Text>
               <If when={!project() && !isHome()}><TitleIcon name="check" /></If>
             </Button>
           </If>
           <Scroll class="max-h-[380px]">
             <If when={openProjects().length > 0}>
-              <Text class="px-2 py-1.5 text-[11px] text-muted-foreground">已打开 ({openProjects().length})</Text>
+              <Text class="px-2 py-1.5 text-[11px] text-muted-foreground">
+                {tr(`已打开 (${openProjects().length})`, `Open (${openProjects().length})`)}
+              </Text>
               <Each of={openProjects()} key={(p) => p.rootPath ?? ""}>
                 {(item, index) => {
                   const selected = () => item().rootPath === project()?.rootPath;
@@ -286,7 +288,7 @@ export function AppTitleBar() {
                       <ToolButton
                         id={`close-project-${index()}`}
                         icon="close"
-                        label={`关闭项目「${item().name}」`}
+                        label={tr(`关闭项目「${item().name}」`, `Close project "${item().name}"`)}
                         onPress={() => { close(); requestCloseProject(item().rootPath!); }}
                       />
                     </View>
@@ -295,7 +297,7 @@ export function AppTitleBar() {
               </Each>
             </If>
             <If when={unopenedRecentProjects().length > 0}>
-              <Text class="px-2 py-1.5 text-[11px] text-muted-foreground">最近打开</Text>
+              <Text class="px-2 py-1.5 text-[11px] text-muted-foreground">{tr("最近打开", "Recent")}</Text>
               <Each of={unopenedRecentProjects().slice(0, 5)} key={(p) => p.rootPath ?? ""}>
                 {(item, index) => (
                   <Button
@@ -321,12 +323,16 @@ export function AppTitleBar() {
               class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2"
             >
               <TitleIcon name="sliders" />
-              <Text class="text-xs font-medium text-foreground">项目设置 (project.yaml)</Text>
+              <Text class="text-xs font-medium text-foreground">
+                {tr("项目设置 (project.yaml)", "Project Settings (project.yaml)")}
+              </Text>
             </Button>
           </If>
           <Button testID="open-another-project" onPress={openHub} class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2">
             <TitleIcon name="plus" />
-            <Text class="text-xs font-medium text-foreground">打开或新建项目…</Text>
+            <Text class="text-xs font-medium text-foreground">
+              {tr("打开或新建项目…", "Open or Create Project…")}
+            </Text>
           </Button>
         </View>
       </Dialog>
@@ -370,7 +376,9 @@ export function AppTitleBar() {
             class="h-8 px-2 flex-row gap-2 items-center rounded-md hover:bg-accent"
           >
             <TitleIcon name="key" />
-            <Text class="text-xs font-medium text-foreground">管理环境与密钥…</Text>
+            <Text class="text-xs font-medium text-foreground">
+              {tr("管理环境与密钥…", "Manage Environments & Secrets…")}
+            </Text>
           </Button>
         </View>
       </Dialog>

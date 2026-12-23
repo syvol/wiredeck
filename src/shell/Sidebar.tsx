@@ -6,6 +6,7 @@ import { Button, Checkbox, Input, Popover, Tooltip, Tree, type TreeEntry, type T
 import { Menu } from "nsh/desktop";
 import { InteropApi, type EndpointDoc, type ProtocolKind } from "wiredeck-native";
 import { summarizeSchemaDoc } from "../editors/VisualSchemaTree";
+import { tr } from "../i18n";
 import { formatKeystroke, resolveShortcut } from "../state/shortcuts";
 import { TitleIcon, type TitleIconName } from "./TitleIcon";
 import {
@@ -274,11 +275,11 @@ export function AppSidebar() {
 
   const createMenuOpen = signal(false);
 
-  const navItems: { id: SidebarSection; icon: TitleIconName; label: string }[] = [
-    { id: "collections", icon: "folder", label: "接口" },
-    { id: "schemas", icon: "layers", label: "模型" },
-    { id: "runner", icon: "play", label: "测试" },
-    { id: "history", icon: "clock", label: "历史" },
+  const navItems: { id: SidebarSection; icon: TitleIconName; zh: string; en: string }[] = [
+    { id: "collections", icon: "folder", zh: "接口", en: "APIs" },
+    { id: "schemas", icon: "layers", zh: "模型", en: "Models" },
+    { id: "runner", icon: "play", zh: "测试", en: "Runner" },
+    { id: "history", icon: "clock", zh: "历史", en: "History" },
   ];
 
   return (
@@ -308,7 +309,7 @@ export function AppSidebar() {
                     : "text-[9px] text-muted-foreground"
                 }
               >
-                {item().label}
+                {tr(item().zh, item().en)}
               </Text>
             </Button>
           )}
@@ -324,16 +325,18 @@ export function AppSidebar() {
               {/* Row 1: Section Title + Compact Project Settings Icon & Unified `+ ▾` Create Menu */}
               <View class="flex-row items-center justify-between gap-1.5 min-w-0">
                 <Text class="text-xs font-semibold text-foreground flex-1 min-w-0 line-clamp-1">
-                  接口集合
+                  {tr("接口集合", "Collections")}
                 </Text>
                 <View class="flex-row items-center gap-1 shrink-0">
                   <If when={Boolean(project())}>
                     <Button
                       testID="sidebar-project-settings-btn"
-                      accessibilityLabel="项目设置 (project.yaml)"
+                      accessibilityLabel={tr("项目设置 (project.yaml)", "Project Settings (project.yaml)")}
                       tooltip={
                         <Tooltip placement="bottom" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
-                          <Text class="text-xs text-popover-foreground">项目设置 (project.yaml)</Text>
+                          <Text class="text-xs text-popover-foreground">
+                            {tr("项目设置 (project.yaml)", "Project Settings (project.yaml)")}
+                          </Text>
                         </Tooltip>
                       }
                       onPress={() => openProjectSettingsTab()}
@@ -352,7 +355,7 @@ export function AppSidebar() {
                     trigger={
                       <View
                         testID="sidebar-create-menu-btn"
-                        accessibilityLabel="新建接口、目录或速调"
+                        accessibilityLabel={tr("新建接口、目录或速调", "Create Endpoint, Folder, or Scratchpad")}
                         class="h-[26px] px-1.5 rounded-md bg-primary hover:bg-primary/90 flex-row items-center justify-center gap-0.5 shrink-0"
                       >
                         <TitleIcon name="plus" size={14} color={token("primary-foreground")} />
@@ -371,7 +374,7 @@ export function AppSidebar() {
                     >
                       <TitleIcon name="plus" size={14} color={token("primary")} />
                       <Text class="text-xs font-medium text-popover-foreground flex-1">
-                        新建接口
+                        {tr("新建接口", "New Endpoint")}
                       </Text>
                     </Button>
                     <If when={Boolean(project())}>
@@ -385,7 +388,7 @@ export function AppSidebar() {
                       >
                         <TitleIcon name="folderPlus" size={14} />
                         <Text class="text-xs font-medium text-popover-foreground flex-1">
-                          新建目录
+                          {tr("新建目录", "New Folder")}
                         </Text>
                       </Button>
                     </If>
@@ -399,7 +402,7 @@ export function AppSidebar() {
                     >
                       <TitleIcon name="import" size={14} />
                       <Text class="text-xs font-medium text-popover-foreground flex-1">
-                        {project() ? "导入接口…" : "导入 cURL…"}
+                        {project() ? tr("导入接口…", "Import APIs…") : tr("导入 cURL…", "Import cURL…")}
                       </Text>
                     </Button>
                     <View class="h-px bg-border/70 my-0.5 mx-1" />
@@ -413,7 +416,7 @@ export function AppSidebar() {
                     >
                       <TitleIcon name="quick" size={14} />
                       <Text class="text-xs font-medium text-popover-foreground flex-1">
-                        新建速调
+                        {tr("新建速调", "New Scratchpad")}
                       </Text>
                       <Text class="text-[10px] font-mono text-muted-foreground shrink-0">
                         {formatKeystroke(
@@ -431,14 +434,14 @@ export function AppSidebar() {
                 <Input
                   testID="sidebar-filter-input"
                   value={sidebarFilter()}
-                  placeholder="筛选接口 / 协议 / 路径..."
+                  placeholder={tr("筛选接口 / 协议 / 路径...", "Filter endpoints / protocols / paths...")}
                   onChange={(e) => sidebarFilter.set(e.value)}
                   class="flex-1 min-w-0 h-full text-xs bg-transparent text-foreground"
                 />
                 <If when={Boolean(sidebarFilter())}>
                   <Button
                     testID="sidebar-filter-clear-btn"
-                    accessibilityLabel="清空筛选"
+                    accessibilityLabel={tr("清空筛选", "Clear filter")}
                     onPress={() => sidebarFilter.set("")}
                     class="size-4 rounded hover:bg-accent items-center justify-center shrink-0"
                   >
@@ -452,9 +455,14 @@ export function AppSidebar() {
               when={Boolean(project())}
               else={
                 <View class="flex-1 p-3 items-center justify-center gap-2.5">
-                  <Text class="text-xs font-semibold text-foreground">当前未打开项目</Text>
+                  <Text class="text-xs font-semibold text-foreground">
+                    {tr("当前未打开项目", "No open project")}
+                  </Text>
                   <Text class="text-[11px] text-muted-foreground">
-                    打开本地 YAML 项目目录，或直接使用多协议速调
+                    {tr(
+                      "打开本地 YAML 项目目录，或直接使用多协议速调",
+                      "Open a local YAML project folder, or start a multi-protocol Scratchpad",
+                    )}
                   </Text>
                   <View class="gap-1.5 w-full">
                     <Button
@@ -465,14 +473,16 @@ export function AppSidebar() {
                       class="h-7 px-2.5 rounded bg-primary items-center justify-center"
                     >
                       <Text class="text-xs font-semibold text-primary-foreground">
-                        打开 / 新建项目
+                        {tr("打开 / 新建项目", "Open / Create Project")}
                       </Text>
                     </Button>
                     <Button
                       onPress={() => scratchpadModalOpen.set(true)}
                       class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                     >
-                      <Text class="text-xs text-secondary-foreground">⚡ 新建多协议速调</Text>
+                      <Text class="text-xs text-secondary-foreground">
+                        {tr("⚡ 新建多协议速调", "⚡ New Scratchpad")}
+                      </Text>
                     </Button>
                   </View>
                 </View>
@@ -504,12 +514,12 @@ export function AppSidebar() {
                         Menu.popup(
                           [
                             {
-                              label: "目录设置 (_folder.yaml)",
+                              label: tr("目录设置 (_folder.yaml)", "Folder Settings (_folder.yaml)"),
                               onSelect: () => openFolderSettingsTab(fp),
                             },
                             { type: "separator" },
                             {
-                              label: "在此目录新建接口...",
+                              label: tr("在此目录新建接口...", "New Endpoint Here..."),
                               onSelect: () => {
                                 newEndpointDefaultFolder.set(fp);
                                 newEndpointModalOpen.set(true);
@@ -518,13 +528,13 @@ export function AppSidebar() {
                             ...(canSub
                               ? [
                                   {
-                                    label: "新建子目录...",
+                                    label: tr("新建子目录...", "New Subfolder..."),
                                     onSelect: () => openNewFolderModal(fp),
                                   },
                                 ]
                               : []),
                             {
-                              label: "导入到此目录...",
+                              label: tr("导入到此目录...", "Import into Folder..."),
                               onSelect: () =>
                                 openImportModal(
                                   fp,
@@ -532,7 +542,7 @@ export function AppSidebar() {
                                 ),
                             },
                             {
-                              label: "▶ 运行此目录集合测试",
+                              label: tr("▶ 运行此目录集合测试", "▶ Run Folder Collection"),
                               onSelect: () => {
                                 sidebarSection.set("runner");
                                 runnerFolder.set(fp);
@@ -548,7 +558,7 @@ export function AppSidebar() {
                               ? [
                                   { type: "separator" as const },
                                   {
-                                    label: "删除此目录",
+                                    label: tr("删除此目录", "Delete Folder"),
                                     onSelect: () => void deleteFolderFromProject(fp),
                                   },
                                 ]
@@ -561,11 +571,11 @@ export function AppSidebar() {
                         Menu.popup(
                           [
                             {
-                              label: "打开接口工作台",
+                              label: tr("打开接口工作台", "Open Endpoint"),
                               onSelect: () => openEndpointTab(ep),
                             },
                             {
-                              label: "复制 cURL / grpcurl 命令",
+                              label: tr("复制 cURL / grpcurl 命令", "Copy cURL / grpcurl"),
                               onSelect: async () => {
                                 const code = InteropApi.generateCode(
                                   project()?.rootPath ?? "",
@@ -574,12 +584,15 @@ export function AppSidebar() {
                                   ep.kind === "grpc" ? "grpcurl" : "curl",
                                 );
                                 await Clipboard.writeText(code);
-                                notify(`已复制 ${ep.name} 的调用命令`, "success");
+                                notify(
+                                  tr(`已复制 ${ep.name} 的调用命令`, `Copied command for ${ep.name}`),
+                                  "success",
+                                );
                               },
                             },
                             { type: "separator" },
                             {
-                              label: "删除此 YAML 接口文件",
+                              label: tr("删除此 YAML 接口文件", "Delete YAML Endpoint"),
                               onSelect: () => {
                                 if (ep.relPath) void deleteEndpointFromProject(ep.relPath);
                               },
@@ -593,7 +606,7 @@ export function AppSidebar() {
                         Menu.popup(
                           [
                             {
-                              label: "打开此调试用例",
+                              label: tr("打开此调试用例", "Open Saved Case"),
                               onSelect: () => openEndpointTab(ep, cid),
                             },
                           ],
@@ -648,7 +661,7 @@ export function AppSidebar() {
                     <If when={meta?.type === "folder" && Boolean(meta.folderPath)}>
                       <Button
                         testID={`folder-settings-btn-${meta?.folderPath}`}
-                        accessibilityLabel={`目录设置 ${entry.label}`}
+                        accessibilityLabel={tr(`目录设置 ${entry.label}`, `Folder settings ${entry.label}`)}
                         onPress={() => {
                           if (meta?.folderPath) openFolderSettingsTab(meta.folderPath);
                         }}
@@ -672,7 +685,7 @@ export function AppSidebar() {
               <View class="flex-row items-center justify-between gap-1.5 min-w-0">
                 <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
                   <Text class="text-xs font-semibold text-foreground line-clamp-1">
-                    数据模型
+                    {tr("数据模型", "Data Models")}
                   </Text>
                   <View class="px-1.5 py-0.5 rounded bg-muted">
                     <Text class="text-[10px] font-mono text-muted-foreground">
@@ -684,10 +697,12 @@ export function AppSidebar() {
                 </View>
                 <Button
                   testID="new-schema-btn"
-                  accessibilityLabel="新建数据模型"
+                  accessibilityLabel={tr("新建数据模型", "New Data Model")}
                   tooltip={
                     <Tooltip placement="bottom" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
-                      <Text class="text-xs text-popover-foreground">新建数据模型</Text>
+                      <Text class="text-xs text-popover-foreground">
+                        {tr("新建数据模型", "New Data Model")}
+                      </Text>
                     </Tooltip>
                   }
                   onPress={() => openSchemaTab()}
@@ -702,7 +717,7 @@ export function AppSidebar() {
                 <Input
                   testID="schema-filter-input"
                   value={schemaFilter()}
-                  placeholder="搜索模型名称 / 描述..."
+                  placeholder={tr("搜索模型名称 / 描述...", "Search model name / description...")}
                   onChange={(e) => schemaFilter.set(e.value)}
                   class="flex-1 h-7 text-xs bg-transparent text-foreground"
                 />
@@ -726,7 +741,9 @@ export function AppSidebar() {
               empty={
                 <View class="p-6 items-center justify-center gap-1">
                   <Text class="text-xs text-muted-foreground">
-                    {schemaFilter().trim() ? "未找到匹配的数据模型" : "暂无公共数据模型"}
+                    {schemaFilter().trim()
+                      ? tr("未找到匹配的数据模型", "No matching data models")
+                      : tr("暂无公共数据模型", "No shared data models")}
                   </Text>
                 </View>
               }
@@ -741,14 +758,20 @@ export function AppSidebar() {
                     Menu.popup(
                       [
                         {
-                          label: "打开数据模型",
+                          label: tr("打开数据模型", "Open Data Model"),
                           onSelect: () => openSchemaTab(doc),
                         },
                         {
-                          label: "复制 $ref 引用路径",
+                          label: tr("复制 $ref 引用路径", "Copy $ref Path"),
                           onSelect: async () => {
                             await Clipboard.writeText(`#/components/schemas/${doc.name || doc.relPath}`);
-                            notify(`已复制 #/components/schemas/${doc.name || doc.relPath}`, "success");
+                            notify(
+                              tr(
+                                `已复制 #/components/schemas/${doc.name || doc.relPath}`,
+                                `Copied #/components/schemas/${doc.name || doc.relPath}`,
+                              ),
+                              "success",
+                            );
                           },
                         },
                       ],
@@ -803,10 +826,15 @@ export function AppSidebar() {
         {/* Collection Runner Section (M7) */}
         <If when={sidebarSection() === "runner"}>
           <View class="flex-1 flex-col p-2.5 gap-2 overflow-hidden">
-            <Text class="text-xs font-semibold text-foreground">批量集合测试 (Collection Runner)</Text>
+            <Text class="text-xs font-semibold text-foreground">
+              {tr("批量集合测试 (Collection Runner)", "Collection Runner")}
+            </Text>
             <Input
               value={runnerFolder()}
-              placeholder="目录过滤（留空=运行全部，如 collections/order）"
+              placeholder={tr(
+                "目录过滤（留空=运行全部，如 collections/order）",
+                "Folder filter (empty = all, e.g. collections/order)",
+              )}
               onChange={(e) => runnerFolder.set(e.value)}
               class="h-7 px-2 text-[11px] font-mono bg-background text-foreground border border-border rounded"
             />
@@ -821,7 +849,9 @@ export function AppSidebar() {
                   }
                 >
                   <Text class="text-[10px] font-medium text-foreground">
-                    {c === 1 ? "1x 链路" : `${c}x 并发`}
+                    {c === 1
+                      ? tr("1x 链路", "1x Serial")
+                      : tr(`${c}x 并发`, `${c}x Parallel`)}
                   </Text>
                 </Button>
               ))}
@@ -834,14 +864,18 @@ export function AppSidebar() {
                 indicatorClass="size-3.5 rounded border border-input bg-background checked:bg-primary items-center justify-center"
                 indicator={<Text class="text-[9px] text-primary-foreground">✓</Text>}
               >
-                <Text class="text-[11px] text-foreground">展开 Saved Cases</Text>
+                <Text class="text-[11px] text-foreground">
+                  {tr("展开 Saved Cases", "Include Saved Cases")}
+                </Text>
               </Checkbox>
               <Button
                 onPress={() => showDatasetInput.update((v) => !v)}
                 class="px-1.5 py-0.5 rounded bg-secondary border border-border"
               >
                 <Text class="text-[10px] text-secondary-foreground">
-                  {showDatasetInput() ? "收起数据集" : "CSV/JSON 数据"}
+                  {showDatasetInput()
+                    ? tr("收起数据集", "Hide Dataset")
+                    : tr("CSV/JSON 数据", "CSV/JSON Data")}
                 </Text>
               </Button>
             </View>
@@ -867,7 +901,7 @@ export function AppSidebar() {
               class="h-8 rounded bg-primary items-center justify-center disabled:opacity-50"
             >
               <Text class="text-xs font-semibold text-primary-foreground">
-                {runnerBusy() ? "执行中..." : "▶ 运行集合测试"}
+                {runnerBusy() ? tr("执行中...", "Running...") : tr("▶ 运行集合测试", "▶ Run Collection")}
               </Text>
             </Button>
 
@@ -878,7 +912,10 @@ export function AppSidebar() {
                     <View class="p-2 rounded bg-card border border-border gap-1">
                       <View class="flex-row items-center justify-between">
                         <Text class="text-xs font-semibold text-foreground">
-                          通过 {rep().passed ?? 0} / {rep().total ?? 0} ({rep().iterations ?? 1} 轮)
+                          {tr(
+                            `通过 ${rep().passed ?? 0} / ${rep().total ?? 0} (${rep().iterations ?? 1} 轮)`,
+                            `Passed ${rep().passed ?? 0} / ${rep().total ?? 0} (${rep().iterations ?? 1} iter)`,
+                          )}
                         </Text>
                         <Text class="text-[11px] font-mono text-muted-foreground">
                           {rep().totalDurationMs ?? 0}ms
@@ -922,17 +959,19 @@ export function AppSidebar() {
         <If when={sidebarSection() === "history"}>
           <View class="flex-1 flex-col p-2 gap-2 overflow-hidden">
             <View class="flex-row items-center justify-between">
-              <Text class="text-xs font-semibold text-foreground">本地执行历史 (SQLite)</Text>
+              <Text class="text-xs font-semibold text-foreground">
+                {tr("本地执行历史 (SQLite)", "Local History (SQLite)")}
+              </Text>
               <Button
                 onPress={clearProjectHistory}
                 class="px-2 py-0.5 rounded bg-secondary border border-border"
               >
-                <Text class="text-[10px] text-muted-foreground">清空</Text>
+                <Text class="text-[10px] text-muted-foreground">{tr("清空", "Clear")}</Text>
               </Button>
             </View>
             <Input
               value={historyFilter()}
-              placeholder="按 URL / 方法 / 状态码检索历史..."
+              placeholder={tr("按 URL / 方法 / 状态码检索历史...", "Filter by URL / method / status...")}
               onChange={(e) => historyFilter.set(e.value)}
               class="h-7 px-2 text-xs bg-background text-foreground border border-border rounded"
             />
@@ -941,7 +980,9 @@ export function AppSidebar() {
                 when={filteredHistory().length > 0}
                 else={
                   <View class="py-8 items-center">
-                    <Text class="text-xs text-muted-foreground">尚无匹配执行记录</Text>
+                    <Text class="text-xs text-muted-foreground">
+                      {tr("尚无匹配执行记录", "No matching history entries")}
+                    </Text>
                   </View>
                 }
               >
@@ -966,7 +1007,9 @@ export function AppSidebar() {
                             onPress={() => openResponseDiffWithHistory(h())}
                             class="px-1.5 py-0.5 rounded bg-secondary border border-border"
                           >
-                            <Text class="text-[10px] text-secondary-foreground">🔀 Diff 对比</Text>
+                            <Text class="text-[10px] text-secondary-foreground">
+                              {tr("🔀 Diff 对比", "🔀 Diff")}
+                            </Text>
                           </Button>
                           <Button
                             onPress={() => {
@@ -986,7 +1029,9 @@ export function AppSidebar() {
                             }}
                             class="px-1.5 py-0.5 rounded bg-primary/15 border border-primary/40"
                           >
-                            <Text class="text-[10px] font-medium text-primary">还原回放</Text>
+                            <Text class="text-[10px] font-medium text-primary">
+                              {tr("还原回放", "Replay")}
+                            </Text>
                           </Button>
                         </View>
                       </View>

@@ -16,6 +16,7 @@ import {
 import type { McpToolSnapshot } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
+import { tr } from "../i18n";
 import { FrameTimeline } from "../inspectors/FrameTimeline";
 import {
   bottomDrawerOpen,
@@ -98,7 +99,7 @@ export function McpPanel(props: McpPanelProps) {
       toolResult.set(out);
     } catch (err) {
       toolResult.set(`Error: ${String(err)}`);
-      notify(`MCP Tool 执行失败: ${String(err)}`, "error");
+      notify(tr(`MCP Tool 执行失败: ${String(err)}`, `MCP tool call failed: ${String(err)}`), "error");
     } finally {
       callingTool.set(false);
     }
@@ -107,7 +108,10 @@ export function McpPanel(props: McpPanelProps) {
   const syncSnapshotToYaml = () => {
     const live = st()?.mcpTools ?? [];
     if (live.length === 0) {
-      notify("请先连接 MCP Server 拉取最新 tools/list 后再固化快照", "warn");
+      notify(
+        tr("请先连接 MCP Server 拉取最新 tools/list 后再固化快照", "Connect to the MCP Server to fetch tools/list before saving a snapshot"),
+        "warn",
+      );
       return;
     }
     openSpecSyncPreview(props.tab().id, {
@@ -127,9 +131,9 @@ export function McpPanel(props: McpPanelProps) {
         <AppSelect
           value={props.tab().endpoint.mcpTransportType || "streamable_http"}
           options={[
-            { value: "streamable_http", title: "Streamable HTTP", subtitle: "新版标准单端点" },
-            { value: "stdio", title: "stdio", subtitle: "本地子进程" },
-            { value: "sse", title: "HTTP + SSE", subtitle: "Legacy 兼容模式" },
+            { value: "streamable_http", title: "Streamable HTTP", subtitle: tr("新版标准单端点", "Modern single-endpoint standard") },
+            { value: "stdio", title: "stdio", subtitle: tr("本地子进程", "Local subprocess") },
+            { value: "sse", title: "HTTP + SSE", subtitle: tr("Legacy 兼容模式", "Legacy compatibility mode") },
           ]}
           onChange={(val) => {
             if (val) {
@@ -169,7 +173,7 @@ export function McpPanel(props: McpPanelProps) {
           />
           <Input
             value={(props.tab().endpoint.mcpArgs ?? []).join(" ")}
-            placeholder="args (空格分隔)"
+            placeholder={tr("args (空格分隔)", "args (space-separated)")}
             onChange={(e) =>
               updateTabDraft(props.tab().id, (ep) => ({
                 ...ep,
@@ -187,7 +191,7 @@ export function McpPanel(props: McpPanelProps) {
           }}
           class="h-8 px-2.5 rounded bg-secondary border border-border items-center justify-center"
         >
-          <Text class="text-xs text-secondary-foreground">Stderr 终端</Text>
+          <Text class="text-xs text-secondary-foreground">{tr("Stderr 终端", "Stderr Terminal")}</Text>
         </Button>
 
         <Button
@@ -206,7 +210,7 @@ export function McpPanel(props: McpPanelProps) {
           }
         >
           <Text class="text-xs font-semibold text-primary-foreground">
-            {isConnected() ? "断开 MCP" : "连接 MCP ⌘↩"}
+            {isConnected() ? tr("断开 MCP", "Disconnect MCP") : tr("连接 MCP ⌘↩", "Connect MCP ⌘↩")}
           </Text>
         </Button>
       </View>
@@ -215,7 +219,8 @@ export function McpPanel(props: McpPanelProps) {
       <View class="flex-row items-center justify-between gap-2 flex-wrap px-2 py-1 rounded bg-muted/40 border border-border/60">
         <View class="flex-row items-center gap-2">
           <Text class="text-[11px] font-mono text-foreground">
-            状态: {st()?.status ?? "offline (展示 YAML 离线文档快照)"}
+            {tr("状态:", "Status:")}{" "}
+            {st()?.status ?? tr("offline (展示 YAML 离线文档快照)", "offline (showing YAML offline snapshot)")}
           </Text>
           <If when={Boolean(st()?.error)}>
             <Text class="text-[11px] font-mono text-destructive">· {st()?.error}</Text>
@@ -226,7 +231,9 @@ export function McpPanel(props: McpPanelProps) {
             onPress={syncSnapshotToYaml}
             class="px-2 py-0.5 rounded bg-secondary border border-border"
           >
-            <Text class="text-[10px] text-secondary-foreground">固化 Tools 快照至 YAML</Text>
+            <Text class="text-[10px] text-secondary-foreground">
+              {tr("固化 Tools 快照至 YAML", "Save Tools Snapshot to YAML")}
+            </Text>
           </Button>
           <Button
             disabled={!isConnected()}
@@ -258,7 +265,7 @@ export function McpPanel(props: McpPanelProps) {
               class="px-2 py-0.5 rounded selected:bg-primary/15"
             >
               <Text class="text-[11px] text-foreground">
-                JSON-RPC 抓包 ({(st()?.frames ?? []).length})
+                {tr(`JSON-RPC 抓包 (${(st()?.frames ?? []).length})`, `JSON-RPC Wire (${(st()?.frames ?? []).length})`)}
               </Text>
             </Tab>
           </Tabs>
@@ -274,7 +281,9 @@ export function McpPanel(props: McpPanelProps) {
         >
           <ResizablePanel size={250} minSize={180} class="bg-sidebar p-2 flex-col min-w-0 min-h-0 overflow-hidden gap-1.5">
             <Text class="text-[11px] font-semibold text-muted-foreground">
-              {(st()?.mcpTools ?? []).length > 0 ? "在线探测 Tools" : "YAML 离线 Tools 快照"}
+              {(st()?.mcpTools ?? []).length > 0
+                ? tr("在线探测 Tools", "Live Discovered Tools")
+                : tr("YAML 离线 Tools 快照", "Offline YAML Tools Snapshot")}
             </Text>
             <Scroll class="flex-1">
               <View class="gap-1.5">
@@ -305,7 +314,7 @@ export function McpPanel(props: McpPanelProps) {
               else={
                 <View class="flex-1 items-center justify-center">
                   <Text class="text-xs text-muted-foreground">
-                    连接 MCP Server 后自动加载可用 Tools 列表
+                    {tr("连接 MCP Server 后自动加载可用 Tools 列表", "Connect to the MCP Server to automatically discover available tools")}
                   </Text>
                 </View>
               }
@@ -323,7 +332,7 @@ export function McpPanel(props: McpPanelProps) {
                       class="h-8 px-3.5 rounded bg-primary items-center justify-center disabled:opacity-40"
                     >
                       <Text class="text-xs font-semibold text-primary-foreground">
-                        {callingTool() ? "执行中..." : "▶ 执行 tools/call"}
+                        {callingTool() ? tr("执行中...", "Running...") : tr("▶ 执行 tools/call", "▶ Run tools/call")}
                       </Text>
                     </Button>
                   </View>
@@ -340,17 +349,17 @@ export function McpPanel(props: McpPanelProps) {
                         value={() => tool().inputSchemaJson || "{}"}
                         language={() => "json"}
                         readOnly={true}
-                        toolbarLabel="inputSchema 文档定义"
+                        toolbarLabel={tr("inputSchema 文档定义", "inputSchema Spec")}
                       />
                     </If>
                   </View>
 
                   <View class="h-44 flex-col">
                     <SmartCodeEditor
-                      value={() => toolResult() || "// 点击「执行 tools/call」查看返回结果"}
+                      value={() => toolResult() || tr("// 点击「执行 tools/call」查看返回结果", '// Click "Run tools/call" to view the result')}
                       language={() => "json"}
                       readOnly={true}
-                      toolbarLabel="tools/call 返回结果"
+                      toolbarLabel={tr("tools/call 返回结果", "tools/call Result")}
                     />
                   </View>
                 </View>
@@ -363,7 +372,7 @@ export function McpPanel(props: McpPanelProps) {
       <If when={activeView() === "wire"}>
         <FrameTimeline
           frames={() => st()?.frames ?? []}
-          emptyText="连接后实时抓取全部 MCP JSON-RPC 2.0 报文"
+          emptyText={tr("连接后实时抓取全部 MCP JSON-RPC 2.0 报文", "All MCP JSON-RPC 2.0 messages will be captured here once connected")}
         />
       </If>
     </View>

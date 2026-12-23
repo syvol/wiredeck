@@ -16,6 +16,7 @@ import {
 } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
+import { tr } from "../i18n";
 import { TitleIcon } from "../shell/TitleIcon";
 import {
   clearProjectImportHistory,
@@ -114,9 +115,9 @@ function formatHistoryTimestamp(ms?: number): string {
 }
 
 function statusBadgeStyle(status?: string): { symbol: string; label: string; color: string } {
-  if (status === "added") return { symbol: "+", label: "新增", color: "#22c55e" };
-  if (status === "modified") return { symbol: "~", label: "更新", color: "#f59e0b" };
-  return { symbol: "=", label: "未变更", color: "#64748b" };
+  if (status === "added") return { symbol: "+", label: tr("新增", "Added"), color: "#22c55e" };
+  if (status === "modified") return { symbol: "~", label: tr("更新", "Updated"), color: "#f59e0b" };
+  return { symbol: "=", label: tr("未变更", "Unchanged"), color: "#64748b" };
 }
 
 function previewBadgeColor(badge?: string): string {
@@ -239,10 +240,10 @@ export function ImportExportModal() {
     };
 
     if (tab === "mcp") {
-      addOpt("mcp", "MCP 根目录 (mcp/)", "mcp/*.mcp.yaml");
-      addOpt("collections", "根目录 (collections/)", "接口集合根目录");
+      addOpt("mcp", tr("MCP 根目录 (mcp/)", "MCP Root (mcp/)"), "mcp/*.mcp.yaml");
+      addOpt("collections", tr("根目录 (collections/)", "Root (collections/)"), tr("接口集合根目录", "Collections root"));
     } else {
-      addOpt("collections", "根目录 (collections/)", "集合根目录");
+      addOpt("collections", tr("根目录 (collections/)", "Root (collections/)"), tr("集合根目录", "Collections root"));
     }
 
     for (const f of p?.folders ?? []) {
@@ -265,7 +266,7 @@ export function ImportExportModal() {
     }
 
     if (tab === "curl") {
-      addOpt("__scratchpad__", "仅打开为临时速调 (不落盘)", "Scratchpad");
+      addOpt("__scratchpad__", tr("仅打开为临时速调 (不落盘)", "Open as Temporary Scratchpad (no disk write)"), "Scratchpad");
     }
     return opts;
   });
@@ -325,7 +326,7 @@ export function ImportExportModal() {
     if (!project() && detected !== "curl") return;
     if (importModalTab() !== detected) {
       importModalTab.set(detected);
-      autoDetectedHint.set(`已自动切换为 ${FORMAT_TAB_LABELS[detected]}`);
+      autoDetectedHint.set(tr(`已自动切换为 ${FORMAT_TAB_LABELS[detected]}`, `Auto-detected ${FORMAT_TAB_LABELS[detected]}`));
     }
   };
 
@@ -374,7 +375,7 @@ export function ImportExportModal() {
     importError.set("");
     autoDetectedHint.set("");
     if (!url) {
-      importError.set("请输入要导入的 http:// 或 https:// 规范 URL");
+      importError.set(tr("请输入要导入的 http:// 或 https:// 规范 URL", "Please enter an http:// or https:// spec URL to import"));
       return null;
     }
     urlFetching.set(true);
@@ -391,7 +392,7 @@ export function ImportExportModal() {
     } catch (err) {
       urlFetchedContent.set("");
       lastFetchedUrl.set("");
-      importError.set(`拉取远程 URL 失败：${String(err)}`);
+      importError.set(tr(`拉取远程 URL 失败：${String(err)}`, `Failed to fetch remote URL: ${String(err)}`));
       return null;
     } finally {
       urlFetching.set(false);
@@ -405,12 +406,12 @@ export function ImportExportModal() {
       const [picked] = await Picker.pickFiles({ multiple: false });
       if (!picked) return;
       if (!picked.file) {
-        importError.set("所选文件过大或无法读取内容");
+        importError.set(tr("所选文件过大或无法读取内容", "Selected file is too large or unreadable"));
         return;
       }
       const text = Buffer.from(await picked.file.arrayBuffer()).toString("utf-8");
       if (!text.trim()) {
-        importError.set(`文件 ${picked.name} 内容为空`);
+        importError.set(tr(`文件 ${picked.name} 内容为空`, `File ${picked.name} is empty`));
         return;
       }
       pickedFileName.set(picked.name);
@@ -418,7 +419,7 @@ export function ImportExportModal() {
       fileContent.set(text);
       applyAutoDetectedFormat(text);
     } catch (err) {
-      importError.set(`读取文件失败：${String(err)}`);
+      importError.set(tr(`读取文件失败：${String(err)}`, `Failed to read file: ${String(err)}`));
     }
   };
 
@@ -435,12 +436,12 @@ export function ImportExportModal() {
       if (e.files && e.files.length > 0) {
         const first = e.files[0];
         if (first.status === "tooLarge" || !first.file) {
-          importError.set(`文件 ${first.name} 过大，无法读取`);
+          importError.set(tr(`文件 ${first.name} 过大，无法读取`, `File ${first.name} is too large to read`));
           return;
         }
         const text = Buffer.from(await first.file.arrayBuffer()).toString("utf-8");
         if (!text.trim()) {
-          importError.set(`文件 ${first.name} 内容为空`);
+          importError.set(tr(`文件 ${first.name} 内容为空`, `File ${first.name} is empty`));
           return;
         }
         pickedFileName.set(first.name);
@@ -453,7 +454,7 @@ export function ImportExportModal() {
         const localPath = fileUriToPath(e.uris[0]);
         const text = await readFile(localPath, "utf8");
         if (!text.trim()) {
-          importError.set("拖入文件内容为空");
+          importError.set(tr("拖入文件内容为空", "Dropped file is empty"));
           return;
         }
         const name = localPath.split(/[\\/]/).pop() || localPath;
@@ -474,7 +475,7 @@ export function ImportExportModal() {
         }
       }
     } catch (err) {
-      importError.set(`读取拖入文件失败：${String(err)}`);
+      importError.set(tr(`读取拖入文件失败：${String(err)}`, `Failed to read dropped file: ${String(err)}`));
     }
   };
 
@@ -492,7 +493,9 @@ export function ImportExportModal() {
       );
       const items = report.items ?? [];
       if (items.length === 0) {
-        importError.set("未解析出可导入的接口或数据模型，请检查内容与格式是否正确");
+        importError.set(
+          tr("未解析出可导入的接口或数据模型，请检查内容与格式是否正确", "No importable endpoints or schemas found; please check the format"),
+        );
         return;
       }
       const nextChecked: Record<string, boolean> = {};
@@ -511,7 +514,7 @@ export function ImportExportModal() {
       pendingMeta.set(meta);
       previewReport.set(report);
     } catch (err) {
-      importError.set(`解析预览失败：${String(err)}`);
+      importError.set(tr(`解析预览失败：${String(err)}`, `Failed to parse preview: ${String(err)}`));
     } finally {
       previewLoading.set(false);
     }
@@ -527,21 +530,21 @@ export function ImportExportModal() {
     if (mode === "text") {
       raw = inputText().trim();
       if (!raw) {
-        importError.set("请先粘贴或输入需要导入的内容");
+        importError.set(tr("请先粘贴或输入需要导入的内容", "Please paste or enter content to import"));
         return;
       }
-      sourceLabel = raw.split("\n").find((l) => l.trim())?.trim().slice(0, 60) || "直接输入";
+      sourceLabel = raw.split("\n").find((l) => l.trim())?.trim().slice(0, 60) || tr("直接输入", "Direct Input");
     } else if (mode === "file") {
       raw = fileContent().trim();
       if (!raw) {
-        importError.set("请先选择或拖拽本地规范文件");
+        importError.set(tr("请先选择或拖拽本地规范文件", "Please choose or drop a local spec file"));
         return;
       }
-      sourceLabel = pickedFileName() || "上传文件";
+      sourceLabel = pickedFileName() || tr("上传文件", "Uploaded File");
     } else {
       const url = urlInput().trim();
       if (!url) {
-        importError.set("请输入要导入的远程 URL");
+        importError.set(tr("请输入要导入的远程 URL", "Please enter a remote URL to import"));
         return;
       }
       sourceUrl = url;
@@ -569,7 +572,7 @@ export function ImportExportModal() {
         resetImportState();
         importModalOpen.set(false);
       } else {
-        importError.set("解析 cURL 失败，请确认命令格式是否正确");
+        importError.set(tr("解析 cURL 失败，请确认命令格式是否正确", "Failed to parse cURL; please verify the command syntax"));
       }
       return;
     }
@@ -652,7 +655,7 @@ export function ImportExportModal() {
           rawPayload: freshText,
         });
       } catch (err) {
-        importError.set(`重新拉取远程 URL 失败：${String(err)}`);
+        importError.set(tr(`重新拉取远程 URL 失败：${String(err)}`, `Failed to re-fetch remote URL: ${String(err)}`));
         previewLoading.set(false);
       }
       return;
@@ -661,7 +664,9 @@ export function ImportExportModal() {
     try {
       const savedPayload = InteropApi.getImportHistoryPayload(entry.id ?? "");
       if (!savedPayload.trim()) {
-        importError.set("该条历史记录未保存原始快照，请重新上传或拉取 URL");
+        importError.set(
+          tr("该条历史记录未保存原始快照，请重新上传或拉取 URL", "This history entry has no saved snapshot; please re-upload or re-fetch the URL"),
+        );
         return;
       }
       await openDiffPreviewWithPayload({
@@ -676,7 +681,7 @@ export function ImportExportModal() {
         rawPayload: savedPayload,
       });
     } catch (err) {
-      importError.set(`读取历史导入快照失败：${String(err)}`);
+      importError.set(tr(`读取历史导入快照失败：${String(err)}`, `Failed to load import history snapshot: ${String(err)}`));
     }
   };
 
@@ -689,9 +694,9 @@ export function ImportExportModal() {
         exportFileName(),
         exportedContent(),
       );
-      notify(`已导出文档至 ${written}`, "success");
+      notify(tr(`已导出文档至 ${written}`, `Exported documentation to ${written}`), "success");
     } catch (err) {
-      notify(`导出文件失败: ${String(err)}`, "error");
+      notify(tr(`导出文件失败: ${String(err)}`, `Failed to export file: ${String(err)}`), "error");
     }
   };
 
@@ -715,15 +720,15 @@ export function ImportExportModal() {
         <View class="flex-row items-center gap-2 min-w-0 flex-1">
           <Text class="text-sm font-bold text-foreground line-clamp-1">
             {inPreviewStage()
-              ? `导入变更对比预览 · ${pendingMeta()?.sourceLabel || ""}`
+              ? tr(`导入变更对比预览 · ${pendingMeta()?.sourceLabel || ""}`, `Import Diff Preview · ${pendingMeta()?.sourceLabel || ""}`)
               : project()
-                ? "导入协议资产 & 导出项目文档"
-                : "导入 cURL"}
+                ? tr("导入协议资产 & 导出项目文档", "Import Protocol Assets & Export Docs")
+                : tr("导入 cURL", "Import cURL")}
           </Text>
           <If when={inPreviewStage()}>
             <View class="px-2 py-0.5 rounded bg-primary/12 border border-primary/30 shrink-0">
               <Text class="text-[10px] font-mono font-semibold text-primary">
-                目标: {previewReport()?.targetFolder}/
+                {tr("目标", "Target")}: {previewReport()?.targetFolder}/
               </Text>
             </View>
           </If>
@@ -732,7 +737,7 @@ export function ImportExportModal() {
           onPress={closeModal}
           class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
         >
-          <Text class="text-xs text-secondary-foreground">关闭</Text>
+          <Text class="text-xs text-secondary-foreground">{tr("关闭", "Close")}</Text>
         </Button>
       </View>
 
@@ -747,10 +752,12 @@ export function ImportExportModal() {
                 ["mcp", "mcpServers JSON", "import-tab-mcp"],
                 [
                   "history",
-                  importHistory().length > 0 ? `导入历史 (${importHistory().length})` : "导入历史",
+                  importHistory().length > 0
+                    ? tr(`导入历史 (${importHistory().length})`, `History (${importHistory().length})`)
+                    : tr("导入历史", "History"),
                   "import-tab-history",
                 ],
-                ["export", "导出文档 (MD/OAS/HTML)", "import-tab-export"],
+                ["export", tr("导出文档 (MD/OAS/HTML)", "Export Docs (MD/OAS/HTML)"), "import-tab-export"],
               ] as const
             ).filter(([id]) => project() || id === "curl").map(([id, label, tid]) => (
               <Tab
@@ -794,19 +801,22 @@ export function ImportExportModal() {
                   onPress={clearPreviewState}
                   class="h-7 px-2.5 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center mr-1"
                 >
-                  <Text class="text-xs text-secondary-foreground">← 返回修改</Text>
+                  <Text class="text-xs text-secondary-foreground">{tr("← 返回修改", "← Back to Edit")}</Text>
                 </Button>
                 {(
                   [
                     [
                       "changed",
-                      `全部变更 (${(previewReport()?.addedCount ?? 0) + (previewReport()?.modifiedCount ?? 0)})`,
+                      tr(
+                        `全部变更 (${(previewReport()?.addedCount ?? 0) + (previewReport()?.modifiedCount ?? 0)})`,
+                        `All Changes (${(previewReport()?.addedCount ?? 0) + (previewReport()?.modifiedCount ?? 0)})`,
+                      ),
                       "import-diff-filter-changed",
                     ],
-                    ["added", `新增 +${previewReport()?.addedCount ?? 0}`, "import-diff-filter-added"],
-                    ["modified", `更新 ~${previewReport()?.modifiedCount ?? 0}`, "import-diff-filter-modified"],
-                    ["schemas", `数据模型 (${previewReport()?.schemaCount ?? 0})`, "import-diff-filter-schemas"],
-                    ["unchanged", `未变更 (${previewReport()?.unchangedCount ?? 0})`, "import-diff-filter-unchanged"],
+                    ["added", tr(`新增 +${previewReport()?.addedCount ?? 0}`, `Added +${previewReport()?.addedCount ?? 0}`), "import-diff-filter-added"],
+                    ["modified", tr(`更新 ~${previewReport()?.modifiedCount ?? 0}`, `Updated ~${previewReport()?.modifiedCount ?? 0}`), "import-diff-filter-modified"],
+                    ["schemas", tr(`数据模型 (${previewReport()?.schemaCount ?? 0})`, `Models (${previewReport()?.schemaCount ?? 0})`), "import-diff-filter-schemas"],
+                    ["unchanged", tr(`未变更 (${previewReport()?.unchangedCount ?? 0})`, `Unchanged (${previewReport()?.unchangedCount ?? 0})`), "import-diff-filter-unchanged"],
                   ] as const
                 ).map(([fid, label, tid]) => (
                   <Button
@@ -852,7 +862,7 @@ export function ImportExportModal() {
                   class="h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                 >
                   <Text class="text-[11px] text-secondary-foreground">
-                    {allChangedChecked() ? "取消全选" : "全选变更"}
+                    {allChangedChecked() ? tr("取消全选", "Unselect All") : tr("全选变更", "Select All Changes")}
                   </Text>
                 </Button>
                 <Button
@@ -860,7 +870,7 @@ export function ImportExportModal() {
                   class="h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                 >
                   <Text class="text-[11px] text-secondary-foreground">
-                    {diffLayout() === "split" ? "Unified 视图" : "Split 视图"}
+                    {diffLayout() === "split" ? tr("Unified 视图", "Unified View") : tr("Split 视图", "Split View")}
                   </Text>
                 </Button>
               </View>
@@ -876,7 +886,7 @@ export function ImportExportModal() {
                   class="flex-1 min-h-0"
                   empty={
                     <View class="p-6 items-center justify-center gap-1">
-                      <Text class="text-xs text-muted-foreground">当前筛选下无条目</Text>
+                      <Text class="text-xs text-muted-foreground">{tr("当前筛选下无条目", "No items match this filter")}</Text>
                     </View>
                   }
                 >
@@ -942,7 +952,7 @@ export function ImportExportModal() {
                             </Text>
                             <If when={(item().preservedCasesCount ?? 0) > 0}>
                               <Text class="text-[9px] font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
-                                保留 {item().preservedCasesCount} 用例
+                                {tr(`保留 ${item().preservedCasesCount} 用例`, `Keeps ${item().preservedCasesCount} cases`)}
                               </Text>
                             </If>
                           </View>
@@ -958,7 +968,9 @@ export function ImportExportModal() {
                   when={selectedPreviewItem()}
                   else={
                     <View class="flex-1 items-center justify-center p-6">
-                      <Text class="text-xs text-muted-foreground">选择左侧条目查看 YAML 变更对比</Text>
+                      <Text class="text-xs text-muted-foreground">
+                        {tr("选择左侧条目查看 YAML 变更对比", "Select an item on the left to inspect its YAML diff")}
+                      </Text>
                     </View>
                   }
                 >
@@ -974,7 +986,10 @@ export function ImportExportModal() {
                         <View class="flex-row items-center gap-2 shrink-0">
                           <If when={(sel().preservedCasesCount ?? 0) > 0}>
                             <Text class="text-[10px] text-emerald-600 dark:text-emerald-400">
-                              已自动保留 {sel().preservedCasesCount} 个 Saved Cases
+                              {tr(
+                                `已自动保留 ${sel().preservedCasesCount} 个 Saved Cases`,
+                                `Auto-preserved ${sel().preservedCasesCount} saved cases`,
+                              )}
                             </Text>
                           </If>
                           <View
@@ -1013,14 +1028,17 @@ export function ImportExportModal() {
             {/* Preview Footer */}
             <View class="flex-row items-center justify-between gap-2 shrink-0">
               <Text class="text-xs text-muted-foreground">
-                已勾选 {checkedCommitItems().length} 项变更写入磁盘（未变更文件不会覆写，已有测试用例与脚本将保留）
+                {tr(
+                  `已勾选 ${checkedCommitItems().length} 项变更写入磁盘（未变更文件不会覆写，已有测试用例与脚本将保留）`,
+                  `${checkedCommitItems().length} change(s) selected to write (unchanged files untouched; saved cases & scripts preserved)`,
+                )}
               </Text>
               <View class="flex-row items-center gap-2">
                 <Button
                   onPress={clearPreviewState}
                   class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                 >
-                  <Text class="text-xs text-secondary-foreground">返回</Text>
+                  <Text class="text-xs text-secondary-foreground">{tr("返回", "Back")}</Text>
                 </Button>
                 <Button
                   testID="import-confirm-btn"
@@ -1030,10 +1048,10 @@ export function ImportExportModal() {
                 >
                   <Text class="text-xs font-semibold text-primary-foreground">
                     {committingImport()
-                      ? "写入中..."
+                      ? tr("写入中...", "Writing...")
                       : checkedCommitItems().length === 0
-                        ? "无可写入变更"
-                        : `确认导入 (${checkedCommitItems().length} 项)`}
+                        ? tr("无可写入变更", "No Changes to Write")
+                        : tr(`确认导入 (${checkedCommitItems().length} 项)`, `Confirm Import (${checkedCommitItems().length})`)}
                   </Text>
                 </Button>
               </View>
@@ -1047,7 +1065,10 @@ export function ImportExportModal() {
           <View testID="import-history-pane" class="flex-1 min-h-0 flex-col gap-2.5 overflow-hidden">
             <View class="flex-row items-center justify-between gap-2 shrink-0">
               <Text class="text-xs text-muted-foreground">
-                记录当前项目的历次导入来源、目录与变更统计，可一键重新对比导入或重新拉取最新远程 URL。
+                {tr(
+                  "记录当前项目的历次导入来源、目录与变更统计，可一键重新对比导入或重新拉取最新远程 URL。",
+                  "Tracks past import sources, target folders, and diff stats for one-click re-sync or URL re-fetch.",
+                )}
               </Text>
               <If when={importHistory().length > 0}>
                 <Button
@@ -1055,7 +1076,7 @@ export function ImportExportModal() {
                   onPress={() => clearProjectImportHistory()}
                   class="h-7 px-2.5 rounded bg-secondary hover:bg-destructive/15 border border-border items-center justify-center shrink-0"
                 >
-                  <Text class="text-[11px] text-secondary-foreground">清空历史</Text>
+                  <Text class="text-[11px] text-secondary-foreground">{tr("清空历史", "Clear History")}</Text>
                 </Button>
               </If>
             </View>
@@ -1077,9 +1098,12 @@ export function ImportExportModal() {
               empty={
                 <View class="p-10 rounded-lg border border-dashed border-border bg-muted/15 items-center justify-center gap-1.5">
                   <TitleIcon name="clock" size={20} />
-                  <Text class="text-xs font-medium text-foreground">暂无导入历史记录</Text>
+                  <Text class="text-xs font-medium text-foreground">{tr("暂无导入历史记录", "No import history yet")}</Text>
                   <Text class="text-[11px] text-muted-foreground">
-                    完成任意一次导入后将自动保存在此，便于回溯与再次同步
+                    {tr(
+                      "完成任意一次导入后将自动保存在此，便于回溯与再次同步",
+                      "Completed imports are saved here automatically for auditing and quick re-sync",
+                    )}
                   </Text>
                 </View>
               }
@@ -1101,15 +1125,15 @@ export function ImportExportModal() {
                           {entry().sourceMode === "url"
                             ? "URL"
                             : entry().sourceMode === "file"
-                              ? "文件"
-                              : "文本"}
+                              ? tr("文件", "File")
+                              : tr("文本", "Text")}
                         </Text>
                       </View>
                       <Text
                         class="text-xs font-semibold text-foreground flex-1 min-w-0 line-clamp-1"
                         style={{ textOverflow: "ellipsis-middle" }}
                       >
-                        {entry().sourceLabel || entry().sourceUrl || "导入任务"}
+                        {entry().sourceLabel || entry().sourceUrl || tr("导入任务", "Import Job")}
                       </Text>
                     </View>
                     <View class="flex-row items-center gap-2.5 flex-wrap">
@@ -1117,17 +1141,17 @@ export function ImportExportModal() {
                         {formatHistoryTimestamp(entry().createdAt)}
                       </Text>
                       <Text class="text-[11px] font-mono text-muted-foreground">
-                        目录: {entry().targetFolder || "collections"}/
+                        {tr("目录", "Folder")}: {entry().targetFolder || "collections"}/
                       </Text>
                       <Text class="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
-                        +{entry().addedCount ?? 0} 新增
+                        +{entry().addedCount ?? 0} {tr("新增", "added")}
                       </Text>
                       <Text class="text-[11px] font-mono text-amber-600 dark:text-amber-400">
-                        ~{entry().modifiedCount ?? 0} 更新
+                        ~{entry().modifiedCount ?? 0} {tr("更新", "updated")}
                       </Text>
                       <If when={(entry().schemaCount ?? 0) > 0}>
                         <Text class="text-[11px] font-mono text-violet-600 dark:text-violet-400">
-                          {entry().schemaCount} 模型
+                          {entry().schemaCount} {tr("模型", "models")}
                         </Text>
                       </If>
                     </View>
@@ -1141,7 +1165,9 @@ export function ImportExportModal() {
                         onPress={() => void handleHistoryReimport(entry(), true)}
                         class="h-7 px-2.5 rounded bg-primary/12 hover:bg-primary/20 border border-primary/35 items-center justify-center"
                       >
-                        <Text class="text-[11px] font-semibold text-primary">拉取最新并对比</Text>
+                        <Text class="text-[11px] font-semibold text-primary">
+                          {tr("拉取最新并对比", "Re-fetch & Diff")}
+                        </Text>
                       </Button>
                     </If>
                     <If when={Boolean(entry().hasPayload)}>
@@ -1151,7 +1177,9 @@ export function ImportExportModal() {
                         onPress={() => void handleHistoryReimport(entry(), false)}
                         class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                       >
-                        <Text class="text-[11px] font-medium text-secondary-foreground">重新对比导入</Text>
+                        <Text class="text-[11px] font-medium text-secondary-foreground">
+                          {tr("重新对比导入", "Re-diff & Import")}
+                        </Text>
                       </Button>
                     </If>
                     <Button
@@ -1161,7 +1189,7 @@ export function ImportExportModal() {
                       }}
                       class="h-7 px-2 rounded hover:bg-destructive/15 items-center justify-center"
                     >
-                      <Text class="text-[11px] text-muted-foreground">删除</Text>
+                      <Text class="text-[11px] text-muted-foreground">{tr("删除", "Delete")}</Text>
                     </Button>
                   </View>
                 </View>
@@ -1179,9 +1207,9 @@ export function ImportExportModal() {
                 <View class="flex-row items-center gap-0.5 p-0.5 rounded-md bg-background border border-border shrink-0">
                   {(
                     [
-                      ["text", "直接输入", "import-source-text"],
-                      ["file", "上传文件", "import-source-file"],
-                      ["url", "URL 导入", "import-source-url"],
+                      ["text", tr("直接输入", "Paste Text"), "import-source-text"],
+                      ["file", tr("上传文件", "Upload File"), "import-source-file"],
+                      ["url", tr("URL 导入", "Import URL"), "import-source-url"],
                     ] as const
                   ).map(([mode, label, tid]) => (
                     <Button
@@ -1212,7 +1240,7 @@ export function ImportExportModal() {
 
                 <If when={Boolean(project())}>
                   <View class="flex-row items-center gap-2 min-w-0 flex-1 justify-end">
-                    <Text class="text-xs font-medium text-foreground shrink-0">导入至目录</Text>
+                    <Text class="text-xs font-medium text-foreground shrink-0">{tr("导入至目录", "Target Folder")}</Text>
                     <AppSelect
                       testID="import-folder-select"
                       value={effectiveImportFolder()}
@@ -1232,7 +1260,7 @@ export function ImportExportModal() {
                     />
                     <Text class="text-[11px] font-mono text-muted-foreground shrink-0">
                       {effectiveImportFolder() === "__scratchpad__"
-                        ? "仅打开工作台标签"
+                        ? tr("仅打开工作台标签", "Open tab only")
                         : `${effectiveImportFolder()}/`}
                     </Text>
                   </View>
@@ -1243,13 +1271,28 @@ export function ImportExportModal() {
                 <Text class="text-xs text-muted-foreground flex-1 min-w-0 line-clamp-1">
                   {importModalTab() === "curl"
                     ? project()
-                      ? "支持 HTTP 与 AI SSE 的 curl 命令，自动导入至选定目录并打开标签页。"
-                      : "支持 HTTP 与 AI SSE 的 curl 命令，直接打开为可运行工作台标签页。"
+                      ? tr(
+                          "支持 HTTP 与 AI SSE 的 curl 命令，自动导入至选定目录并打开标签页。",
+                          "Supports HTTP and AI SSE cURL commands; imports into the selected folder and opens a tab.",
+                        )
+                      : tr(
+                          "支持 HTTP 与 AI SSE 的 curl 命令，直接打开为可运行工作台标签页。",
+                          "Supports HTTP and AI SSE cURL commands; opens directly as a runnable scratchpad tab.",
+                        )
                     : importModalTab() === "openapi"
-                      ? "支持 Swagger 2.0 与 OpenAPI 3.0 / 3.1 JSON 或 YAML，同步接口与 definitions / components.schemas 数据模型。"
+                      ? tr(
+                          "支持 Swagger 2.0 与 OpenAPI 3.0 / 3.1 JSON 或 YAML，同步接口与 definitions / components.schemas 数据模型。",
+                          "Supports Swagger 2.0 and OpenAPI 3.0 / 3.1 JSON or YAML, syncing endpoints and schemas.",
+                        )
                       : importModalTab() === "postman"
-                        ? "支持 Postman Collection v2.1 / Environment 或 Apifox 导出 JSON，无损导入至选定目录。"
-                        : "支持 Claude Desktop / Cursor 的 mcpServers JSON，一键生成 *.mcp.yaml。"}
+                        ? tr(
+                            "支持 Postman Collection v2.1 / Environment 或 Apifox 导出 JSON，无损导入至选定目录。",
+                            "Supports Postman Collection v2.1 / Environment or Apifox JSON exports into the selected folder.",
+                          )
+                        : tr(
+                            "支持 Claude Desktop / Cursor 的 mcpServers JSON，一键生成 *.mcp.yaml。",
+                            "Supports Claude Desktop / Cursor mcpServers JSON to generate *.mcp.yaml files.",
+                          )}
                 </Text>
                 <If when={Boolean(autoDetectedHint())}>
                   <View class="px-2 py-0.5 rounded bg-primary/10 border border-primary/30 shrink-0">
@@ -1298,17 +1341,22 @@ export function ImportExportModal() {
                           <TitleIcon name="import" size={20} color={token("primary")} />
                         </View>
                         <Text class="text-xs font-semibold text-foreground">
-                          {dragActive() ? "松开鼠标即可载入文件" : "拖拽文件到此处，或点击选择本地文件"}
+                          {dragActive()
+                            ? tr("松开鼠标即可载入文件", "Release to load file")
+                            : tr("拖拽文件到此处，或点击选择本地文件", "Drop a file here, or click to choose a local file")}
                         </Text>
                         <Text class="text-[11px] text-muted-foreground">
-                          支持 .yaml / .yml / .json / .txt / .sh，载入后自动识别 OpenAPI、Postman、Apifox、mcpServers 与 cURL
+                          {tr(
+                            "支持 .yaml / .yml / .json / .txt / .sh，载入后自动识别 OpenAPI、Postman、Apifox、mcpServers 与 cURL",
+                            "Supports .yaml / .yml / .json / .txt / .sh with auto-detection for OpenAPI, Postman, Apifox, mcpServers, and cURL",
+                          )}
                         </Text>
                         <Button
                           testID="import-pick-file-btn"
                           onPress={() => void handlePickFile()}
                           class="mt-1 h-8 px-4 rounded-md bg-primary items-center justify-center"
                         >
-                          <Text class="text-xs font-semibold text-primary-foreground">选择本地文件</Text>
+                          <Text class="text-xs font-semibold text-primary-foreground">{tr("选择本地文件", "Choose Local File")}</Text>
                         </Button>
                       </View>
                     }
@@ -1332,7 +1380,7 @@ export function ImportExportModal() {
                           onPress={() => void handlePickFile()}
                           class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                         >
-                          <Text class="text-[11px] text-secondary-foreground">更换文件</Text>
+                          <Text class="text-[11px] text-secondary-foreground">{tr("更换文件", "Replace File")}</Text>
                         </Button>
                         <Button
                           testID="import-edit-loaded-btn"
@@ -1342,7 +1390,7 @@ export function ImportExportModal() {
                           }}
                           class="h-7 px-2.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
                         >
-                          <Text class="text-[11px] text-secondary-foreground">转至文本编辑</Text>
+                          <Text class="text-[11px] text-secondary-foreground">{tr("转至文本编辑", "Edit as Text")}</Text>
                         </Button>
                         <Button
                           testID="import-clear-file-btn"
@@ -1354,7 +1402,7 @@ export function ImportExportModal() {
                           }}
                           class="h-7 px-2 rounded hover:bg-destructive/15 items-center justify-center"
                         >
-                          <Text class="text-[11px] text-muted-foreground">移除</Text>
+                          <Text class="text-[11px] text-muted-foreground">{tr("移除", "Remove")}</Text>
                         </Button>
                       </View>
                     </View>
@@ -1392,13 +1440,13 @@ export function ImportExportModal() {
                       class="h-8 px-3 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
                     >
                       <Text class="text-xs font-medium text-secondary-foreground">
-                        {urlFetching() ? "拉取中..." : "获取预览"}
+                        {urlFetching() ? tr("拉取中...", "Fetching...") : tr("获取预览", "Fetch Preview")}
                       </Text>
                     </Button>
                   </View>
 
                   <View class="flex-row items-center gap-2 shrink-0">
-                    <Text class="text-[11px] text-muted-foreground shrink-0">请求头</Text>
+                    <Text class="text-[11px] text-muted-foreground shrink-0">{tr("请求头", "Header")}</Text>
                     <Input
                       testID="import-url-header-key"
                       value={urlHeaderKey()}
@@ -1409,7 +1457,7 @@ export function ImportExportModal() {
                     <Input
                       testID="import-url-header-val"
                       value={urlHeaderVal()}
-                      placeholder="Bearer <token>（可选，用于私有文档鉴权）"
+                      placeholder={tr("Bearer <token>（可选，用于私有文档鉴权）", "Bearer <token> (optional, for private specs)")}
                       onChange={(e) => urlHeaderVal.set(e.value)}
                       class="flex-1 h-7 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
                     />
@@ -1425,7 +1473,7 @@ export function ImportExportModal() {
                         </If>
                       }
                     >
-                      <Text class="text-[11px] text-foreground">跳过 TLS 校验</Text>
+                      <Text class="text-[11px] text-foreground">{tr("跳过 TLS 校验", "Skip TLS Verify")}</Text>
                     </Checkbox>
                   </View>
 
@@ -1437,10 +1485,13 @@ export function ImportExportModal() {
                           <TitleIcon name="globe" size={18} color={token("primary")} />
                         </View>
                         <Text class="text-xs font-medium text-foreground">
-                          通过 HTTP / HTTPS 链接远程拉取接口文档
+                          {tr("通过 HTTP / HTTPS 链接远程拉取接口文档", "Fetch API Specs Remotely via HTTP / HTTPS")}
                         </Text>
                         <Text class="text-[11px] text-muted-foreground">
-                          自动复用全局代理与自定义 CA 证书；可直接点击「解析并导入」或先「获取预览」检查内容
+                          {tr(
+                            "自动复用全局代理与自定义 CA 证书；可直接点击「解析并导入」或先「获取预览」检查内容",
+                            'Automatically uses global proxy and custom CA certs; click "Next: Diff & Import" or "Fetch Preview" first',
+                          )}
                         </Text>
                       </View>
                     }
@@ -1450,7 +1501,7 @@ export function ImportExportModal() {
                         class="text-[11px] font-mono text-muted-foreground flex-1 min-w-0 line-clamp-1"
                         style={{ textOverflow: "ellipsis-middle" }}
                       >
-                        已拉取 {formatByteSize(Buffer.byteLength(urlFetchedContent(), "utf-8"))} · {lastFetchedUrl()}
+                        {tr("已拉取", "Fetched")} {formatByteSize(Buffer.byteLength(urlFetchedContent(), "utf-8"))} · {lastFetchedUrl()}
                       </Text>
                       <Button
                         testID="import-edit-fetched-btn"
@@ -1460,7 +1511,7 @@ export function ImportExportModal() {
                         }}
                         class="h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
                       >
-                        <Text class="text-[11px] text-secondary-foreground">转至文本编辑</Text>
+                        <Text class="text-[11px] text-secondary-foreground">{tr("转至文本编辑", "Edit as Text")}</Text>
                       </Button>
                     </View>
                     <View class="flex-1 min-h-0 rounded-lg border border-border overflow-hidden">
@@ -1494,12 +1545,12 @@ export function ImportExportModal() {
                 >
                   <Text class="text-xs font-semibold text-primary-foreground">
                     {urlFetching()
-                      ? "拉取中..."
+                      ? tr("拉取中...", "Fetching...")
                       : previewLoading()
-                        ? "生成对比预览..."
+                        ? tr("生成对比预览...", "Generating Diff Preview...")
                         : !project() || effectiveImportFolder() === "__scratchpad__"
-                          ? "解析并打开速调"
-                          : "下一步：对比并导入"}
+                          ? tr("解析并打开速调", "Parse & Open Scratchpad")
+                          : tr("下一步：对比并导入", "Next: Diff & Import")}
                   </Text>
                 </Button>
               </View>
@@ -1513,7 +1564,7 @@ export function ImportExportModal() {
                   [
                     ["markdown", "Markdown", "export-format-markdown"],
                     ["openapi", "OpenAPI 3.1 (YAML)", "export-format-openapi"],
-                    ["html", "离线单文件 HTML", "export-format-html"],
+                    ["html", tr("离线单文件 HTML", "Offline Single-File HTML"), "export-format-html"],
                   ] as const
                 ).map(([fmt, label, tid]) => (
                   <Button
@@ -1537,17 +1588,23 @@ export function ImportExportModal() {
                   class="h-7 px-2.5 rounded bg-secondary border border-border items-center justify-center"
                 >
                   <Text class="text-xs text-secondary-foreground">
-                    写入 {exportFileName()}
+                    {tr("写入", "Write")} {exportFileName()}
                   </Text>
                 </Button>
                 <Button
                   onPress={async () => {
                     await Clipboard.writeText(exportedContent());
-                    notify(`已复制 ${exportFormat().toUpperCase()} 文档至剪贴板`, "success");
+                    notify(
+                      tr(
+                        `已复制 ${exportFormat().toUpperCase()} 文档至剪贴板`,
+                        `Copied ${exportFormat().toUpperCase()} documentation to clipboard`,
+                      ),
+                      "success",
+                    );
                   }}
                   class="h-7 px-3 rounded bg-primary items-center justify-center"
                 >
-                  <Text class="text-xs font-semibold text-primary-foreground">复制全部内容</Text>
+                  <Text class="text-xs font-semibold text-primary-foreground">{tr("复制全部内容", "Copy All")}</Text>
                 </Button>
               </View>
             </View>
@@ -1588,16 +1645,18 @@ export function NewEndpointModal() {
         style={{ pointerEvents: "auto" }}
         class="w-[460px] max-w-[92%] bg-card border border-border rounded-xl shadow-2xl p-4 gap-3"
       >
-      <Text class="text-sm font-bold text-foreground">新建多协议接口 (YAML 落盘)</Text>
+      <Text class="text-sm font-bold text-foreground">
+        {tr("新建多协议接口 (YAML 落盘)", "New Multi-Protocol Endpoint (YAML)")}
+      </Text>
 
       <View class="gap-1">
-        <Text class="text-xs text-muted-foreground">协议类型</Text>
+        <Text class="text-xs text-muted-foreground">{tr("协议类型", "Protocol")}</Text>
         <AppSelect
           value={kind()}
           options={[
             { value: "http", title: "HTTP / REST / GraphQL", subtitle: ".http.yaml" },
             { value: "ws", title: "WebSocket", subtitle: ".ws.yaml" },
-            { value: "aisse", title: "AI SSE 流式推理", subtitle: ".aisse.yaml" },
+            { value: "aisse", title: tr("AI SSE 流式推理", "AI SSE Streaming"), subtitle: ".aisse.yaml" },
             { value: "mcp", title: "MCP Server", subtitle: ".mcp.yaml" },
             { value: "grpc", title: "gRPC", subtitle: ".grpc.yaml" },
           ]}
@@ -1615,17 +1674,17 @@ export function NewEndpointModal() {
       </View>
 
       <View class="gap-1">
-        <Text class="text-xs text-muted-foreground">接口名称</Text>
+        <Text class="text-xs text-muted-foreground">{tr("接口名称", "Endpoint Name")}</Text>
         <Input
           value={name()}
-          placeholder="例如：查询退款详情 / 实时行情流 / 订单助手"
+          placeholder={tr("例如：查询退款详情 / 实时行情流 / 订单助手", "e.g. Get Refund Details / Live Quotes / Order Assistant")}
           onChange={(e) => name.set(e.value)}
           class="h-8 px-2.5 text-xs bg-background text-foreground border border-border rounded"
         />
       </View>
 
       <View class="gap-1">
-        <Text class="text-xs text-muted-foreground">所属目录</Text>
+        <Text class="text-xs text-muted-foreground">{tr("所属目录", "Target Folder")}</Text>
         <Input
           value={folder()}
           onChange={(e) => folder.set(e.value)}
@@ -1638,7 +1697,7 @@ export function NewEndpointModal() {
           onPress={() => newEndpointModalOpen.set(false)}
           class="h-8 px-3 rounded bg-secondary border border-border items-center justify-center"
         >
-          <Text class="text-xs text-secondary-foreground">取消</Text>
+          <Text class="text-xs text-secondary-foreground">{tr("取消", "Cancel")}</Text>
         </Button>
         <Button
           onPress={() => {
@@ -1649,7 +1708,7 @@ export function NewEndpointModal() {
           }}
           class="h-8 px-4 rounded bg-primary items-center justify-center"
         >
-          <Text class="text-xs font-semibold text-primary-foreground">创建接口</Text>
+          <Text class="text-xs font-semibold text-primary-foreground">{tr("创建接口", "Create Endpoint")}</Text>
         </Button>
       </View>
       </View>
@@ -1664,7 +1723,7 @@ export function NewFolderModal() {
 
   const parentOptions = computed(() => {
     const opts: { value: string; title: string; subtitle?: string }[] = [
-      { value: "collections", title: "collections (根目录)", subtitle: "一级业务目录" },
+      { value: "collections", title: tr("collections (根目录)", "collections (Root)"), subtitle: tr("一级业务目录", "Top-level folder") },
     ];
     for (const f of project()?.folders ?? []) {
       const rp = f.relPath ?? "";
@@ -1700,10 +1759,10 @@ export function NewFolderModal() {
         style={{ pointerEvents: "auto" }}
         class="w-[460px] max-w-[92%] bg-card border border-border rounded-xl shadow-2xl p-4 gap-3"
       >
-        <Text class="text-sm font-bold text-foreground">新建接口目录 (_folder.yaml)</Text>
+        <Text class="text-sm font-bold text-foreground">{tr("新建接口目录 (_folder.yaml)", "New Endpoint Folder (_folder.yaml)")}</Text>
 
         <View class="gap-1">
-          <Text class="text-xs text-muted-foreground">上级目录</Text>
+          <Text class="text-xs text-muted-foreground">{tr("上级目录", "Parent Folder")}</Text>
           <AppSelect
             testID="new-folder-parent-select"
             value={parent()}
@@ -1722,22 +1781,24 @@ export function NewFolderModal() {
         </View>
 
         <View class="gap-1">
-          <Text class="text-xs text-muted-foreground">目录显示名称</Text>
+          <Text class="text-xs text-muted-foreground">{tr("目录显示名称", "Folder Display Name")}</Text>
           <Input
             testID="new-folder-name-input"
             value={name()}
-            placeholder="例如：退款管理 / 账单服务"
+            placeholder={tr("例如：退款管理 / 账单服务", "e.g. Refunds / Billing Service")}
             onChange={(e) => name.set(e.value)}
             class="h-8 px-2.5 text-xs bg-background text-foreground border border-border rounded"
           />
         </View>
 
         <View class="gap-1">
-          <Text class="text-xs text-muted-foreground">目录标识 (Slug，用于磁盘路径)</Text>
+          <Text class="text-xs text-muted-foreground">
+            {tr("目录标识 (Slug，用于磁盘路径)", "Folder Slug (used for disk path)")}
+          </Text>
           <Input
             testID="new-folder-slug-input"
             value={slug()}
-            placeholder="例如：refund（留空则自动生成）"
+            placeholder={tr("例如：refund（留空则自动生成）", "e.g. refund (leave blank to auto-generate)")}
             onChange={(e) => slug.set(e.value)}
             class="h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-border rounded"
           />
@@ -1751,7 +1812,7 @@ export function NewFolderModal() {
             onPress={() => newFolderModalOpen.set(false)}
             class="h-8 px-3 rounded bg-secondary border border-border items-center justify-center"
           >
-            <Text class="text-xs text-secondary-foreground">取消</Text>
+            <Text class="text-xs text-secondary-foreground">{tr("取消", "Cancel")}</Text>
           </Button>
           <Button
             testID="new-folder-submit-btn"
@@ -1765,7 +1826,7 @@ export function NewFolderModal() {
             }}
             class="h-8 px-4 rounded bg-primary items-center justify-center"
           >
-            <Text class="text-xs font-semibold text-primary-foreground">创建目录</Text>
+            <Text class="text-xs font-semibold text-primary-foreground">{tr("创建目录", "Create Folder")}</Text>
           </Button>
         </View>
       </View>
@@ -1777,43 +1838,55 @@ const SCRATCHPAD_PROTOCOLS: {
   kind: ProtocolKind;
   badge: string;
   color: string;
-  title: string;
-  desc: string;
+  titleZh: string;
+  titleEn: string;
+  descZh: string;
+  descEn: string;
 }[] = [
   {
     kind: "http",
     badge: "HTTP",
     color: "#22c55e",
-    title: "HTTP / REST / GraphQL",
-    desc: "支持全量 MDN 方法、自定义 Method、五段耗时瀑布图与契约偏离检测",
+    titleZh: "HTTP / REST / GraphQL",
+    titleEn: "HTTP / REST / GraphQL",
+    descZh: "支持全量 MDN 方法、自定义 Method、五段耗时瀑布图与契约偏离检测",
+    descEn: "Full MDN & custom methods, 5-stage timing waterfall, and contract drift detection",
   },
   {
     kind: "ws",
     badge: "WS",
     color: "#0ea5e9",
-    title: "WebSocket 全双工长连接",
-    desc: "自定义握手头、自动心跳保活、预设消息包与实时帧时间线",
+    titleZh: "WebSocket 全双工长连接",
+    titleEn: "WebSocket Full-Duplex",
+    descZh: "自定义握手头、自动心跳保活、预设消息包与实时帧时间线",
+    descEn: "Custom handshake headers, auto-heartbeat, message presets, and live frame timeline",
   },
   {
     kind: "aisse",
     badge: "SSE",
     color: "#a855f7",
-    title: "AI SSE 流式推理 & Agent",
-    desc: "实时观测 Thinking 思考链、Markdown 增量流、TTFT/TPS 与 MCP Tool 联调",
+    titleZh: "AI SSE 流式推理 & Agent",
+    titleEn: "AI SSE Streaming & Agent",
+    descZh: "实时观测 Thinking 思考链、Markdown 增量流、TTFT/TPS 与 MCP Tool 联调",
+    descEn: "Live Thinking chain, streaming Markdown, TTFT/TPS telemetry, and MCP tool loop",
   },
   {
     kind: "mcp",
     badge: "MCP",
     color: "#ec4899",
-    title: "MCP Server 工具联调",
-    desc: "支持 Streamable HTTP / SSE / Stdio 传输、Tools 探测与 JSON-RPC 抓包",
+    titleZh: "MCP Server 工具联调",
+    titleEn: "MCP Server Inspector",
+    descZh: "支持 Streamable HTTP / SSE / Stdio 传输、Tools 探测与 JSON-RPC 抓包",
+    descEn: "Streamable HTTP, SSE, and Stdio transports, tool discovery, and JSON-RPC wire capture",
   },
   {
     kind: "grpc",
     badge: "gRPC",
     color: "#06b6d4",
-    title: "gRPC / Protobuf 调用",
-    desc: "免 protoc 直接解析 .proto 或 Server Reflection，支持 Unary 与双向流",
+    titleZh: "gRPC / Protobuf 调用",
+    titleEn: "gRPC / Protobuf",
+    descZh: "免 protoc 直接解析 .proto 或 Server Reflection，支持 Unary 与双向流",
+    descEn: "Zero-protoc .proto parsing or Server Reflection with Unary and streaming support",
   },
 ];
 
@@ -1837,10 +1910,13 @@ export function NewScratchpadModal() {
         <View class="flex-row items-center justify-between gap-2">
           <View class="gap-0.5 flex-1 min-w-0">
             <Text class="text-sm font-bold text-foreground">
-              新建多协议速调请求 (Scratchpad)
+              {tr("新建多协议速调请求 (Scratchpad)", "New Multi-Protocol Scratchpad")}
             </Text>
             <Text class="text-[11px] text-muted-foreground">
-              选择协议立即开始零负担调试，随时可一键归档为项目 YAML 接口
+              {tr(
+                "选择协议立即开始零负担调试，随时可一键归档为项目 YAML 接口",
+                "Pick a protocol to start debugging instantly; archive to project YAML anytime",
+              )}
             </Text>
           </View>
           <Button
@@ -1848,7 +1924,7 @@ export function NewScratchpadModal() {
             onPress={() => scratchpadModalOpen.set(false)}
             class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
           >
-            <Text class="text-xs text-secondary-foreground">关闭</Text>
+            <Text class="text-xs text-secondary-foreground">{tr("关闭", "Close")}</Text>
           </Button>
         </View>
 
@@ -1879,10 +1955,10 @@ export function NewScratchpadModal() {
               </View>
               <View class="flex-1 min-w-0 gap-0.5">
                 <Text class="text-xs font-semibold text-foreground">
-                  {item.title}
+                  {tr(item.titleZh, item.titleEn)}
                 </Text>
                 <Text class="text-[11px] text-muted-foreground line-clamp-1">
-                  {item.desc}
+                  {tr(item.descZh, item.descEn)}
                 </Text>
               </View>
               <Text class="text-xs text-muted-foreground shrink-0">→</Text>

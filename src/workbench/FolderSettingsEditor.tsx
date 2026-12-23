@@ -17,6 +17,7 @@ import { WorkspaceApi } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
+import { tr } from "../i18n";
 import { TitleIcon } from "../shell/TitleIcon";
 import {
   activeEnvId,
@@ -52,12 +53,12 @@ function formatAuthSummary(auth?: {
   apiKeyIn?: string;
 }): string {
   const t = auth?.authType || "none";
-  if (t === "bearer") return `Bearer Token (${auth?.token || "未设置"})`;
-  if (t === "basic") return `Basic Auth (${auth?.username || "未设置"})`;
+  if (t === "bearer") return `Bearer Token (${auth?.token || tr("未设置", "unset")})`;
+  if (t === "basic") return `Basic Auth (${auth?.username || tr("未设置", "unset")})`;
   if (t === "apiKey" || t === "apikey") {
     return `API Key · ${auth?.apiKeyName || "X-API-Key"} (${auth?.apiKeyIn || "header"})`;
   }
-  return "No Auth（无鉴权）";
+  return tr("No Auth（无鉴权）", "No Auth");
 }
 
 export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
@@ -90,11 +91,17 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
         value: "",
         title:
           resolvedInh.fallback && resolvedInh.url
-            ? `继承上级服务 (${inh.serviceKey} → ${resolvedInh.key})`
-            : `继承上级服务 (${resolvedInh.key})`,
+            ? tr(
+                `继承上级服务 (${inh.serviceKey} → ${resolvedInh.key})`,
+                `Inherit parent service (${inh.serviceKey} → ${resolvedInh.key})`,
+              )
+            : tr(`继承上级服务 (${resolvedInh.key})`, `Inherit parent service (${resolvedInh.key})`),
         subtitle: resolvedInh.url
           ? resolvedInh.fallback
-            ? `${inh.sourceLabel} · 已回退至 ${resolvedInh.url}`
+            ? tr(
+                `${inh.sourceLabel} · 已回退至 ${resolvedInh.url}`,
+                `${inh.sourceLabel} · fell back to ${resolvedInh.url}`,
+              )
             : `${inh.sourceLabel} · ${resolvedInh.url}`
           : inh.sourceLabel,
       },
@@ -107,8 +114,11 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
         title: resolved.fallback ? `${explicitSvc} → ${resolved.key}` : resolved.key,
         subtitle: resolved.fallback
           ? resolved.url
-            ? `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`
-            : `当前环境未定义 ${explicitSvc}`
+            ? tr(
+                `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`,
+                `Service ${explicitSvc} not in active env; fell back to ${resolved.url}`,
+              )
+            : tr(`当前环境未定义 ${explicitSvc}`, `Service ${explicitSvc} not in active env`)
           : resolved.url,
       });
     }
@@ -126,7 +136,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
       return resolved.fallback && resolved.url ? `${explicitSvc} → ${resolved.key}` : explicitSvc;
     }
     const resolvedInh = resolveEffectiveEnvService(svcs, inheritedService().serviceKey);
-    return `继承 (${resolvedInh.key})`;
+    return tr(`继承 (${resolvedInh.key})`, `Inherit (${resolvedInh.key})`);
   });
 
   const resolvedFolderUrl = computed(() => {
@@ -198,7 +208,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
     try {
       return WorkspaceApi.previewFolderYaml(folder());
     } catch (err) {
-      return `# YAML 预览失败: ${String(err)}`;
+      return tr(`# YAML 预览失败: ${String(err)}`, `# YAML preview failed: ${String(err)}`);
     }
   });
 
@@ -207,10 +217,19 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
     const paramCount = (f.headers ?? []).length + (f.query ?? []).length;
     const assertCount = (f.pipeline?.assertions ?? []).length;
     return [
-      { id: "overview", label: "概览与服务" },
-      { id: "auth", label: `目录鉴权 (${f.auth?.authType || "inherit"})` },
-      { id: "params", label: `公共参数 (${paramCount})` },
-      { id: "pipeline", label: `脚本与断言 (${assertCount})` },
+      { id: "overview", label: tr("概览与服务", "Overview & Service") },
+      {
+        id: "auth",
+        label: tr(
+          `目录鉴权 (${f.auth?.authType || "inherit"})`,
+          `Auth (${f.auth?.authType || "inherit"})`,
+        ),
+      },
+      { id: "params", label: tr(`公共参数 (${paramCount})`, `Common Params (${paramCount})`) },
+      {
+        id: "pipeline",
+        label: tr(`脚本与断言 (${assertCount})`, `Scripts & Assertions (${assertCount})`),
+      },
     ];
   });
 
@@ -247,10 +266,12 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             <View class="p-3 rounded-lg bg-card border border-border gap-3">
               <View class="flex-row items-center gap-3 flex-wrap">
                 <View class="flex-1 min-w-44 gap-1">
-                  <Text class="text-[11px] font-medium text-muted-foreground">目录显示名称</Text>
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    {tr("目录显示名称", "Folder Display Name")}
+                  </Text>
                   <Input
                     value={folder().name ?? ""}
-                    placeholder="订单中心"
+                    placeholder={tr("订单中心", "Order Service")}
                     onChange={(e) =>
                       editFolderSettingsTab(props.tab().id, (prev) => ({
                         ...prev,
@@ -262,7 +283,9 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                 </View>
 
                 <View class="w-28 gap-1">
-                  <Text class="text-[11px] font-medium text-muted-foreground">排序权重 (order)</Text>
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    {tr("排序权重 (order)", "Sort Order")}
+                  </Text>
                   <Input
                     testID="folder-settings-order-input"
                     value={String(folder().order ?? 0)}
@@ -281,7 +304,9 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
 
               <View class="flex-row items-center gap-3 flex-wrap">
                 <View class="w-60 gap-1">
-                  <Text class="text-[11px] font-medium text-muted-foreground">默认前置服务 (service)</Text>
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    {tr("默认前置服务 (service)", "Default Service (service)")}
+                  </Text>
                   <AppSelect
                     testID="folder-service-select"
                     value={folder().service ?? ""}
@@ -308,12 +333,12 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
 
                 <View class="flex-1 min-w-52 gap-1">
                   <Text class="text-[11px] font-medium text-muted-foreground">
-                    统一路径前缀 (path_prefix)
+                    {tr("统一路径前缀 (path_prefix)", "Path Prefix (path_prefix)")}
                   </Text>
                   <Input
                     testID="folder-path-prefix-input"
                     value={folder().pathPrefix ?? ""}
-                    placeholder="/api/v1 或留空"
+                    placeholder={tr("/api/v1 或留空", "/api/v1 or leave empty")}
                     onChange={(e) =>
                       editFolderSettingsTab(props.tab().id, (prev) => ({
                         ...prev,
@@ -331,7 +356,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                   testID="folder-resolved-url-preview"
                   class="text-[11px] font-mono text-foreground flex-1 min-w-0 line-clamp-1"
                 >
-                  → {resolvedFolderUrl() || "（未配置服务地址）"}
+                  → {resolvedFolderUrl() || tr("（未配置服务地址）", "(No service URL configured)")}
                 </Text>
                 <View class="px-1.5 py-0.5 rounded bg-secondary border border-border shrink-0">
                   <Text class="text-[10px] font-mono text-muted-foreground">
@@ -341,12 +366,17 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
               </View>
 
               <View class="gap-1">
-                <Text class="text-[11px] font-medium text-muted-foreground">目录说明文档 (Markdown)</Text>
+                <Text class="text-[11px] font-medium text-muted-foreground">
+                  {tr("目录说明文档 (Markdown)", "Folder Documentation (Markdown)")}
+                </Text>
                 <Input
                   testID="folder-settings-desc-input"
                   multiline={true}
                   value={folder().description ?? ""}
-                  placeholder="补充该业务模块的职责边界、错误码约定或测试账号..."
+                  placeholder={tr(
+                    "补充该业务模块的职责边界、错误码约定或测试账号...",
+                    "Document this module's scope, error codes, or test accounts...",
+                  )}
                   onChange={(e) =>
                     editFolderSettingsTab(props.tab().id, (prev) => ({
                       ...prev,
@@ -366,16 +396,18 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
         <Scroll class="flex-1">
           <View class="p-3 rounded-lg bg-card border border-border gap-3">
             <View class="flex-row items-center gap-2">
-              <Text class="text-xs font-medium text-foreground w-24 shrink-0">目录鉴权</Text>
+              <Text class="text-xs font-medium text-foreground w-24 shrink-0">
+                {tr("目录鉴权", "Folder Auth")}
+              </Text>
               <AppSelect
                 testID="folder-auth-type-select"
                 value={folder().auth?.authType || "inherit"}
                 options={[
-                  { value: "inherit", title: "Inherit", subtitle: "继承上级目录 / 项目鉴权" },
-                  { value: "none", title: "No Auth", subtitle: "阻断继承，本目录不使用鉴权" },
+                  { value: "inherit", title: "Inherit", subtitle: tr("继承上级目录 / 项目鉴权", "Inherit from parent folder / project") },
+                  { value: "none", title: "No Auth", subtitle: tr("阻断继承，本目录不使用鉴权", "Disable inherited auth for this folder") },
                   { value: "bearer", title: "Bearer Token", subtitle: "Authorization: Bearer <token>" },
                   { value: "basic", title: "Basic Auth", subtitle: "Username & Password" },
-                  { value: "apiKey", title: "API Key", subtitle: "Header 或 Query 注入" },
+                  { value: "apiKey", title: "API Key", subtitle: tr("Header 或 Query 注入", "Inject via Header or Query") },
                 ]}
                 onChange={(val) => {
                   if (val) {
@@ -403,11 +435,14 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                   <View class="flex-row items-center gap-1.5">
                     <TitleIcon name="key" size={13} />
                     <Text class="text-xs font-semibold text-foreground">
-                      当前生效: {formatAuthSummary(inheritedAuth().auth)}
+                      {tr("当前生效:", "Effective:")} {formatAuthSummary(inheritedAuth().auth)}
                     </Text>
                   </View>
                   <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1">
-                    继承来源: {inheritedAuth().sourceKind === "project" ? "project.yaml" : `${inheritedAuth().folderPath}/_folder.yaml`}
+                    {tr("继承来源:", "Inherited from:")}{" "}
+                    {inheritedAuth().sourceKind === "project"
+                      ? "project.yaml"
+                      : `${inheritedAuth().folderPath}/_folder.yaml`}
                   </Text>
                 </View>
                 <Button
@@ -423,7 +458,10 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                   class="h-7 px-2.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 items-center justify-center shrink-0"
                 >
                   <Text class="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
-                    来自 {inheritedAuth().sourceKind === "project" ? "Project" : inheritedAuth().sourceLabel} ↗
+                    {tr(
+                      `来自 ${inheritedAuth().sourceKind === "project" ? "Project" : inheritedAuth().sourceLabel} ↗`,
+                      `From ${inheritedAuth().sourceKind === "project" ? "Project" : inheritedAuth().sourceLabel} ↗`,
+                    )}
                   </Text>
                 </Button>
               </View>
@@ -432,7 +470,10 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             <If when={folder().auth?.authType === "none"}>
               <View class="px-3 py-2 rounded-md bg-amber-500/10 border border-amber-500/30">
                 <Text class="text-xs text-amber-600 dark:text-amber-400">
-                  已显式设为 No Auth，将阻断来自项目或上级目录的默认鉴权（适用于公开回调 / 登录接口目录）。
+                  {tr(
+                    "已显式设为 No Auth，将阻断来自项目或上级目录的默认鉴权（适用于公开回调 / 登录接口目录）。",
+                    "Explicitly set to No Auth, overriding inherited project/parent auth (ideal for public callbacks or login folders).",
+                  )}
                 </Text>
               </View>
             </If>
@@ -456,7 +497,9 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
 
             <If when={folder().auth?.authType === "basic"}>
               <View class="flex-row items-center gap-2">
-                <Text class="text-xs text-muted-foreground w-24 shrink-0">凭据</Text>
+                <Text class="text-xs text-muted-foreground w-24 shrink-0">
+                  {tr("凭据", "Credentials")}
+                </Text>
                 <Input
                   value={folder().auth?.username ?? ""}
                   placeholder="Username"
@@ -485,7 +528,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                   class="h-8 px-2.5 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
                 >
                   <Text class="text-[11px] text-secondary-foreground">
-                    {showBasicPassword() ? "隐藏" : "显示"}
+                    {showBasicPassword() ? tr("隐藏", "Hide") : tr("显示", "Show")}
                   </Text>
                 </Button>
               </View>
@@ -499,7 +542,9 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             >
               <View class="gap-2">
                 <View class="flex-row items-center gap-2">
-                  <Text class="text-xs text-muted-foreground w-24 shrink-0">Key 名称</Text>
+                  <Text class="text-xs text-muted-foreground w-24 shrink-0">
+                    {tr("Key 名称", "Key Name")}
+                  </Text>
                   <Input
                     value={folder().auth?.apiKeyName ?? ""}
                     placeholder="X-Module-Key"
@@ -513,7 +558,9 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                   />
                 </View>
                 <View class="flex-row items-center gap-2">
-                  <Text class="text-xs text-muted-foreground w-24 shrink-0">Key 值</Text>
+                  <Text class="text-xs text-muted-foreground w-24 shrink-0">
+                    {tr("Key 值", "Key Value")}
+                  </Text>
                   <Input
                     value={folder().auth?.apiKeyValue ?? ""}
                     placeholder="{{MODULE_KEY}}"
@@ -527,12 +574,14 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                   />
                 </View>
                 <View class="flex-row items-center gap-2">
-                  <Text class="text-xs text-muted-foreground w-24 shrink-0">注入位置</Text>
+                  <Text class="text-xs text-muted-foreground w-24 shrink-0">
+                    {tr("注入位置", "Add To")}
+                  </Text>
                   <AppSelect
                     value={folder().auth?.apiKeyIn || "header"}
                     options={[
-                      { value: "header", title: "Header", subtitle: "请求头" },
-                      { value: "query", title: "Query", subtitle: "URL 查询参数" },
+                      { value: "header", title: "Header", subtitle: tr("请求头", "Request header") },
+                      { value: "query", title: "Query", subtitle: tr("URL 查询参数", "URL query param") },
                     ]}
                     onChange={(val) => {
                       if (val) {
@@ -579,7 +628,10 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                     : "text-xs text-secondary-foreground"
                 }
               >
-                目录 Headers ({(folder().headers ?? []).length})
+                {tr(
+                  `目录 Headers (${(folder().headers ?? []).length})`,
+                  `Folder Headers (${(folder().headers ?? []).length})`,
+                )}
               </Text>
             </Button>
             <Button
@@ -598,7 +650,10 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                     : "text-xs text-secondary-foreground"
                 }
               >
-                目录 Query ({(folder().query ?? []).length})
+                {tr(
+                  `目录 Query (${(folder().query ?? []).length})`,
+                  `Folder Query (${(folder().query ?? []).length})`,
+                )}
               </Text>
             </Button>
           </View>
@@ -610,8 +665,8 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
               showDocMeta={() => false}
               keyPlaceholder="X-Module"
               valuePlaceholder="order-core"
-              emptyLabel="暂无当前目录自定义 Header"
-              addLabel="+ 添加目录 Header"
+              emptyLabel={tr("暂无当前目录自定义 Header", "No custom headers for this folder")}
+              addLabel={tr("+ 添加目录 Header", "+ Add Folder Header")}
               testIDPrefix="folder-header"
               onChange={(rows) =>
                 editFolderSettingsTab(props.tab().id, (prev) => ({ ...prev, headers: rows }))
@@ -626,8 +681,8 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
               showDocMeta={() => false}
               keyPlaceholder="channel"
               valuePlaceholder="app"
-              emptyLabel="暂无当前目录自定义 Query"
-              addLabel="+ 添加目录 Query"
+              emptyLabel={tr("暂无当前目录自定义 Query", "No custom query params for this folder")}
+              addLabel={tr("+ 添加目录 Query", "+ Add Folder Query")}
               testIDPrefix="folder-query"
               onChange={(rows) =>
                 editFolderSettingsTab(props.tab().id, (prev) => ({ ...prev, query: rows }))
@@ -641,7 +696,9 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
       <If when={props.tab().subTab === "pipeline"}>
         <View class="flex-1 flex-col min-h-0 gap-2 overflow-hidden">
           <View class="px-3 py-1.5 rounded-lg bg-muted/40 border border-border flex-row items-center gap-1.5 flex-wrap">
-            <Text class="text-[11px] text-muted-foreground">执行级联顺序:</Text>
+            <Text class="text-[11px] text-muted-foreground">
+              {tr("执行级联顺序:", "Cascade Order:")}
+            </Text>
             <Button
               onPress={() => openProjectSettingsTab("pipeline")}
               class="px-1.5 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
@@ -656,7 +713,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             </View>
             <Text class="text-[10px] text-muted-foreground">→</Text>
             <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
-              <Text class="text-[10px] text-muted-foreground">3. 子接口</Text>
+              <Text class="text-[10px] text-muted-foreground">{tr("3. 子接口", "3. Endpoint")}</Text>
             </View>
           </View>
 
@@ -683,7 +740,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                         : "text-[11px] text-secondary-foreground"
                     }
                   >
-                    前置脚本 (Pre-request)
+                    {tr("前置脚本 (Pre-request)", "Pre-request Script")}
                   </Text>
                 </Button>
                 <Button
@@ -702,7 +759,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                         : "text-[11px] text-secondary-foreground"
                     }
                   >
-                    后置脚本 (Post-response)
+                    {tr("后置脚本 (Post-response)", "Post-response Script")}
                   </Text>
                 </Button>
               </View>
@@ -742,7 +799,10 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
               <View class="flex-1 flex-col bg-card border border-border rounded-lg overflow-hidden">
                 <View class="flex-row items-center justify-between px-2.5 py-1.5 bg-muted/60 border-b border-border">
                   <Text class="text-[11px] font-semibold text-muted-foreground">
-                    目录公共断言 ({(folder().pipeline?.assertions ?? []).length})
+                    {tr(
+                      `目录公共断言 (${(folder().pipeline?.assertions ?? []).length})`,
+                      `Folder Common Assertions (${(folder().pipeline?.assertions ?? []).length})`,
+                    )}
                   </Text>
                   <Button
                     testID="folder-assertion-add-btn"
@@ -753,14 +813,16 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                           ...(prev.pipeline ?? {}),
                           assertions: [
                             ...(prev.pipeline?.assertions ?? []),
-                            { name: "状态码正常", expr: "status == 200", enabled: true },
+                            { name: tr("状态码正常", "Status OK"), expr: "status == 200", enabled: true },
                           ],
                         },
                       }))
                     }
                     class="px-2 py-0.5 rounded bg-primary/15 hover:bg-primary/25 border border-primary/40"
                   >
-                    <Text class="text-[10px] font-semibold text-primary">+ 目录断言</Text>
+                    <Text class="text-[10px] font-semibold text-primary">
+                      {tr("+ 目录断言", "+ Folder Assertion")}
+                    </Text>
                   </Button>
                 </View>
                 <Scroll class="flex-1">
@@ -812,7 +874,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                           />
                           <Input
                             value={rule().name ?? ""}
-                            placeholder="断言名称"
+                            placeholder={tr("断言名称", "Assertion name")}
                             onChange={(e) =>
                               editFolderSettingsTab(props.tab().id, (prev) => {
                                 const list = [...(prev.pipeline?.assertions ?? [])];
@@ -878,7 +940,9 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
       <View class="flex-row items-center justify-between gap-2 min-w-0 flex-wrap">
         <View class="flex-1 flex-row items-center gap-1.5 min-w-0 flex-wrap">
           <View class="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/40 shrink-0">
-            <Text class="text-[11px] font-semibold text-sky-600 dark:text-sky-400">目录</Text>
+            <Text class="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+              {tr("目录", "Folder")}
+            </Text>
           </View>
           <Button
             testID="folder-jump-project-btn"
@@ -906,7 +970,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
           <Input
             testID="folder-settings-name-input"
             value={folder().name ?? ""}
-            placeholder="目录名称"
+            placeholder={tr("目录名称", "Folder name")}
             onChange={(e) =>
               editFolderSettingsTab(props.tab().id, (prev) => ({
                 ...prev,
@@ -921,7 +985,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             </Text>
           </View>
           <Text class="text-[11px] text-muted-foreground shrink-0">
-            {props.tab().hasDraft ? "未保存" : "已保存"}
+            {props.tab().hasDraft ? tr("未保存", "Unsaved") : tr("已保存", "Saved")}
           </Text>
         </View>
 
@@ -932,7 +996,9 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
               onPress={() => openNewFolderModal(folderPath())}
               class="h-8 px-2.5 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center"
             >
-              <Text class="text-xs text-secondary-foreground">+ 子目录</Text>
+              <Text class="text-xs text-secondary-foreground">
+                {tr("+ 子目录", "+ Subfolder")}
+              </Text>
             </Button>
           </If>
           <Button
@@ -943,7 +1009,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             }}
             class="h-8 px-2.5 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center"
           >
-            <Text class="text-xs text-secondary-foreground">+ 接口</Text>
+            <Text class="text-xs text-secondary-foreground">{tr("+ 接口", "+ Endpoint")}</Text>
           </Button>
           <Button
             testID="folder-import-btn"
@@ -955,7 +1021,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             }
             class="h-8 px-2.5 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center"
           >
-            <Text class="text-xs text-secondary-foreground">导入</Text>
+            <Text class="text-xs text-secondary-foreground">{tr("导入", "Import")}</Text>
           </Button>
           <If when={canDeleteFolder()}>
             <If
@@ -966,7 +1032,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                   onPress={() => confirmDelete.set(true)}
                   class="h-8 px-2.5 rounded-md bg-secondary hover:bg-destructive/15 border border-border items-center justify-center"
                 >
-                  <Text class="text-xs text-destructive">删除目录</Text>
+                  <Text class="text-xs text-destructive">{tr("删除目录", "Delete")}</Text>
                 </Button>
               }
             >
@@ -979,13 +1045,15 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                   }}
                   class="h-8 px-2.5 rounded-md bg-destructive items-center justify-center"
                 >
-                  <Text class="text-xs font-semibold text-white">确认删除</Text>
+                  <Text class="text-xs font-semibold text-white">
+                    {tr("确认删除", "Confirm Delete")}
+                  </Text>
                 </Button>
                 <Button
                   onPress={() => confirmDelete.set(false)}
                   class="h-8 px-2 rounded-md bg-secondary border border-border items-center justify-center"
                 >
-                  <Text class="text-xs text-secondary-foreground">取消</Text>
+                  <Text class="text-xs text-secondary-foreground">{tr("取消", "Cancel")}</Text>
                 </Button>
               </View>
             </If>
@@ -1015,7 +1083,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
               onPress={() => resetFolderSettingsDraft(props.tab().id)}
               class="h-8 px-2.5 rounded-md bg-muted hover:bg-accent border border-border items-center justify-center"
             >
-              <Text class="text-xs text-muted-foreground">重置</Text>
+              <Text class="text-xs text-muted-foreground">{tr("重置", "Reset")}</Text>
             </Button>
           </If>
           <Button
@@ -1025,7 +1093,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             class="h-8 px-3 rounded-md bg-primary items-center justify-center disabled:opacity-50"
           >
             <Text class="text-xs font-semibold text-primary-foreground">
-              {props.tab().saving ? "保存中…" : "保存 YAML  ⌘S"}
+              {props.tab().saving ? tr("保存中…", "Saving…") : tr("保存 YAML  ⌘S", "Save YAML  ⌘S")}
             </Text>
           </Button>
         </View>
@@ -1054,7 +1122,10 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
               value={() => yamlPreview()}
               language={() => "yaml"}
               readOnly={true}
-              toolbarLabel={`${folderPath()}/_folder.yaml (实时预览)`}
+              toolbarLabel={tr(
+                `${folderPath()}/_folder.yaml (实时预览)`,
+                `${folderPath()}/_folder.yaml (Live Preview)`,
+              )}
             />
           </ResizablePanel>
         </ResizablePanelGroup>

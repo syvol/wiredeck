@@ -112,7 +112,7 @@ function LiveEqualizer(props: { count: number }) {
 
   return (
     <View
-      accessibilityLabel={`${props.count} 个活跃连接`}
+      accessibilityLabel={tr(`${props.count} 个活跃连接`, `${props.count} active connection(s)`)}
       class="px-1 h-3 items-center justify-center shrink-0"
     >
       <Canvas
@@ -157,7 +157,7 @@ export function HomePage() {
               <View class="flex-row items-center gap-2">
                 <Button
                   testID="home-open-project-btn"
-                  accessibilityLabel="打开项目"
+                  accessibilityLabel={tr("打开项目", "Open Project")}
                   onPress={() => openProjectHub("open")}
                   class="h-8 px-3 rounded-lg bg-card hover:bg-accent focus-visible:bg-accent border border-border flex-row items-center gap-1.5"
                 >
@@ -171,7 +171,7 @@ export function HomePage() {
 
                 <Button
                   testID="home-create-project-btn"
-                  accessibilityLabel="新建项目"
+                  accessibilityLabel={tr("新建项目", "Create Project")}
                   onPress={() => openProjectHub("create")}
                   class="h-8 px-3 rounded-lg bg-card hover:bg-accent focus-visible:bg-accent border border-border flex-row items-center gap-1.5"
                 >
@@ -181,7 +181,7 @@ export function HomePage() {
 
                 <Button
                   testID="home-import-btn"
-                  accessibilityLabel="导入 cURL"
+                  accessibilityLabel={tr("导入 cURL", "Import cURL")}
                   onPress={() => openImportModal("collections", "curl")}
                   class="h-8 px-3 rounded-lg bg-card hover:bg-accent focus-visible:bg-accent border border-border flex-row items-center gap-1.5"
                 >
@@ -197,7 +197,7 @@ export function HomePage() {
                 {HOME_PROTOCOLS.map((p) => (
                   <Button
                     testID={`home-quick-${p.kind}`}
-                    accessibilityLabel={`新建 ${p.label} 速调`}
+                    accessibilityLabel={tr(`新建 ${p.label} 速调`, `New ${p.label} Scratchpad`)}
                     onPress={() => createScratchpadTab(p.kind)}
                     class="h-6 px-2 rounded-md hover:bg-card focus-visible:bg-card items-center justify-center shrink-0"
                   >
@@ -219,7 +219,7 @@ export function HomePage() {
                   <View class="group rounded-xl bg-card border border-border hover:border-primary/50 flex-row items-center pr-2.5">
                     <Button
                       testID={`home-open-item-${index()}`}
-                      accessibilityLabel={`切换到项目 ${item().name}`}
+                      accessibilityLabel={tr(`切换到项目 ${item().name}`, `Switch to project ${item().name}`)}
                       onPress={() => void switchProject(item().rootPath)}
                       class="flex-1 min-w-0 pl-3.5 pr-1.5 py-2.5 rounded-l-xl flex-row items-center justify-between gap-3 focus-visible:bg-accent/40"
                     >
@@ -263,7 +263,7 @@ export function HomePage() {
 
                     <Button
                       testID={`home-close-item-${index()}`}
-                      accessibilityLabel={`关闭项目「${item().name}」`}
+                      accessibilityLabel={tr(`关闭项目「${item().name}」`, `Close project "${item().name}"`)}
                       tooltip={
                         <Tooltip
                           placement="top"
@@ -284,7 +284,7 @@ export function HomePage() {
               <If when={hasScratchpads()}>
                 <Button
                   testID="home-scratchpads-row"
-                  accessibilityLabel="打开速调请求"
+                  accessibilityLabel={tr("打开速调请求", "Open Scratchpad Requests")}
                   onPress={() => openScratchpadFromHome()}
                   class="group px-3.5 py-2.5 rounded-xl bg-card border border-border hover:border-primary/50 focus-visible:border-primary flex-row items-center justify-between gap-3"
                 >
@@ -344,7 +344,10 @@ export function HomePage() {
                       return (
                         <Button
                           testID={`home-recent-item-${index()}`}
-                          accessibilityLabel={`打开最近项目 ${rp().name || rp().rootPath}`}
+                          accessibilityLabel={tr(
+                            `打开最近项目 ${rp().name || rp().rootPath}`,
+                            `Open recent project ${rp().name || rp().rootPath}`,
+                          )}
                           onPress={() => {
                             const p = rp().rootPath;
                             if (p) void switchProject(p);

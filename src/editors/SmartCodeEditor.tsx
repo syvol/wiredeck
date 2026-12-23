@@ -17,6 +17,7 @@ import {
   type EditorRef,
 } from "nsh/base";
 import type { KvParam, SchemaDiagnostic } from "wiredeck-native";
+import { tr } from "../i18n";
 import { project } from "../state/store";
 
 export interface SmartCodeEditorProps {
@@ -32,15 +33,21 @@ export interface SmartCodeEditorProps {
   toolbarLabel?: string;
 }
 
-const BUILTIN_TEMPLATE_FUNCS: EditorCompletionItem[] = [
-  { label: "{{$uuid}}", kind: "function", detail: "UUID v4", insertText: "{{$uuid}}" },
-  { label: "{{$timestamp}}", kind: "function", detail: "Unix 秒", insertText: "{{$timestamp}}" },
-  { label: "{{$timestampMs}}", kind: "function", detail: "Unix 毫秒", insertText: "{{$timestampMs}}" },
-  { label: "{{$isoTimestamp}}", kind: "function", detail: "ISO-8601 UTC", insertText: "{{$isoTimestamp}}" },
-  { label: "{{$randomInt(1,100)}}", kind: "function", detail: "随机整数", insertText: "{{$randomInt(1,100)}}" },
-  { label: "{{$randomEmail}}", kind: "function", detail: "随机邮箱", insertText: "{{$randomEmail}}" },
-  { label: "{{$base64(text)}}", kind: "function", detail: "Base64 编码", insertText: "{{$base64(text)}}" },
-  { label: "{{$hmacSha256(msg,secret)}}", kind: "function", detail: "HMAC-SHA256", insertText: "{{$hmacSha256(msg,secret)}}" },
+const BUILTIN_TEMPLATE_FUNCS: {
+  label: string;
+  kind: EditorCompletionItem["kind"];
+  detailZh: string;
+  detailEn: string;
+  insertText: string;
+}[] = [
+  { label: "{{$uuid}}", kind: "function", detailZh: "UUID v4", detailEn: "UUID v4", insertText: "{{$uuid}}" },
+  { label: "{{$timestamp}}", kind: "function", detailZh: "Unix 秒", detailEn: "Unix seconds", insertText: "{{$timestamp}}" },
+  { label: "{{$timestampMs}}", kind: "function", detailZh: "Unix 毫秒", detailEn: "Unix milliseconds", insertText: "{{$timestampMs}}" },
+  { label: "{{$isoTimestamp}}", kind: "function", detailZh: "ISO-8601 UTC", detailEn: "ISO-8601 UTC", insertText: "{{$isoTimestamp}}" },
+  { label: "{{$randomInt(1,100)}}", kind: "function", detailZh: "随机整数", detailEn: "Random integer", insertText: "{{$randomInt(1,100)}}" },
+  { label: "{{$randomEmail}}", kind: "function", detailZh: "随机邮箱", detailEn: "Random email", insertText: "{{$randomEmail}}" },
+  { label: "{{$base64(text)}}", kind: "function", detailZh: "Base64 编码", detailEn: "Base64 encode", insertText: "{{$base64(text)}}" },
+  { label: "{{$hmacSha256(msg,secret)}}", kind: "function", detailZh: "HMAC-SHA256", detailEn: "HMAC-SHA256", insertText: "{{$hmacSha256(msg,secret)}}" },
 ];
 
 export function SmartCodeEditor(props: SmartCodeEditorProps) {
@@ -120,15 +127,32 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
       if (col >= m.index && col <= m.index + m[0].length) {
         const inner = (m[1] ?? "").trim();
         if (inner.startsWith("$")) {
-          hoverHint.set(`⚡ 动态函数 {{${inner}}}（发包时由 Rust 引擎实时计算）`);
+          hoverHint.set(
+            tr(
+              `⚡ 动态函数 {{${inner}}}（发包时由 Rust 引擎实时计算）`,
+              `⚡ Dynamic function {{${inner}}} (evaluated at send time by Rust engine)`,
+            ),
+          );
           return;
         }
         const found = (project()?.resolvedVariables ?? []).find((rv) => rv.key === inner);
         if (found) {
-          const valPreview = found.secret ? "•••••••• (已隐藏)" : (found.value ?? "");
-          hoverHint.set(`变量 {{${inner}}} → [${found.source}] ${valPreview}`);
+          const valPreview = found.secret
+            ? tr("•••••••• (已隐藏)", "•••••••• (hidden)")
+            : (found.value ?? "");
+          hoverHint.set(
+            tr(
+              `变量 {{${inner}}} → [${found.source}] ${valPreview}`,
+              `Variable {{${inner}}} → [${found.source}] ${valPreview}`,
+            ),
+          );
         } else {
-          hoverHint.set(`⚠️ 未定义变量 {{${inner}}}（可在「环境与密钥」中添加）`);
+          hoverHint.set(
+            tr(
+              `⚠️ 未定义变量 {{${inner}}}（可在「环境与密钥」中添加）`,
+              `⚠️ Undefined variable {{${inner}}} (define in Environments & Secrets)`,
+            ),
+          );
         }
         return;
       }
@@ -143,7 +167,10 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
       const matched = fields.find((f) => f.key === word);
       if (matched) {
         hoverHint.set(
-          `📖 字段 ${matched.key} (${matched.paramType || "string"}${matched.required ? " *必填" : ""})${matched.description ? ` — ${matched.description}` : ""}`,
+          tr(
+            `📖 字段 ${matched.key} (${matched.paramType || "string"}${matched.required ? " *必填" : ""})${matched.description ? ` — ${matched.description}` : ""}`,
+            `📖 Field ${matched.key} (${matched.paramType || "string"}${matched.required ? " *required" : ""})${matched.description ? ` — ${matched.description}` : ""}`,
+          ),
         );
         return;
       }
@@ -176,7 +203,12 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
 
     // 2. Dynamic template helpers
     for (const fnItem of BUILTIN_TEMPLATE_FUNCS) {
-      items.push(fnItem);
+      items.push({
+        label: fnItem.label,
+        kind: fnItem.kind,
+        detail: tr(fnItem.detailZh, fnItem.detailEn),
+        insertText: fnItem.insertText,
+      });
     }
 
     // 3. Schema / Proto fields
@@ -186,7 +218,7 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
       items.push({
         label: f.key,
         kind: "property",
-        detail: `${f.paramType || "string"}${f.required ? " *必填" : ""}`,
+        detail: `${f.paramType || "string"}${f.required ? tr(" *必填", " *required") : ""}`,
         documentation: f.description || undefined,
         insertText: `"${f.key}": `,
       });
@@ -216,7 +248,10 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
             <If when={editorDiagnostics().length > 0}>
               <View class="px-1.5 py-0.5 rounded bg-destructive/15">
                 <Text class="text-[10px] font-medium text-destructive">
-                  {editorDiagnostics().length} 处校验提示
+                  {tr(
+                    `${editorDiagnostics().length} 处校验提示`,
+                    `${editorDiagnostics().length} validation issue(s)`,
+                  )}
                 </Text>
               </View>
             </If>
@@ -231,7 +266,9 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
               onPress={formatJson}
               class="px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border"
             >
-              <Text class="text-[10px] text-secondary-foreground">格式化 JSON</Text>
+              <Text class="text-[10px] text-secondary-foreground">
+                {tr("格式化 JSON", "Format JSON")}
+              </Text>
             </Button>
           </If>
         </View>
@@ -248,7 +285,12 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
         readOnly={props.readOnly ?? false}
         placeholder={
           props.placeholder ??
-          (props.readOnly ? "暂无内容" : "输入内容，键入 {{ 触发环境变量与函数自动补全...")
+          (props.readOnly
+            ? tr("暂无内容", "No content")
+            : tr(
+                "输入内容，键入 {{ 触发环境变量与函数自动补全...",
+                "Type content, or enter {{ for environment variable & function autocomplete...",
+              ))
         }
         lineNumbers={true}
         folding={true}

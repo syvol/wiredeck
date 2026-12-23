@@ -7,6 +7,7 @@
 import { computed, List, Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Input, Popover } from "nsh/base";
 import type { SchemaDoc } from "wiredeck-native";
+import { tr } from "../i18n";
 import { openSchemaTab, project } from "../state/store";
 
 export interface SchemaSummary {
@@ -507,19 +508,19 @@ function formatConstraints(node: JsonObj): string {
   const parts: string[] = [];
   if (Array.isArray(node.enum) && node.enum.length > 0) {
     const preview = node.enum.slice(0, 6).map((v) => String(v)).join(" | ");
-    parts.push(`枚举: ${preview}${node.enum.length > 6 ? " …" : ""}`);
+    parts.push(`${tr("枚举", "Enum")}: ${preview}${node.enum.length > 6 ? " …" : ""}`);
   }
   if (node.default !== undefined && node.default !== null && typeof node.default !== "object") {
-    parts.push(`默认: ${String(node.default)}`);
+    parts.push(`${tr("默认", "Default")}: ${String(node.default)}`);
   }
   if (node.example !== undefined && node.example !== null && typeof node.example !== "object") {
-    parts.push(`示例: ${String(node.example)}`);
+    parts.push(`${tr("示例", "Example")}: ${String(node.example)}`);
   }
   if (typeof node.minimum === "number" || typeof node.maximum === "number") {
-    parts.push(`范围: ${node.minimum ?? "-∞"}..${node.maximum ?? "+∞"}`);
+    parts.push(`${tr("范围", "Range")}: ${node.minimum ?? "-∞"}..${node.maximum ?? "+∞"}`);
   }
   if (typeof node.minLength === "number" || typeof node.maxLength === "number") {
-    parts.push(`长度: ${node.minLength ?? 0}..${node.maxLength ?? "∞"}`);
+    parts.push(`${tr("长度", "Length")}: ${node.minLength ?? 0}..${node.maxLength ?? "∞"}`);
   }
   return parts.join(" · ");
 }
@@ -747,7 +748,7 @@ function buildDocRows(
       const defaultCollapsed = depth >= 2;
       const isCollapsed = pathKey in collapsedMap ? collapsedMap[pathKey] : defaultCollapsed;
       const baseConstraints = formatConstraints(propObj);
-      const constraints = [baseConstraints, leaf.isCycle ? "↻ 递归引用" : ""]
+      const constraints = [baseConstraints, leaf.isCycle ? tr("↻ 递归引用", "↻ Recursive Ref") : ""]
         .filter(Boolean)
         .join(" · ");
 
@@ -837,7 +838,9 @@ export function SchemaDocTreeView(props: {
         when={parsedModel()}
         else={
           <View class="px-3 py-2.5">
-            <Text class="text-xs text-muted-foreground">暂无结构化字段定义</Text>
+            <Text class="text-xs text-muted-foreground">
+              {tr("暂无结构化字段定义", "No structured field definitions")}
+            </Text>
           </View>
         }
       >
@@ -870,7 +873,9 @@ export function SchemaDocTreeView(props: {
                 </If>
               </View>
               <Text class="text-[10px] font-mono text-muted-foreground shrink-0">
-                {model().rows.length > 0 ? `${model().rows.length} 个字段` : "空对象"}
+                {model().rows.length > 0
+                  ? tr(`${model().rows.length} 个字段`, `${model().rows.length} fields`)
+                  : tr("空对象", "Empty object")}
               </Text>
             </View>
 
@@ -879,17 +884,19 @@ export function SchemaDocTreeView(props: {
               else={
                 <View class="px-3 py-2.5">
                   <Text class="text-xs text-muted-foreground">
-                    {model().rootSummary} · 无字段定义
+                    {model().rootSummary} · {tr("无字段定义", "No fields defined")}
                   </Text>
                 </View>
               }
             >
               <If when={!props.compact}>
                 <View class="flex-row px-3 py-1 bg-muted/30 border-b border-border/70 gap-2">
-                  <Text class="w-48 text-[10px] font-semibold text-muted-foreground shrink-0">字段名</Text>
-                  <Text class="w-52 text-[10px] font-semibold text-muted-foreground shrink-0">类型</Text>
-                  <Text class="w-12 text-[10px] font-semibold text-muted-foreground shrink-0">必填</Text>
-                  <Text class="flex-1 min-w-0 text-[10px] font-semibold text-muted-foreground">说明与约束</Text>
+                  <Text class="w-48 text-[10px] font-semibold text-muted-foreground shrink-0">{tr("字段名", "Field")}</Text>
+                  <Text class="w-52 text-[10px] font-semibold text-muted-foreground shrink-0">{tr("类型", "Type")}</Text>
+                  <Text class="w-12 text-[10px] font-semibold text-muted-foreground shrink-0">{tr("必填", "Req")}</Text>
+                  <Text class="flex-1 min-w-0 text-[10px] font-semibold text-muted-foreground">
+                    {tr("说明与约束", "Description & Constraints")}
+                  </Text>
                 </View>
               </If>
               <Each of={model().rows} key={(r) => r.pathKey}>
@@ -1020,7 +1027,7 @@ export function SchemaDocTreeView(props: {
                                 : "text-[10px] text-muted-foreground"
                             }
                           >
-                            {row().required ? "必填" : "可选"}
+                            {row().required ? tr("必填", "Required") : tr("可选", "Optional")}
                           </Text>
                         </View>
 
@@ -1087,7 +1094,7 @@ function RefModelSelector(props: {
     <View class="mt-1 gap-1.5 p-2 rounded-md bg-muted/35 border border-border/80">
       <View class="flex-row items-center justify-between gap-1.5">
         <Text class="text-[10px] font-semibold text-cyan-600 dark:text-cyan-400">
-          引用数据模型 ($ref)
+          {tr("引用数据模型 ($ref)", "Reference Model ($ref)")}
         </Text>
         <If when={Boolean(resolvedCurrent()?.doc)}>
           <Button
@@ -1097,7 +1104,9 @@ function RefModelSelector(props: {
             }}
             class="px-1.5 py-0.5 rounded bg-cyan-500/12 hover:bg-cyan-500/20 border border-cyan-500/30"
           >
-            <Text class="text-[10px] font-mono text-cyan-600 dark:text-cyan-400">打开模型 ↗</Text>
+            <Text class="text-[10px] font-mono text-cyan-600 dark:text-cyan-400">
+              {tr("打开模型 ↗", "Open Model ↗")}
+            </Text>
           </Button>
         </If>
       </View>
@@ -1105,7 +1114,7 @@ function RefModelSelector(props: {
       <Input
         testID={`type-ref-search-${props.slotPath}`}
         value={props.searchValue()}
-        placeholder="搜索引用模型..."
+        placeholder={tr("搜索引用模型...", "Search models to reference...")}
         onChange={(e) => props.onSearchChange(e.value)}
         class="h-7 px-2 text-xs bg-background text-foreground border border-input rounded"
       />
@@ -1118,7 +1127,9 @@ function RefModelSelector(props: {
         empty={
           <View class="h-10 items-center justify-center">
             <Text class="text-[11px] text-muted-foreground">
-              {props.schemas().length === 0 ? "当前项目暂无可引用模型" : "未找到匹配模型"}
+              {props.schemas().length === 0
+                ? tr("当前项目暂无可引用模型", "No models available in this project")
+                : tr("未找到匹配模型", "No matching models")}
             </Text>
           </View>
         }
@@ -1250,7 +1261,7 @@ function TypeNodeComposer(props: {
         <View class="mt-1 pl-2.5 border-l-2 border-sky-500/45 gap-1.5">
           <View class="flex-row items-center justify-between">
             <Text class="text-[10px] font-semibold text-sky-600 dark:text-sky-400">
-              元素子类型 (array&lt;a&gt;)
+              {tr("元素子类型 (array<a>)", "Item Subtype (array<a>)")}
             </Text>
             <Text class="text-[10px] font-mono text-muted-foreground">
               {formatTypeNodeDisplay(props.node().itemType ?? { kind: "string" }, props.schemas())}
@@ -1278,7 +1289,7 @@ function TypeNodeComposer(props: {
           {/* Map Key Type (a) */}
           <View class="gap-1">
             <Text class="text-[10px] font-semibold text-violet-600 dark:text-violet-400">
-              Key 类型 (a)
+              {tr("Key 类型 (a)", "Key Type (a)")}
             </Text>
             <View class="flex-row items-center gap-1">
               {MAP_KEY_KINDS.map((k) => {
@@ -1332,7 +1343,7 @@ function TypeNodeComposer(props: {
           <View class="gap-1">
             <View class="flex-row items-center justify-between">
               <Text class="text-[10px] font-semibold text-violet-600 dark:text-violet-400">
-                Value 子类型 (b)
+                {tr("Value 子类型 (b)", "Value Subtype (b)")}
               </Text>
               <Text class="text-[10px] font-mono text-muted-foreground">
                 {formatTypeNodeDisplay(props.node().valueType ?? { kind: "string" }, props.schemas())}
@@ -1416,7 +1427,7 @@ function SchemaTypePicker(props: {
           {/* Live Type Signature Header */}
           <View class="flex-row items-center justify-between gap-2 pb-1.5 border-b border-border/80">
             <View class="flex-1 min-w-0">
-              <Text class="text-[10px] text-muted-foreground">类型表达式</Text>
+              <Text class="text-[10px] text-muted-foreground">{tr("类型表达式", "Type Expression")}</Text>
               <Text
                 class="text-xs font-mono font-semibold line-clamp-2"
                 style={{ color: typeBadgeColor(props.displayLabel(), props.typeNode().kind) }}
@@ -1429,7 +1440,7 @@ function SchemaTypePicker(props: {
               onPress={() => props.onSetActivePickerId(null)}
               class="h-6 px-2.5 rounded bg-primary/15 hover:bg-primary/25 border border-primary/40 items-center justify-center shrink-0"
             >
-              <Text class="text-[11px] font-semibold text-primary">完成</Text>
+              <Text class="text-[11px] font-semibold text-primary">{tr("完成", "Done")}</Text>
             </Button>
           </View>
 
@@ -1788,7 +1799,7 @@ export function VisualSchemaEditor(props: {
       {/* Top Root Structure Bar */}
       <View class="px-3 py-2 bg-muted/40 border-b border-border flex-row items-center justify-between gap-2 flex-wrap">
         <View class="flex-row items-center gap-2 min-w-0 flex-1 overflow-hidden">
-          <Text class="text-xs font-medium text-muted-foreground shrink-0">根节点类型</Text>
+          <Text class="text-xs font-medium text-muted-foreground shrink-0">{tr("根节点类型", "Root Type")}</Text>
           <View class="max-w-72 min-w-24 overflow-hidden">
             <SchemaTypePicker
               pickerId="__root__"
@@ -1819,7 +1830,7 @@ export function VisualSchemaEditor(props: {
             </Button>
           </If>
           <Text class="text-[11px] font-mono text-muted-foreground shrink-0">
-            {ownFieldCount() > 0 ? `${ownFieldCount()} 个字段` : ""}
+            {ownFieldCount() > 0 ? tr(`${ownFieldCount()} 个字段`, `${ownFieldCount()} fields`) : ""}
           </Text>
         </View>
 
@@ -1829,7 +1840,7 @@ export function VisualSchemaEditor(props: {
             onPress={() => addFieldAt([])}
             class="h-7 px-2.5 rounded-md bg-primary/12 hover:bg-primary/20 border border-primary/35 items-center justify-center shrink-0"
           >
-            <Text class="text-xs font-semibold text-primary">+ 添加字段</Text>
+            <Text class="text-xs font-semibold text-primary">{tr("+ 添加字段", "+ Add Field")}</Text>
           </Button>
         </If>
       </View>
@@ -1837,10 +1848,10 @@ export function VisualSchemaEditor(props: {
       {/* Column Headers */}
       <If when={showFieldTable()}>
         <View class="flex-row items-center px-3 py-1.5 bg-muted/25 border-b border-border/70 gap-2">
-          <Text class="w-44 text-[11px] font-semibold text-muted-foreground shrink-0">字段名</Text>
-          <Text class="w-60 text-[11px] font-semibold text-muted-foreground shrink-0">类型 / 引用</Text>
-          <Text class="w-10 text-[11px] font-semibold text-muted-foreground shrink-0">必填</Text>
-          <Text class="flex-1 min-w-0 text-[11px] font-semibold text-muted-foreground">说明</Text>
+          <Text class="w-44 text-[11px] font-semibold text-muted-foreground shrink-0">{tr("字段名", "Field")}</Text>
+          <Text class="w-60 text-[11px] font-semibold text-muted-foreground shrink-0">{tr("类型 / 引用", "Type / Ref")}</Text>
+          <Text class="w-10 text-[11px] font-semibold text-muted-foreground shrink-0">{tr("必填", "Req")}</Text>
+          <Text class="flex-1 min-w-0 text-[11px] font-semibold text-muted-foreground">{tr("说明", "Description")}</Text>
           <View class="w-12 shrink-0" />
         </View>
       </If>
@@ -1851,7 +1862,10 @@ export function VisualSchemaEditor(props: {
           else={
             <View class="p-4 gap-3">
               <Text class="text-xs text-muted-foreground">
-                当前模型类型为 {rootDisplayLabel()}，可通过上方「根节点类型」调整结构或嵌套子类型。
+                {tr(
+                  `当前模型类型为 ${rootDisplayLabel()}，可通过上方「根节点类型」调整结构或嵌套子类型。`,
+                  `Current root type is ${rootDisplayLabel()}. Use "Root Type" above to change its structure or nested subtypes.`,
+                )}
               </Text>
               <If
                 when={
@@ -1861,14 +1875,16 @@ export function VisualSchemaEditor(props: {
                 }
               >
                 <View class="gap-1">
-                  <Text class="text-xs font-medium text-foreground">允许枚举值（英文逗号分隔，可选）</Text>
+                  <Text class="text-xs font-medium text-foreground">
+                    {tr("允许枚举值（英文逗号分隔，可选）", "Allowed Enum Values (comma-separated, optional)")}
+                  </Text>
                   <Input
                     value={
                       Array.isArray(parsedRoot().enum)
                         ? (parsedRoot().enum as unknown[]).map(String).join(", ")
                         : ""
                     }
-                    placeholder="例如：pending, paid, refunded"
+                    placeholder={tr("例如：pending, paid, refunded", "e.g. pending, paid, refunded")}
                     onChange={(e) => {
                       const vals = e.value
                         .split(",")
@@ -1891,17 +1907,25 @@ export function VisualSchemaEditor(props: {
             else={
               <View class="p-8 items-center justify-center gap-2">
                 <Text class="text-xs font-medium text-foreground">
-                  当前 {rootDisplayLabel()} 模型尚未定义任何字段
+                  {tr(
+                    `当前 ${rootDisplayLabel()} 模型尚未定义任何字段`,
+                    `No fields defined yet for this ${rootDisplayLabel()} model`,
+                  )}
                 </Text>
                 <Text class="text-[11px] text-muted-foreground">
-                  点击右上角「+ 添加字段」快速建模，支持嵌套 array、map 与 $ref 引用已有模型
+                  {tr(
+                    "点击右上角「+ 添加字段」快速建模，支持嵌套 array、map 与 $ref 引用已有模型",
+                    'Click "+ Add Field" above to start modeling with nested arrays, maps, and $ref models',
+                  )}
                 </Text>
                 <If when={canAddRootField()}>
                   <Button
                     onPress={() => addFieldAt([])}
                     class="mt-1 h-7 px-3 rounded-md bg-primary items-center justify-center"
                   >
-                    <Text class="text-xs font-semibold text-primary-foreground">+ 添加第一个字段</Text>
+                    <Text class="text-xs font-semibold text-primary-foreground">
+                      {tr("+ 添加第一个字段", "+ Add First Field")}
+                    </Text>
                   </Button>
                 </If>
               </View>
@@ -1998,12 +2022,12 @@ export function VisualSchemaEditor(props: {
                                 : "text-[10px] text-muted-foreground"
                             }
                           >
-                            {row().required ? "必填" : "可选"}
+                            {row().required ? tr("必填", "Required") : tr("可选", "Optional")}
                           </Text>
                         </View>
 
                         <Text class="flex-1 min-w-0 text-xs text-muted-foreground line-clamp-1">
-                          {[row().description, row().constraints, row().isCycle ? "↻ 递归引用" : ""]
+                          {[row().description, row().constraints, row().isCycle ? tr("↻ 递归引用", "↻ Recursive Ref") : ""]
                             .filter(Boolean)
                             .join(" · ") || "-"}
                         </Text>
@@ -2114,7 +2138,7 @@ export function VisualSchemaEditor(props: {
                       <Input
                         testID={`schema-field-desc-${row().pathId}`}
                         value={row().description}
-                        placeholder="字段说明"
+                        placeholder={tr("字段说明", "Field description")}
                         onChange={(e) => updateFieldDesc(row().path, e.value)}
                         class="flex-1 min-w-0 h-7 px-2 text-xs bg-background text-foreground border border-input rounded"
                       />

@@ -3,6 +3,7 @@
 //! so customized shortcuts never bind reserved or malformed keystrokes.
 
 import { keymap } from "nsh";
+import { tr } from "../i18n";
 
 export type ShortcutActionId =
   | "commandPalette"
@@ -196,15 +197,21 @@ const RESERVED_KEYSTROKES = new Set([
 /** Validates a keystroke string; returns an error message or `null` when valid. */
 export function validateKeystroke(stroke: string): string | null {
   const normalized = stroke.trim().toLowerCase();
-  if (!normalized) return "快捷键不能为空";
+  if (!normalized) return tr("快捷键不能为空", "Shortcut cannot be empty");
   if (RESERVED_KEYSTROKES.has(normalized)) {
-    return `系统保留快捷键不可占用 (${stroke})`;
+    return tr(
+      `系统保留快捷键不可占用 (${stroke})`,
+      `System-reserved shortcut cannot be overridden (${stroke})`,
+    );
   }
   try {
     keymap.label(normalized);
     return null;
   } catch {
-    return `无效的快捷键格式: ${stroke}（示例: mod+k, mod+shift+d）`;
+    return tr(
+      `无效的快捷键格式: ${stroke}（示例: mod+k, mod+shift+d）`,
+      `Invalid shortcut format: ${stroke} (e.g. mod+k, mod+shift+d)`,
+    );
   }
 }
 

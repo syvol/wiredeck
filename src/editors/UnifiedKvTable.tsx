@@ -7,6 +7,7 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Input } from "nsh/base";
 import type { KvParam } from "wiredeck-native";
+import { tr } from "../i18n";
 import type { InheritedKvRow } from "../state/store";
 import { AppSelect } from "./AppSelect";
 
@@ -120,7 +121,7 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
     bulkMode.set(false);
   };
 
-  const addButtonLabel = () => props.addLabel ?? "+ 添加参数";
+  const addButtonLabel = () => props.addLabel ?? tr("+ 添加参数", "+ Add Param");
 
   return (
     <View class="flex-1 flex-col bg-card border border-border rounded-md overflow-hidden">
@@ -130,17 +131,25 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
           <Text class="text-[11px] font-semibold text-muted-foreground">✓</Text>
         </View>
         <View class="flex-1 min-w-28">
-          <Text class="text-[11px] font-semibold text-muted-foreground">参数名 (Key)</Text>
+          <Text class="text-[11px] font-semibold text-muted-foreground">
+            {tr("参数名 (Key)", "Key")}
+          </Text>
         </View>
         <View class="flex-1 min-w-36">
-          <Text class="text-[11px] font-semibold text-muted-foreground">调试值 (Value)</Text>
+          <Text class="text-[11px] font-semibold text-muted-foreground">
+            {tr("调试值 (Value)", "Value")}
+          </Text>
         </View>
         <If when={props.showDocMeta() && !bulkMode()}>
           <View class="w-28 shrink-0">
-            <Text class="text-[11px] font-semibold text-muted-foreground">类型 / 必填</Text>
+            <Text class="text-[11px] font-semibold text-muted-foreground">
+              {tr("类型 / 必填", "Type / Req")}
+            </Text>
           </View>
           <View class="flex-1 min-w-32">
-            <Text class="text-[11px] font-semibold text-muted-foreground">文档说明与枚举</Text>
+            <Text class="text-[11px] font-semibold text-muted-foreground">
+              {tr("文档说明与枚举", "Description & Enum")}
+            </Text>
           </View>
         </If>
         <View class="flex-row items-center gap-1 shrink-0">
@@ -161,7 +170,10 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                     : "text-[10px] text-muted-foreground"
                 }
               >
-                继承 ({(props.inheritedRows?.() ?? []).length})
+                {tr(
+                  `继承 (${(props.inheritedRows?.() ?? []).length})`,
+                  `Inherited (${(props.inheritedRows?.() ?? []).length})`,
+                )}
               </Text>
             </Button>
           </If>
@@ -181,7 +193,7 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                   : "text-[10px] text-secondary-foreground"
               }
             >
-              {bulkMode() ? "应用表格" : "批量编辑"}
+              {bulkMode() ? tr("应用表格", "Apply") : tr("批量编辑", "Bulk Edit")}
             </Text>
           </Button>
           <Button
@@ -201,26 +213,34 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
             <Input
               multiline={true}
               value={bulkText()}
-              placeholder={"每行一组 key: value（以 # 开头表示禁用该行）\n例如：\nX-Trace-Id: {{$uuid}}\nchannel: web"}
+              placeholder={tr(
+                "每行一组 key: value（以 # 开头表示禁用该行）\n例如：\nX-Trace-Id: {{$uuid}}\nchannel: web",
+                "One key: value pair per line (prefix with # to disable)\nExample:\nX-Trace-Id: {{$uuid}}\nchannel: web",
+              )}
               onChange={(e) => bulkText.set(e.value)}
               class="flex-1 p-2 text-xs font-mono bg-background text-foreground border border-input rounded"
             />
             <View class="flex-row items-center justify-between gap-2">
               <Text class="text-[10px] text-muted-foreground">
-                支持 `key: value` 或 `key=value`，以 `#` 开头保留为禁用项
+                {tr(
+                  "支持 `key: value` 或 `key=value`，以 `#` 开头保留为禁用项",
+                  "Supports `key: value` or `key=value`; lines starting with `#` stay disabled",
+                )}
               </Text>
               <View class="flex-row items-center gap-1.5 shrink-0">
                 <Button
                   onPress={() => bulkMode.set(false)}
                   class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border"
                 >
-                  <Text class="text-[11px] text-secondary-foreground">取消</Text>
+                  <Text class="text-[11px] text-secondary-foreground">{tr("取消", "Cancel")}</Text>
                 </Button>
                 <Button
                   onPress={applyBulkEditor}
                   class="px-3 py-1 rounded bg-primary"
                 >
-                  <Text class="text-[11px] font-semibold text-primary-foreground">应用到表格</Text>
+                  <Text class="text-[11px] font-semibold text-primary-foreground">
+                    {tr("应用到表格", "Apply to Table")}
+                  </Text>
                 </Button>
               </View>
             </View>
@@ -271,7 +291,9 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                     <View class="flex-row items-center gap-1 shrink-0">
                       <If when={item().overridden}>
                         <View class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30">
-                          <Text class="text-[10px] text-amber-600 dark:text-amber-400">已覆盖</Text>
+                          <Text class="text-[10px] text-amber-600 dark:text-amber-400">
+                            {tr("已覆盖", "Overridden")}
+                          </Text>
                         </View>
                       </If>
                       <Button
@@ -299,7 +321,7 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
             else={
               <View class="px-3 py-6 items-center justify-center gap-2.5">
                 <Text class="text-xs text-muted-foreground">
-                  {props.emptyLabel ?? "暂无参数"}
+                  {props.emptyLabel ?? tr("暂无参数", "No parameters")}
                 </Text>
                 <Button
                   testID={props.testIDPrefix ? `${props.testIDPrefix}-empty-add-btn` : undefined}
@@ -374,7 +396,7 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                               trigger={
                                 <View class="h-7 px-2 flex-row items-center justify-between bg-background border border-primary/50 hover:bg-accent/50 rounded">
                                   <Text class="text-xs font-mono text-foreground line-clamp-1">
-                                    {row().value || row().enumValues?.[0] || "选择枚举"}
+                                    {row().value || row().enumValues?.[0] || tr("选择枚举", "Select enum")}
                                   </Text>
                                   <Text class="text-xs text-muted-foreground shrink-0">▾</Text>
                                 </View>
@@ -391,7 +413,7 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                             class="h-7 px-1.5 rounded bg-muted hover:bg-accent border border-border items-center justify-center shrink-0"
                           >
                             <Text class="text-[10px] text-muted-foreground">
-                              {useCustomVal() ? "枚举" : "自定义"}
+                              {useCustomVal() ? tr("枚举", "Enum") : tr("自定义", "Custom")}
                             </Text>
                           </Button>
                         </If>
@@ -438,7 +460,7 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                                   : "text-[10px] text-muted-foreground"
                               }
                             >
-                              {row().required ? "*必填" : "选填"}
+                              {row().required ? tr("*必填", "*Req") : tr("选填", "Opt")}
                             </Text>
                           </Button>
                         </View>
@@ -446,7 +468,7 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                         <View class="flex-1 min-w-32">
                           <Input
                             value={row().description ?? ""}
-                            placeholder="字段说明 / 业务约束"
+                            placeholder={tr("字段说明 / 业务约束", "Description / constraints")}
                             onChange={(e) => updateRow(idx(), { description: e.value }, true)}
                             class="h-7 px-2 text-xs text-muted-foreground bg-background/70 border border-border/70 rounded"
                           />
@@ -473,7 +495,7 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                   class="h-7 px-2.5 rounded border border-dashed border-border hover:border-primary/50 hover:bg-accent/40 flex-row items-center justify-center"
                 >
                   <Text class="text-[11px] font-medium text-muted-foreground">
-                    + 添加一行自定义参数
+                    {tr("+ 添加一行自定义参数", "+ Add Custom Parameter")}
                   </Text>
                 </Button>
               </View>
@@ -484,7 +506,10 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
         <If when={props.showDocMeta()}>
           <View class="flex-row items-center justify-end px-2.5 py-1 bg-muted/30 border-t border-border">
             <Text class="text-[10px] text-muted-foreground">
-              修改 Value 仅存本地草稿 · 修改类型/说明将标记为文档 Spec 变更
+              {tr(
+                "修改 Value 仅存本地草稿 · 修改类型/说明将标记为文档 Spec 变更",
+                "Editing Value updates local draft only · Editing Type/Description marks a Spec change",
+              )}
             </Text>
           </View>
         </If>

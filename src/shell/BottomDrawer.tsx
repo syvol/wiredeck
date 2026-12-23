@@ -5,6 +5,7 @@
 
 import { effect, Scroll, Text, View } from "nsh";
 import { Button, Tab, Tabs, Terminal, type TerminalRef } from "nsh/base";
+import { tr } from "../i18n";
 import {
   activeStreamCount,
   activeTab,
@@ -48,17 +49,23 @@ export function BottomDrawer() {
             class="flex-row items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-accent"
           >
             <Text class="text-[11px] font-medium text-foreground">
-              {bottomDrawerOpen() ? "▾" : "▸"} 控制台 & MCP 终端
+              {bottomDrawerOpen() ? "▾" : "▸"} {tr("控制台 & MCP 终端", "Console & MCP Terminal")}
             </Text>
           </Button>
           <Text class="text-[11px] font-mono text-muted-foreground">
-            活跃长连接: {activeStreamCount()}
+            {tr(`活跃长连接: ${activeStreamCount()}`, `Active Streams: ${activeStreamCount()}`)}
           </Text>
         </View>
         <Text class="text-[10px] font-mono text-muted-foreground">
           {activeWorkbenchTab() && !activeTab()
-            ? "⌘K 命令 · ⌘S 保存模型 · ⌘W 关闭标签页 · ⌘J 抽屉"
-            : "⌘K 命令 · ⌘1-4 切视图 · ⌘↩ 执行 · ⌘S 保存用例 · ⌘⇧S 同步文档 · ⌘J 抽屉"}
+            ? tr(
+                "⌘K 命令 · ⌘S 保存模型 · ⌘W 关闭标签页 · ⌘J 抽屉",
+                "⌘K Commands · ⌘S Save · ⌘W Close Tab · ⌘J Drawer",
+              )
+            : tr(
+                "⌘K 命令 · ⌘1-4 切视图 · ⌘↩ 执行 · ⌘S 保存用例 · ⌘⇧S 同步文档 · ⌘J 抽屉",
+                "⌘K Commands · ⌘1-4 Views · ⌘↩ Send · ⌘S Save Case · ⌘⇧S Sync Spec · ⌘J Drawer",
+              )}
         </Text>
       </View>
 
@@ -73,7 +80,7 @@ export function BottomDrawer() {
                 class="px-2.5 py-0.5 rounded text-xs selected:bg-primary/15"
               >
                 <Text class="text-[11px] font-medium text-foreground">
-                  运行日志 ({consoleLogs().length})
+                  {tr(`运行日志 (${consoleLogs().length})`, `Console Logs (${consoleLogs().length})`)}
                 </Text>
               </Tab>
               <Tab
@@ -82,7 +89,10 @@ export function BottomDrawer() {
                 class="px-2.5 py-0.5 rounded text-xs selected:bg-primary/15"
               >
                 <Text class="text-[11px] font-medium text-foreground">
-                  MCP Stderr 终端 ({terminalLines().length})
+                  {tr(
+                    `MCP Stderr 终端 (${terminalLines().length})`,
+                    `MCP Stderr Terminal (${terminalLines().length})`,
+                  )}
                 </Text>
               </Tab>
               <Tab
@@ -91,7 +101,7 @@ export function BottomDrawer() {
                 class="px-2.5 py-0.5 rounded text-xs selected:bg-primary/15"
               >
                 <Text class="text-[11px] font-medium text-foreground">
-                  活跃会话 ({activeStreamCount()})
+                  {tr(`活跃会话 (${activeStreamCount()})`, `Active Sessions (${activeStreamCount()})`)}
                 </Text>
               </Tab>
             </Tabs>
@@ -107,7 +117,7 @@ export function BottomDrawer() {
               }}
               class="px-2 py-0.5 rounded bg-secondary border border-border"
             >
-              <Text class="text-[10px] text-muted-foreground">清屏</Text>
+              <Text class="text-[10px] text-muted-foreground">{tr("清屏", "Clear")}</Text>
             </Button>
           </View>
 
@@ -159,7 +169,7 @@ export function BottomDrawer() {
                         onPress={() => stopStream(tab().id)}
                         class="px-2 py-0.5 rounded bg-destructive/15 border border-destructive/40"
                       >
-                        <Text class="text-[10px] text-destructive">断开</Text>
+                        <Text class="text-[10px] text-destructive">{tr("断开", "Disconnect")}</Text>
                       </Button>
                     </View>
                   )}

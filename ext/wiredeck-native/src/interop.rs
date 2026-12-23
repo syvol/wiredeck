@@ -249,7 +249,7 @@ pub fn parse_curl(raw: &str) -> Result<EndpointDoc, String> {
         status: EndpointStatus::Developing,
         method,
         path: clean_url,
-        description: "由 cURL 命令解析导入".to_owned(),
+        description: crate::i18n::tr("由 cURL 命令解析导入", "Imported from cURL command").to_owned(),
         auth,
         headers,
         path_params,
@@ -311,7 +311,11 @@ pub fn normalize_import_base_folder(target_folder: &str, default_root: &str) -> 
         .split('/')
         .any(|seg| seg.is_empty() || seg == "." || seg == "..")
     {
-        return Err(format!("无效的导入目标目录: `{target_folder}`"));
+        return Err(if crate::i18n::is_english() {
+            format!("Invalid import target folder: `{target_folder}`")
+        } else {
+            format!("无效的导入目标目录: `{target_folder}`")
+        });
     }
     if default_root == "mcp" && clean == "collections" {
         return Ok("mcp".to_owned());
@@ -432,7 +436,11 @@ pub fn import_mcp_servers_to_folder(
             name: name.clone(),
             status: EndpointStatus::Released,
             tags: vec!["MCP".to_owned(), "Imported".to_owned()],
-            description: format!("从 `mcpServers` 配置导入的 MCP Server (`{name}`)"),
+            description: if crate::i18n::is_english() {
+                format!("MCP Server (`{name}`) imported from `mcpServers` config")
+            } else {
+                format!("从 `mcpServers` 配置导入的 MCP Server (`{name}`)")
+            },
             mcp_transport_type: transport_type,
             mcp_command: command,
             mcp_args: args,
@@ -989,7 +997,13 @@ pub fn generate_code(
     // editor's list of form rows or its attachment wrapper as JSON.
     let data = match body::encode(endpoint, &vars, &mut headers) {
         Ok(bytes) => bytes,
-        Err(err) => return format!("无法生成调用代码 · {err}"),
+        Err(err) => {
+            return if crate::i18n::is_english() {
+                format!("Failed to generate code · {err}")
+            } else {
+                format!("无法生成调用代码 · {err}")
+            };
+        }
     };
     let binary = matches!(
         endpoint.body_type.as_str(),
@@ -1126,11 +1140,18 @@ fn display_example(ep: &EndpointDoc) -> Option<String> {
 
 /// Exports the full multi-protocol project specification as a clean Markdown document.
 pub fn export_markdown_doc(project: &ProjectData) -> String {
+    let en = crate::i18n::is_english();
+    let yes = if en { "Yes" } else { "是" };
+    let no = if en { "No" } else { "否" };
     let mut md = format!("# {}\n\n", project.name);
     if !project.description.is_empty() {
         md.push_str(&format!("{}\n\n", project.description));
     }
-    md.push_str("## 环境配置 (Environments)\n\n");
+    md.push_str(if en {
+        "## Environments\n\n"
+    } else {
+        "## 环境配置 (Environments)\n\n"
+    });
     for env in &project.environments {
         md.push_str(&format!("### {} (`{}`)\n", env.name, env.id));
         for (svc, url) in &env.services {
@@ -1139,7 +1160,11 @@ pub fn export_markdown_doc(project: &ProjectData) -> String {
         md.push('\n');
     }
 
-    md.push_str("## 接口文档 (Endpoints)\n\n");
+    md.push_str(if en {
+        "## Endpoints\n\n"
+    } else {
+        "## 接口文档 (Endpoints)\n\n"
+    });
     for ep in &project.endpoints {
         md.push_str(&format!(
             "### [{}] {}\n\n",
@@ -1154,26 +1179,34 @@ pub fn export_markdown_doc(project: &ProjectData) -> String {
             md.push_str(&format!("\n{}\n\n", ep.description.trim()));
         }
         if !ep.path_params.is_empty() {
-            md.push_str("#### Path 路径参数\n\n| 参数 | 类型 | 必填 | 说明 |\n| :--- | :--- | :--- | :--- |\n");
+            md.push_str(if en {
+                "#### Path Parameters\n\n| Name | Type | Required | Description |\n| :--- | :--- | :--- | :--- |\n"
+            } else {
+                "#### Path 路径参数\n\n| 参数 | 类型 | 必填 | 说明 |\n| :--- | :--- | :--- | :--- |\n"
+            });
             for p in &ep.path_params {
                 md.push_str(&format!(
                     "| `{}` | `{}` | {} | {} |\n",
                     p.key,
                     p.param_type,
-                    if p.required { "是" } else { "否" },
+                    if p.required { yes } else { no },
                     p.description
                 ));
             }
             md.push('\n');
         }
         if !ep.query.is_empty() {
-            md.push_str("#### Query / Prompt 参数\n\n| 参数 | 类型 | 必填 | 说明 |\n| :--- | :--- | :--- | :--- |\n");
+            md.push_str(if en {
+                "#### Query / Prompt Parameters\n\n| Name | Type | Required | Description |\n| :--- | :--- | :--- | :--- |\n"
+            } else {
+                "#### Query / Prompt 参数\n\n| 参数 | 类型 | 必填 | 说明 |\n| :--- | :--- | :--- | :--- |\n"
+            });
             for q in &ep.query {
                 md.push_str(&format!(
                     "| `{}` | `{}` | {} | {} |\n",
                     q.key,
                     q.param_type,
-                    if q.required { "是" } else { "否" },
+                    if q.required { yes } else { no },
                     q.description
                 ));
             }
@@ -1185,12 +1218,19 @@ pub fn export_markdown_doc(project: &ProjectData) -> String {
                 "text" => "text",
                 _ => "json",
             };
-            md.push_str(&format!("#### 请求示例\n\n```{language}\n"));
+            md.push_str(&format!(
+                "#### {}\n\n```{language}\n",
+                if en { "Request Example" } else { "请求示例" }
+            ));
             md.push_str(&example);
             md.push_str("\n```\n\n");
         }
         if ep.kind == ProtocolKind::Mcp && !ep.mcp_tools_snapshot.is_empty() {
-            md.push_str("#### MCP Tools 快照\n\n");
+            md.push_str(if en {
+                "#### MCP Tools Snapshot\n\n"
+            } else {
+                "#### MCP Tools 快照\n\n"
+            });
             for t in &ep.mcp_tools_snapshot {
                 md.push_str(&format!("- **`{}`**: {}\n", t.name, t.description));
             }
@@ -2729,14 +2769,22 @@ pub fn export_html_doc(project: &ProjectData) -> String {
             ));
         }
 
+        let en = crate::i18n::is_english();
+        let yes = if en { "Yes" } else { "是" };
+        let no = if en { "No" } else { "否" };
+
         if !ep.path_params.is_empty() || !ep.query.is_empty() || !ep.headers.is_empty() {
-            card.push_str("<h3>请求参数与 Headers</h3><table><thead><tr><th>位置</th><th>参数名</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>");
+            card.push_str(if en {
+                "<h3>Request Parameters & Headers</h3><table><thead><tr><th>Location</th><th>Name</th><th>Type</th><th>Required</th><th>Description</th></tr></thead><tbody>"
+            } else {
+                "<h3>请求参数与 Headers</h3><table><thead><tr><th>位置</th><th>参数名</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>"
+            });
             for p in &ep.path_params {
                 card.push_str(&format!(
                     "<tr><td>Path</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",
                     escape_html(&p.key),
                     escape_html(&p.param_type),
-                    if p.required { "是" } else { "否" },
+                    if p.required { yes } else { no },
                     escape_html(&p.description)
                 ));
             }
@@ -2745,7 +2793,7 @@ pub fn export_html_doc(project: &ProjectData) -> String {
                     "<tr><td>Query</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",
                     escape_html(&q.key),
                     escape_html(&q.param_type),
-                    if q.required { "是" } else { "否" },
+                    if q.required { yes } else { no },
                     escape_html(&q.description)
                 ));
             }
@@ -2754,7 +2802,7 @@ pub fn export_html_doc(project: &ProjectData) -> String {
                     "<tr><td>Header</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",
                     escape_html(&h.key),
                     escape_html(&h.param_type),
-                    if h.required { "是" } else { "否" },
+                    if h.required { yes } else { no },
                     escape_html(&h.description)
                 ));
             }
@@ -2763,15 +2811,26 @@ pub fn export_html_doc(project: &ProjectData) -> String {
 
         if let Some(example) = display_example(ep) {
             card.push_str(&format!(
-                "<h3>请求示例</h3><pre><code>{}</code></pre>",
+                "<h3>{}</h3><pre><code>{}</code></pre>",
+                if en { "Request Example" } else { "请求示例" },
                 escape_html(&example)
             ));
         }
 
         if ep.kind == ProtocolKind::Ws && !ep.ws_events.is_empty() {
-            card.push_str("<h3>WebSocket 收发事件字典</h3><table><thead><tr><th>方向</th><th>事件名</th><th>匹配规则</th><th>示例载荷</th></tr></thead><tbody>");
+            card.push_str(if en {
+                "<h3>WebSocket Events Catalog</h3><table><thead><tr><th>Direction</th><th>Event</th><th>Match Rule</th><th>Example Payload</th></tr></thead><tbody>"
+            } else {
+                "<h3>WebSocket 收发事件字典</h3><table><thead><tr><th>方向</th><th>事件名</th><th>匹配规则</th><th>示例载荷</th></tr></thead><tbody>"
+            });
             for ev in &ep.ws_events {
-                let dir_label = if ev.direction == "receive" { "接收" } else { "发送" };
+                let dir_label = if ev.direction == "receive" {
+                    if en { "Receive" } else { "接收" }
+                } else if en {
+                    "Send"
+                } else {
+                    "发送"
+                };
                 let match_cell = if ev.match_expr.is_empty() {
                     "-".to_owned()
                 } else {
@@ -2787,7 +2846,11 @@ pub fn export_html_doc(project: &ProjectData) -> String {
         }
 
         if ep.kind == ProtocolKind::Mcp && !ep.mcp_tools_snapshot.is_empty() {
-            card.push_str("<h3>MCP Tools 离线文档快照</h3><table><thead><tr><th>工具名</th><th>说明</th><th>Input Schema</th></tr></thead><tbody>");
+            card.push_str(if en {
+                "<h3>MCP Tools Offline Snapshot</h3><table><thead><tr><th>Tool</th><th>Description</th><th>Input Schema</th></tr></thead><tbody>"
+            } else {
+                "<h3>MCP Tools 离线文档快照</h3><table><thead><tr><th>工具名</th><th>说明</th><th>Input Schema</th></tr></thead><tbody>"
+            });
             for t in &ep.mcp_tools_snapshot {
                 card.push_str(&format!(
                     "<tr><td><code>{}</code></td><td>{}</td><td><code>{}</code></td></tr>",
@@ -2809,7 +2872,9 @@ pub fn export_html_doc(project: &ProjectData) -> String {
             };
             let snippet = generate_code(ep, project, active_env, lang);
             card.push_str(&format!(
-                r#"<div class="code-row"><h3>快捷调用 ({lang})</h3><button class="copy-btn" onclick="copyCode(this)">复制</button></div><pre class="snippet"><code>{}</code></pre>"#,
+                r#"<div class="code-row"><h3>{} ({lang})</h3><button class="copy-btn" onclick="copyCode(this)">{}</button></div><pre class="snippet"><code>{}</code></pre>"#,
+                if en { "Quick Call" } else { "快捷调用" },
+                if en { "Copy" } else { "复制" },
                 escape_html(&snippet)
             ));
         }
@@ -2843,13 +2908,31 @@ pub fn export_html_doc(project: &ProjectData) -> String {
         ));
     }
 
+    let en = crate::i18n::is_english();
+    let html_lang = if en { "en-US" } else { "zh-CN" };
+    let doc_suffix = if en { "Wiredeck API Docs" } else { "Wiredeck API 文档" };
+    let search_ph = if en {
+        "Search endpoints, paths, protocols..."
+    } else {
+        "搜索接口名称、路径、协议..."
+    };
+    let env_heading = if en {
+        "Environments & Service URLs"
+    } else {
+        "多环境与服务地址 (Environments)"
+    };
+    let env_col = if en { "Environment" } else { "环境" };
+    let svc_col = if en { "Services" } else { "多前置服务 (Services)" };
+    let copied_label = if en { "Copied" } else { "已复制" };
+    let copy_label = if en { "Copy" } else { "复制" };
+
     format!(
         r#"<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>{title} — Wiredeck API 文档</title>
+<title>{title} — {doc_suffix}</title>
 <style>
 :root {{ --bg:#0f172a; --card:#1e293b; --fg:#f1f5f9; --muted:#94a3b8; --border:#334155; --accent:#38bdf8; }}
 @media (prefers-color-scheme: light) {{ :root {{ --bg:#f8fafc; --card:#ffffff; --fg:#0f172a; --muted:#475569; --border:#e2e8f0; --accent:#2563eb; }} }}
@@ -2888,13 +2971,13 @@ code {{ font-family:ui-monospace,SFMono-Regular,monospace; }}
 <aside>
   <h1>{title}</h1>
   <div class="desc">{desc}</div>
-  <input id="q" class="search" placeholder="搜索接口名称、路径、协议..." oninput="filterNav(this.value)"/>
+  <input id="q" class="search" placeholder="{search_ph}" oninput="filterNav(this.value)"/>
   <nav id="nav">{sidebar_items}</nav>
 </aside>
 <main>
   <section class="card">
-    <h2>多环境与服务地址 (Environments)</h2>
-    <table><thead><tr><th>环境</th><th>多前置服务 (Services)</th></tr></thead><tbody>{env_rows}</tbody></table>
+    <h2>{env_heading}</h2>
+    <table><thead><tr><th>{env_col}</th><th>{svc_col}</th></tr></thead><tbody>{env_rows}</tbody></table>
   </section>
   {sections_html}
   {schema_cards}
@@ -2911,7 +2994,7 @@ function copyCode(btn){{
   var pre=btn.parentElement.nextElementSibling;
   if(!pre)return;
   navigator.clipboard&&navigator.clipboard.writeText(pre.innerText).then(function(){{
-    btn.textContent='已复制';setTimeout(function(){{btn.textContent='复制';}},1500);
+    btn.textContent='{copied_label}';setTimeout(function(){{btn.textContent='{copy_label}';}},1500);
   }});
 }}
 </script>
@@ -2984,7 +3067,11 @@ fn validate_commit_rel_path(rel: &str) -> Result<String, String> {
         || clean.contains("..")
         || clean.contains('\0')
     {
-        return Err(format!("非法文件路径: {rel}"));
+        return Err(if crate::i18n::is_english() {
+            format!("Invalid file path: {rel}")
+        } else {
+            format!("非法文件路径: {rel}")
+        });
     }
     let allowed = clean == "project.yaml"
         || clean.starts_with("collections/")
@@ -2992,7 +3079,11 @@ fn validate_commit_rel_path(rel: &str) -> Result<String, String> {
         || clean.starts_with("mcp/")
         || clean.starts_with("environments/");
     if !allowed {
-        return Err(format!("不允许写入路径: {rel}"));
+        return Err(if crate::i18n::is_english() {
+            format!("Writing to path is not allowed: {rel}")
+        } else {
+            format!("不允许写入路径: {rel}")
+        });
     }
     Ok(clean)
 }
@@ -3006,7 +3097,11 @@ pub fn preview_import(
     target_folder: &str,
 ) -> Result<ImportPreviewReport, String> {
     if !root.exists() {
-        return Err(format!("项目目录不存在: {}", root.display()));
+        return Err(if crate::i18n::is_english() {
+            format!("Project directory does not exist: {}", root.display())
+        } else {
+            format!("项目目录不存在: {}", root.display())
+        });
     }
     let stage_root = std::env::temp_dir().join(format!(
         "wiredeck_import_stage_{}",
@@ -3038,7 +3133,13 @@ pub fn preview_import(
             import_postman_or_apifox_to_folder(&stage_root, raw_payload, &normalized_folder)?
         }
         "mcp" => import_mcp_servers_to_folder(&stage_root, raw_payload, &normalized_folder)?,
-        other => return Err(format!("不支持的导入格式: {other}")),
+        other => {
+            return Err(if crate::i18n::is_english() {
+                format!("Unsupported import format: {other}")
+            } else {
+                format!("不支持的导入格式: {other}")
+            });
+        }
     };
 
     // Also include any newly created or modified `_folder.yaml` / `project.yaml` touched during staging.
@@ -3151,7 +3252,11 @@ pub fn preview_import(
             } else if rel_path == "project.yaml" {
                 (
                     "project",
-                    "project.yaml (全局变量/配置)".to_owned(),
+                    crate::i18n::tr(
+                        "project.yaml (全局变量/配置)",
+                        "project.yaml (Globals / Settings)",
+                    )
+                    .to_owned(),
                     "PROJ".to_owned(),
                     rel_path.clone(),
                     0,
@@ -3244,7 +3349,11 @@ pub fn preview_import(
 pub fn commit_import_preview(req: ImportCommitRequest) -> Result<Vec<String>, String> {
     let root = workspace::expand_tilde(&req.root_path);
     if !root.exists() {
-        return Err(format!("项目目录不存在: {}", root.display()));
+        return Err(if crate::i18n::is_english() {
+            format!("Project directory does not exist: {}", root.display())
+        } else {
+            format!("项目目录不存在: {}", root.display())
+        });
     }
     let root_canon = root.canonicalize().unwrap_or_else(|_| root.clone());
 

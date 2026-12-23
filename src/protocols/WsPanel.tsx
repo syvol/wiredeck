@@ -8,6 +8,7 @@ import { Button, Input } from "nsh/base";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
+import { tr } from "../i18n";
 import { FrameTimeline } from "../inspectors/FrameTimeline";
 import {
   activeEnvironment,
@@ -63,8 +64,14 @@ export function WsPanel(props: WsPanelProps) {
         title: resolved.fallback ? `${explicitSvc} → ${resolved.key}` : resolved.key,
         subtitle: resolved.fallback
           ? resolved.url
-            ? `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`
-            : `当前环境未定义 ${explicitSvc}`
+            ? tr(
+                `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`,
+                `${explicitSvc} is not defined in this environment; falling back to ${resolved.url}`,
+              )
+            : tr(
+                `当前环境未定义 ${explicitSvc}`,
+                `${explicitSvc} is not defined in this environment`,
+              )
           : resolved.url,
       });
     }
@@ -106,7 +113,7 @@ export function WsPanel(props: WsPanelProps) {
         </If>
         <Input
           value={props.tab().endpoint.path ?? ""}
-          placeholder="/ws/v1/orders 或 wss://..."
+          placeholder={tr("/ws/v1/orders 或 wss://...", "/ws/v1/orders or wss://...")}
           onChange={(e) => updateTabDraft(props.tab().id, (ep) => ({ ...ep, path: e.value }))}
           class="flex-1 h-8 px-2.5 text-xs font-mono bg-card text-foreground border border-border rounded"
         />
@@ -114,7 +121,7 @@ export function WsPanel(props: WsPanelProps) {
           onPress={() => showHandshake.update((v) => !v)}
           class="h-8 px-2.5 rounded bg-secondary border border-border items-center justify-center"
         >
-          <Text class="text-xs text-secondary-foreground">握手 & 心跳</Text>
+          <Text class="text-xs text-secondary-foreground">{tr("握手 & 心跳", "Handshake & Heartbeat")}</Text>
         </Button>
         <Button
           testID="ws-connect-btn"
@@ -132,7 +139,7 @@ export function WsPanel(props: WsPanelProps) {
           }
         >
           <Text class="text-xs font-semibold text-primary-foreground">
-            {isConnected() ? "断开连接" : "连接 WS ⌘↩"}
+            {isConnected() ? tr("断开连接", "Disconnect") : tr("连接 WS ⌘↩", "Connect WS ⌘↩")}
           </Text>
         </Button>
       </View>
@@ -142,14 +149,14 @@ export function WsPanel(props: WsPanelProps) {
           → {props.tab().resolvedUrl}
         </Text>
         <Text class="text-[11px] font-mono text-foreground shrink-0">
-          状态: {st()?.status ?? "idle"} {st()?.error ? `· ${st()?.error}` : ""}
+          {tr("状态:", "Status:")} {st()?.status ?? "idle"} {st()?.error ? `· ${st()?.error}` : ""}
         </Text>
       </View>
 
       <If when={showHandshake()}>
         <View class="h-44 flex-col gap-1.5">
           <View class="flex-row items-center gap-2">
-            <Text class="text-xs text-muted-foreground">心跳间隔 (ms):</Text>
+            <Text class="text-xs text-muted-foreground">{tr("心跳间隔 (ms):", "Heartbeat (ms):")}</Text>
             <Input
               value={String(props.tab().endpoint.wsHeartbeatMs ?? 0)}
               onChange={(e) =>
@@ -160,10 +167,10 @@ export function WsPanel(props: WsPanelProps) {
               }
               class="w-24 h-7 px-2 text-xs font-mono bg-card text-foreground border border-border rounded"
             />
-            <Text class="text-xs text-muted-foreground">心跳包:</Text>
+            <Text class="text-xs text-muted-foreground">{tr("心跳包:", "Heartbeat Payload:")}</Text>
             <Input
               value={props.tab().endpoint.wsHeartbeatPayload ?? ""}
-              placeholder='留空发送协议 Ping，或填 {"op":"ping"}'
+              placeholder={tr('留空发送协议 Ping，或填 {"op":"ping"}', 'Leave empty for Ping frame, or enter {"op":"ping"}')}
               onChange={(e) =>
                 updateTabDraft(props.tab().id, (ep) => ({
                   ...ep,
@@ -176,8 +183,8 @@ export function WsPanel(props: WsPanelProps) {
           <UnifiedKvTable
             rows={() => props.tab().endpoint.headers ?? []}
             showDocMeta={props.showDocMeta}
-            emptyLabel="无自定义握手头"
-            addLabel="+ 添加握手 Header"
+            emptyLabel={tr("无自定义握手头", "No custom handshake headers")}
+            addLabel={tr("+ 添加握手 Header", "+ Add Handshake Header")}
             onChange={(rows, isSpec) =>
               updateTabDraft(props.tab().id, (ep) => ({ ...ep, headers: rows }), isSpec)
             }
@@ -187,7 +194,7 @@ export function WsPanel(props: WsPanelProps) {
 
       {/* Send Message Presets (Driven by YAML `spec.events.send`!) */}
       <View class="flex-row items-center gap-1.5 flex-wrap">
-        <Text class="text-[11px] font-semibold text-muted-foreground">预设消息包:</Text>
+        <Text class="text-[11px] font-semibold text-muted-foreground">{tr("预设消息包:", "Message Presets:")}</Text>
         <Each of={sendPresets()} key={(e) => e.id ?? e.name ?? ""}>
           {(preset) => (
             <Button
@@ -212,7 +219,7 @@ export function WsPanel(props: WsPanelProps) {
         <SmartCodeEditor
           value={composerText}
           language={() => "json"}
-          toolbarLabel="发送消息载荷 (支持 {{var}} 模板)"
+          toolbarLabel={tr("发送消息载荷 (支持 {{var}} 模板)", "Outgoing Payload (supports {{var}} templates)")}
           onChange={(v) => composerText.set(v)}
         />
         <Button
@@ -220,14 +227,14 @@ export function WsPanel(props: WsPanelProps) {
           onPress={() => void sendStreamMessage(props.tab().id, composerText())}
           class="w-24 rounded bg-primary items-center justify-center disabled:opacity-40"
         >
-          <Text class="text-xs font-semibold text-primary-foreground">发送帧</Text>
+          <Text class="text-xs font-semibold text-primary-foreground">{tr("发送帧", "Send Frame")}</Text>
         </Button>
       </View>
 
       {/* Unified Virtualized Frame Timeline */}
       <FrameTimeline
         frames={() => st()?.frames ?? []}
-        emptyText="点击「连接 WS」建立长连接并实时观测帧流"
+        emptyText={tr("点击「连接 WS」建立长连接并实时观测帧流", 'Click "Connect WS" to establish a connection and inspect frames live')}
       />
     </View>
   );

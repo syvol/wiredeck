@@ -2127,7 +2127,7 @@ pub fn folder_doc_to_yaml_string(folder: &FolderDoc) -> Result<String, String> {
 /// Persists editable project settings into `project.yaml`.
 pub fn save_project_settings(root: &Path, doc: &ProjectSettingsDoc) -> Result<(), String> {
     if doc.name.trim().is_empty() {
-        return Err("项目名称不能为空".to_owned());
+        return Err(crate::i18n::tr("项目名称不能为空", "Project name cannot be empty").to_owned());
     }
     let yaml = project_settings_to_yaml_string(doc)?;
     let res = write_text(&root.join("project.yaml"), &yaml);
@@ -2158,20 +2158,32 @@ pub fn create_folder(
     } else {
         let valid = validate_folder_rel_path(&raw_parent, false)?;
         if !valid.starts_with("collections") {
-            return Err("只能在 `collections/` 目录下创建接口目录".to_owned());
+            return Err(crate::i18n::tr(
+                "只能在 `collections/` 目录下创建接口目录",
+                "Folders can only be created under `collections/`",
+            )
+            .to_owned());
         }
         valid
     };
 
     let raw_slug = slug.trim();
     if raw_slug.contains('/') || raw_slug.contains('\\') || raw_slug.contains("..") {
-        return Err("目录标识不能包含斜杠或路径跳转符号".to_owned());
+        return Err(crate::i18n::tr(
+            "目录标识不能包含斜杠或路径跳转符号",
+            "Folder slug cannot contain slashes or path traversal segments",
+        )
+        .to_owned());
     }
     let clean_slug = sanitize_slug(if raw_slug.is_empty() { name } else { raw_slug });
     let rel_path = format!("{parent}/{clean_slug}");
     let folder_yaml_path = root.join(&rel_path).join("_folder.yaml");
     if folder_yaml_path.exists() {
-        return Err(format!("目录 `{rel_path}` 已存在，请更换英文标识"));
+        return Err(if crate::i18n::is_english() {
+            format!("Folder `{rel_path}` already exists; please choose a different slug")
+        } else {
+            format!("目录 `{rel_path}` 已存在，请更换英文标识")
+        });
     }
 
     let display_name = if name.trim().is_empty() {
@@ -2197,7 +2209,13 @@ pub fn delete_folder(root: &Path, folder_rel_path: &str) -> Result<(), String> {
     let rel = validate_folder_rel_path(folder_rel_path, true)?;
     let target = root.join(&rel);
     if target.exists() {
-        fs::remove_dir_all(&target).map_err(|e| format!("删除目录失败: {e}"))?;
+        fs::remove_dir_all(&target).map_err(|e| {
+            if crate::i18n::is_english() {
+                format!("Failed to delete folder: {e}")
+            } else {
+                format!("删除目录失败: {e}")
+            }
+        })?;
     }
     invalidate_project_cache(root);
     Ok(())
@@ -2382,7 +2400,11 @@ pub fn save_schema(root: &Path, schema_doc: &SchemaDoc) -> Result<String, String
         fs::create_dir_all(root.join("schemas")).map_err(|e| e.to_string())?;
         let mut file = fs::File::create_new(root.join(&rel)).map_err(|e| {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
-                format!("模型文件 {rel} 已存在，请更换名称")
+                if crate::i18n::is_english() {
+                    format!("Schema file {rel} already exists; please choose another name")
+                } else {
+                    format!("模型文件 {rel} 已存在，请更换名称")
+                }
             } else {
                 e.to_string()
             }

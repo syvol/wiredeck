@@ -18,6 +18,7 @@ import {
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
+import { tr } from "../i18n";
 import { FrameTimeline } from "../inspectors/FrameTimeline";
 import {
   activeEnvironment,
@@ -102,8 +103,14 @@ export function AiSsePanel(props: AiSsePanelProps) {
         title: resolved.fallback ? `${explicitSvc} → ${resolved.key}` : resolved.key,
         subtitle: resolved.fallback
           ? resolved.url
-            ? `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`
-            : `当前环境未定义 ${explicitSvc}`
+            ? tr(
+                `当前环境未定义 ${explicitSvc}，已自动回退至 ${resolved.url}`,
+                `${explicitSvc} is not defined in this environment; falling back to ${resolved.url}`,
+              )
+            : tr(
+                `当前环境未定义 ${explicitSvc}`,
+                `${explicitSvc} is not defined in this environment`,
+              )
           : resolved.url,
       });
     }
@@ -121,11 +128,11 @@ export function AiSsePanel(props: AiSsePanelProps) {
   const openBenchmarkDiff = () => {
     diffModal.set({
       open: true,
-      title: `AI 输出回归对比 · ${props.tab().endpoint.name}`,
-      oldLabel: "文档标杆输出 (Benchmark)",
-      newLabel: "本次流式输出",
-      oldValue: props.tab().endpoint.aiBenchmarkOutput || "(文档尚未设置标杆输出)",
-      newValue: tel()?.contentText || "(尚无本次输出)",
+      title: tr(`AI 输出回归对比 · ${props.tab().endpoint.name}`, `AI Output Benchmark Diff · ${props.tab().endpoint.name}`),
+      oldLabel: tr("文档标杆输出 (Benchmark)", "Spec Benchmark Output"),
+      newLabel: tr("本次流式输出", "Current Stream Output"),
+      oldValue: props.tab().endpoint.aiBenchmarkOutput || tr("(文档尚未设置标杆输出)", "(No benchmark output defined in spec)"),
+      newValue: tel()?.contentText || tr("(尚无本次输出)", "(No output yet)"),
       language: "markdown",
     });
   };
@@ -178,7 +185,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
 
         <Input
           value={props.tab().endpoint.path ?? ""}
-          placeholder="/v1/chat/completions 或完整 LLM URL"
+          placeholder={tr("/v1/chat/completions 或完整 LLM URL", "/v1/chat/completions or full LLM URL")}
           onChange={(e) => updateTabDraft(props.tab().id, (ep) => ({ ...ep, path: e.value }))}
           class="flex-1 h-8 px-2.5 text-xs font-mono bg-card text-foreground border border-border rounded"
         />
@@ -199,7 +206,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
           }
         >
           <Text class="text-xs font-semibold text-primary-foreground">
-            {isStreaming() ? "停止生成" : "Stream ⌘↩"}
+            {isStreaming() ? tr("停止生成", "Stop") : "Stream ⌘↩"}
           </Text>
         </Button>
       </View>
@@ -209,7 +216,10 @@ export function AiSsePanel(props: AiSsePanelProps) {
           → {props.tab().resolvedUrl}
         </Text>
         <Text class="text-[10px] font-mono text-purple-600 dark:text-purple-400 shrink-0">
-          已挂载 MCP Server: {(props.tab().endpoint.aiMcpMounts ?? []).length} 个
+          {tr(
+            `已挂载 MCP Server: ${(props.tab().endpoint.aiMcpMounts ?? []).length} 个`,
+            `Mounted MCP Servers: ${(props.tab().endpoint.aiMcpMounts ?? []).length}`,
+          )}
         </Text>
       </View>
 
@@ -223,9 +233,9 @@ export function AiSsePanel(props: AiSsePanelProps) {
           <Tabs orientation="horizontal" class="flex-row items-center gap-1 border-b border-border pb-1">
             {(
               [
-                ["body", "请求体 JSON"],
-                ["vars", `Prompt 变量 (${(props.tab().endpoint.query ?? []).length})`],
-                ["mcp", `🔌 挂载 MCP (${(props.tab().endpoint.aiMcpMounts ?? []).length})`],
+                ["body", tr("请求体 JSON", "Request JSON")],
+                ["vars", tr(`Prompt 变量 (${(props.tab().endpoint.query ?? []).length})`, `Prompt Vars (${(props.tab().endpoint.query ?? []).length})`)],
+                ["mcp", tr(`🔌 挂载 MCP (${(props.tab().endpoint.aiMcpMounts ?? []).length})`, `🔌 Mount MCP (${(props.tab().endpoint.aiMcpMounts ?? []).length})`)],
                 ["headers", `Headers (${(props.tab().endpoint.headers ?? []).length})`],
               ] as const
             ).map(([id, label]) => (
@@ -251,7 +261,10 @@ export function AiSsePanel(props: AiSsePanelProps) {
             <SmartCodeEditor
               value={() => props.tab().endpoint.body ?? ""}
               language={() => "json"}
-              toolbarLabel="LLM Request Payload (发包时自动注入已挂载的 MCP Tools)"
+              toolbarLabel={tr(
+                "LLM Request Payload (发包时自动注入已挂载的 MCP Tools)",
+                "LLM Request Payload (auto-injects mounted MCP tools on send)",
+              )}
               onChange={(val) => updateTabDraft(props.tab().id, (ep) => ({ ...ep, body: val }))}
             />
           </If>
@@ -261,9 +274,9 @@ export function AiSsePanel(props: AiSsePanelProps) {
               rows={() => props.tab().endpoint.query ?? []}
               showDocMeta={props.showDocMeta}
               keyPlaceholder="user_question"
-              valuePlaceholder="替换进 body 里的 {{user_question}}"
-              emptyLabel="暂无 Prompt 模板变量"
-              addLabel="+ 添加变量"
+              valuePlaceholder={tr("替换进 body 里的 {{user_question}}", "Substitutes {{user_question}} in request body")}
+              emptyLabel={tr("暂无 Prompt 模板变量", "No prompt template variables")}
+              addLabel={tr("+ 添加变量", "+ Add Variable")}
               onChange={(rows, isSpec) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, query: rows }), isSpec)
               }
@@ -274,10 +287,13 @@ export function AiSsePanel(props: AiSsePanelProps) {
             <Scroll class="flex-1 bg-card border border-border rounded-md p-2.5">
               <View class="gap-2">
                 <Text class="text-xs font-semibold text-foreground">
-                  AI SSE × MCP 本地工具联调闭环
+                  {tr("AI SSE × MCP 本地工具联调闭环", "AI SSE × MCP Local Tool Loop")}
                 </Text>
                 <Text class="text-[11px] text-muted-foreground">
-                  勾选下方项目内 MCP Server 后，发送请求时 Rust 引擎将自动把其 `tools/list` 注入大模型 `tools` 字段；收到模型 `tool_calls` 后可一键由本地 MCP 执行并自动续写下一轮流式对话。
+                  {tr(
+                    "勾选下方项目内 MCP Server 后，发送请求时 Rust 引擎将自动把其 `tools/list` 注入大模型 `tools` 字段；收到模型 `tool_calls` 后可一键由本地 MCP 执行并自动续写下一轮流式对话。",
+                    "Select project MCP servers below to auto-inject their `tools/list` into the LLM `tools` field. When `tool_calls` arrive, execute them locally via MCP and continue streaming in one click.",
+                  )}
                 </Text>
                 <Each of={projectMcpServers()} key={(m) => m.relPath ?? ""}>
                   {(mcp) => (
@@ -299,7 +315,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
                         </Text>
                       </View>
                       <Text class="text-[10px] font-semibold text-primary">
-                        {isMcpMounted(mcp().relPath ?? "") ? "已挂载" : "点击挂载"}
+                        {isMcpMounted(mcp().relPath ?? "") ? tr("已挂载", "Mounted") : tr("点击挂载", "Mount")}
                       </Text>
                     </Button>
                   )}
@@ -312,7 +328,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
             <UnifiedKvTable
               rows={() => props.tab().endpoint.headers ?? []}
               showDocMeta={props.showDocMeta}
-              addLabel="+ 添加 Header"
+              addLabel={tr("+ 添加 Header", "+ Add Header")}
               onChange={(rows, isSpec) =>
                 updateTabDraft(props.tab().id, (ep) => ({ ...ep, headers: rows }), isSpec)
               }
@@ -345,7 +361,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
                 onPress={openBenchmarkDiff}
                 class="px-2 py-0.5 rounded bg-secondary border border-border"
               >
-                <Text class="text-[11px] text-secondary-foreground">对比标杆 Diff</Text>
+                <Text class="text-[11px] text-secondary-foreground">{tr("对比标杆 Diff", "Benchmark Diff")}</Text>
               </Button>
               <Tabs orientation="horizontal" class="flex-row gap-1">
                 <Tab
@@ -353,7 +369,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
                   onPress={() => respTab.set("rendered")}
                   class="px-2 py-0.5 rounded selected:bg-primary/15"
                 >
-                  <Text class="text-[11px] text-foreground">✨ 流式渲染</Text>
+                  <Text class="text-[11px] text-foreground">{tr("✨ 流式渲染", "✨ Rendered")}</Text>
                 </Tab>
                 <Tab
                   selected={respTab() === "raw"}
@@ -395,7 +411,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
                       class="flex-row items-center justify-between"
                     >
                       <Text class="text-xs font-semibold text-foreground">
-                        {thinkingOpen() ? "▾" : "▸"} 🧠 Thinking / 深度思考链
+                        {thinkingOpen() ? "▾" : "▸"} {tr("🧠 Thinking / 深度思考链", "🧠 Thinking / Reasoning")}
                       </Text>
                       <Text class="text-[10px] font-mono text-muted-foreground">
                         {(tel()?.reasoningText ?? "").length} chars
@@ -410,7 +426,10 @@ export function AiSsePanel(props: AiSsePanelProps) {
                   else={
                     <If when={!tel()?.reasoningText && (tel()?.toolCalls ?? []).length === 0}>
                       <Text class="text-xs text-muted-foreground">
-                        点击「Stream ⌘↩」开始流式推理 — 支持增量 Markdown、公式、代码块、Thinking 折叠及 MCP Tool Call 闭环执行。
+                        {tr(
+                          "点击「Stream ⌘↩」开始流式推理 — 支持增量 Markdown、公式、代码块、Thinking 折叠及 MCP Tool Call 闭环执行。",
+                          'Click "Stream ⌘↩" to start streaming — supports incremental Markdown, math, code blocks, collapsible Thinking, and closed-loop MCP Tool Calls.',
+                        )}
                       </Text>
                     </If>
                   }
@@ -427,7 +446,10 @@ export function AiSsePanel(props: AiSsePanelProps) {
                 <If when={(tel()?.toolCalls ?? []).length > 0}>
                   <View class="gap-2">
                     <Text class="text-xs font-semibold text-primary">
-                      🔧 模型触发 Tool Calls ({(tel()?.toolCalls ?? []).length})
+                      {tr(
+                        `🔧 模型触发 Tool Calls (${(tel()?.toolCalls ?? []).length})`,
+                        `🔧 Model Triggered Tool Calls (${(tel()?.toolCalls ?? []).length})`,
+                      )}
                     </Text>
                     <Each of={tel()?.toolCalls ?? []} key={(tc) => tc.id || tc.name || ""}>
                       {(tc) => (
@@ -449,7 +471,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
                                 class="px-2.5 py-1 rounded bg-primary"
                               >
                                 <Text class="text-[11px] font-semibold text-primary-foreground">
-                                  ⚡ 经本地 MCP 执行并续写
+                                  {tr("⚡ 经本地 MCP 执行并续写", "⚡ Run via Local MCP & Continue")}
                                 </Text>
                               </Button>
                               <Button
@@ -465,7 +487,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
                                 class="px-2.5 py-1 rounded bg-secondary border border-border"
                               >
                                 <Text class="text-[11px] text-secondary-foreground">
-                                  用模拟值续写
+                                  {tr("用模拟值续写", "Continue with Mock")}
                                 </Text>
                               </Button>
                             </View>
@@ -475,7 +497,10 @@ export function AiSsePanel(props: AiSsePanelProps) {
                           </Text>
                           <Input
                             value={mockOutputs()[tc().id ?? tc().name ?? ""] ?? ""}
-                            placeholder='可选：填入模拟 Tool 返回结果（如 {"status":"shipped"}）后点击「用模拟值续写」'
+                            placeholder={tr(
+                              '可选：填入模拟 Tool 返回结果（如 {"status":"shipped"}）后点击「用模拟值续写」',
+                              'Optional: enter mock tool output (e.g. {"status":"shipped"}) then click "Continue with Mock"',
+                            )}
                             onChange={(e) => {
                               const k = tc().id ?? tc().name ?? "";
                               mockOutputs.update((prev) => ({ ...prev, [k]: e.value }));
@@ -494,7 +519,10 @@ export function AiSsePanel(props: AiSsePanelProps) {
           <If when={respTab() === "raw"}>
             <FrameTimeline
               frames={() => st()?.frames ?? []}
-              emptyText="流式开始后在此实时查看每条 SSE 原始帧与间隔毫秒数"
+              emptyText={tr(
+                "流式开始后在此实时查看每条 SSE 原始帧与间隔毫秒数",
+                "Raw SSE frames and inter-frame intervals will stream here once started",
+              )}
             />
           </If>
         </ResizablePanel>

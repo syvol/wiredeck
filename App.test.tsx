@@ -842,6 +842,8 @@ test("guards unsaved endpoint tabs, selects environment proxy via dropdown, and 
   await app.waitUntil(() => app.shows("http-path-input"), { timeout: 3000 });
   await app.type("http-path-input", "/unsaved-check");
   await app.waitUntil(() => app.texts().join("\n").includes("unsaved-check"), { timeout: 3000 });
+  await app.waitUntil(() => app.shows("reset-draft-btn"), { timeout: 3000 });
+  expect(app.layout("reset-draft-btn")!.height).toBe(app.layout("save-case-btn")!.height);
 
   await app.press("close-active-tab-btn");
   await app.waitUntil(() => app.shows("discard-request-btn"), { timeout: 3000 });
@@ -1231,4 +1233,122 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   await app.press("folder-delete-confirm-btn");
   await app.waitUntil(() => !app.shows(tmpFolderTabId), { timeout: 4000 });
   await app.waitUntil(() => !app.shows(`id:folder-settings-btn-${tmpFolderPath}`), { timeout: 4000 });
+});
+
+test("switches entire workbench, modals, and editors cleanly between zh-CN and en-US", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+  });
+
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+
+  // 1. Switch global language to en-US via Global Settings
+  await app.press("settings-btn");
+  await app.waitUntil(() => app.shows("settings-dialog"), { timeout: 3000 });
+  await app.press("settings-nav-i18n");
+  await app.waitUntil(() => app.shows("settings-lang-en-US"), { timeout: 3000 });
+  await app.press("settings-lang-en-US");
+  await app.waitUntil(() => app.texts().includes("Global Settings"), { timeout: 3000 });
+  await app.press("settings-close-btn");
+  await app.waitUntil(() => !app.shows("settings-dialog"), { timeout: 3000 });
+
+  // 2. Verify Sidebar navigation, header, and create menu switch live to English
+  await app.waitUntil(() => app.texts().includes("Collections"), { timeout: 3000 });
+  const sidebarTexts = app.texts().join("\n");
+  expect(sidebarTexts).toContain("APIs");
+  expect(sidebarTexts).toContain("Models");
+  expect(sidebarTexts).toContain("Runner");
+  expect(sidebarTexts).toContain("History");
+  expect(sidebarTexts).toContain("Collections");
+  expect(sidebarTexts).not.toContain("接口集合");
+
+  await app.press("sidebar-create-menu-btn");
+  await app.waitUntil(() => app.texts().includes("New Endpoint"), { timeout: 3000 });
+  expect(app.texts()).toContain("New Folder");
+  expect(app.texts()).toContain("New Scratchpad");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("new-scratchpad-btn"), { timeout: 3000 });
+
+  // 3. Verify HTTP Workbench, Case Bar, 4 View Modes, and UnifiedKvTable in English
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  await app.waitUntil(() => app.shows("save-case-btn"), { timeout: 3000 });
+  const wbTexts = app.texts().join("\n");
+  expect(wbTexts).toContain("Save Case ⌘S");
+  expect(wbTexts).toContain("Sync to Spec ⌘⇧S");
+  expect(wbTexts).toContain("🔀 Blended");
+  expect(wbTexts).toContain("◫ Split");
+  expect(wbTexts).toContain("⚡ Debug");
+  expect(wbTexts).toContain("📖 Docs");
+  expect(wbTexts).toContain("Bulk Edit");
+  expect(wbTexts).toContain("Extract & Assert");
+  expect(wbTexts).toContain("Pre/Post Scripts");
+
+  // 4. Verify Project Settings Editor in English
+  await app.press("sidebar-project-settings-btn");
+  await app.waitUntil(() => app.shows("project-settings-editor"), { timeout: 3000 });
+  const projSettingsTexts = app.texts().join("\n");
+  expect(projSettingsTexts).toContain("Project Name");
+  expect(projSettingsTexts).toContain("Overview");
+  expect(projSettingsTexts).toContain("Globals");
+
+  // 5. Verify EnvManagerModal in English
+  await app.press("env-manager-btn");
+  await app.waitUntil(() => app.shows("env-manager-dialog"), { timeout: 3000 });
+  const envTexts = app.texts().join("\n");
+  expect(envTexts).toContain("Environments, Services & 4-Layer Variables");
+  expect(envTexts).toContain("Save Env YAML");
+  expect(envTexts).toContain("Set Active");
+  await app.press("env-close-btn");
+  await app.waitUntil(() => !app.shows("env-manager-dialog"), { timeout: 3000 });
+
+  // 6. Verify Import/Export Modal in English
+  await app.press("import-btn");
+  await app.waitUntil(() => app.shows("import-export-dialog"), { timeout: 3000 });
+  const importTexts = app.texts().join("\n");
+  expect(importTexts).toContain("Import Protocol Assets & Export Docs");
+  expect(importTexts).toContain("Paste Text");
+  expect(importTexts).toContain("Upload File");
+  expect(importTexts).toContain("Import URL");
+  expect(importTexts).toContain("Next: Diff & Import");
+  await app.press("Close");
+  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 3000 });
+
+  // 7. Verify Command Palette in English
+  await app.press("command-palette-trigger");
+  await app.waitUntil(() => app.shows("command-palette-dialog"), { timeout: 3000 });
+  const cmdTexts = app.texts().join("\n");
+  expect(cmdTexts).toContain("ENDPOINTS & PROTOCOL ASSETS");
+  expect(cmdTexts).toContain("SWITCH ENVIRONMENT");
+  expect(cmdTexts).toContain("Back to Home");
+  await app.back();
+
+  // 8. Verify Bottom Drawer in English
+  await app.press("toggle-drawer-btn");
+  await app.waitUntil(() => app.texts().join("\n").includes("Console Logs"), { timeout: 3000 });
+  expect(app.texts().join("\n")).toContain("Console & MCP Terminal");
+  expect(app.texts().join("\n")).toContain("Active Sessions");
+  await app.press("toggle-drawer-btn");
+
+  // 9. Verify HomePage in English
+  await app.press("project-switcher");
+  await app.waitUntil(() => app.shows("switch-home"), { timeout: 3000 });
+  await app.press("switch-home");
+  await app.waitUntil(() => app.texts().includes("Open"), { timeout: 3000 });
+  expect(app.texts()).toContain("New");
+  expect(app.texts()).toContain("Import");
+
+  // 10. Switch back to zh-CN and reset settings cleanly so persisted SQLite stays deterministic
+  await app.press("settings-btn");
+  await app.waitUntil(() => app.shows("settings-dialog"), { timeout: 3000 });
+  await app.press("settings-nav-i18n");
+  await app.waitUntil(() => app.shows("settings-lang-zh-CN"), { timeout: 3000 });
+  await app.press("settings-lang-zh-CN");
+  await app.waitUntil(() => app.texts().includes("全局设置"), { timeout: 3000 });
+  await app.press("settings-reset-all-btn");
+  await app.press("settings-close-btn");
+  await app.waitUntil(() => !app.shows("settings-dialog"), { timeout: 3000 });
+  await app.press("home-open-item-0");
+  await app.waitUntil(() => app.texts().includes("接口集合"), { timeout: 3000 });
 });

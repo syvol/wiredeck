@@ -451,13 +451,35 @@ pub async fn fetch_remote_text_with_settings(
     insecure_tls: bool,
     settings: &GlobalSettings,
 ) -> Result<String, String> {
+    let en = if settings.language.trim().is_empty() {
+        crate::i18n::is_english()
+    } else {
+        settings.language.trim().to_ascii_lowercase().starts_with("en")
+    };
     let trimmed = url_str.trim();
     if trimmed.is_empty() {
-        return Err("请输入要导入的 URL 地址".to_owned());
+        return Err(if en {
+            "Please enter a URL to import".to_owned()
+        } else {
+            "请输入要导入的 URL 地址".to_owned()
+        });
     }
-    let parsed = Url::parse(trimmed).map_err(|e| format!("URL 格式无效: {e}"))?;
+    let parsed = Url::parse(trimmed).map_err(|e| {
+        if en {
+            format!("Invalid URL format: {e}")
+        } else {
+            format!("URL 格式无效: {e}")
+        }
+    })?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("仅支持 http:// 或 https:// 协议，当前为 `{}`", parsed.scheme()));
+        return Err(if en {
+            format!(
+                "Only http:// and https:// URLs are supported, got `{}`",
+                parsed.scheme()
+            )
+        } else {
+            format!("仅支持 http:// 或 https:// 协议，当前为 `{}`", parsed.scheme())
+        });
     }
 
     let mut network = resolve_effective_network(None, settings, 30_000);
@@ -528,15 +550,32 @@ pub async fn fetch_remote_text_with_settings(
         break;
     }
 
-    let resp = final_resp.ok_or_else(|| "重定向次数过多".to_owned())?;
+    let resp = final_resp.ok_or_else(|| {
+        if en {
+            "Too many redirects".to_owned()
+        } else {
+            "重定向次数过多".to_owned()
+        }
+    })?;
     if !(200..300).contains(&resp.status_code) {
-        return Err(format!(
-            "远程地址返回 HTTP {} {}",
-            resp.status_code, resp.status_text
-        ));
+        return Err(if en {
+            format!(
+                "Remote URL returned HTTP {} {}",
+                resp.status_code, resp.status_text
+            )
+        } else {
+            format!(
+                "远程地址返回 HTTP {} {}",
+                resp.status_code, resp.status_text
+            )
+        });
     }
     if resp.body.trim().is_empty() {
-        return Err("远程地址返回了空内容".to_owned());
+        return Err(if en {
+            "Remote URL returned empty content".to_owned()
+        } else {
+            "远程地址返回了空内容".to_owned()
+        });
     }
     Ok(resp.body)
 }

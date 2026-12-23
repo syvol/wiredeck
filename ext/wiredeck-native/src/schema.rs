@@ -549,7 +549,11 @@ fn compare_drift(actual: &Value, expected: &Value, path: &str, issues: &mut Vec<
                 issue_type: "type_mismatch".to_owned(),
                 expected: expected_type.to_owned(),
                 actual: actual_type.to_owned(),
-                message: format!("{path}: 文档期望 `{expected_type}`，实际返回 `{actual_type}`"),
+                message: if crate::i18n::is_english() {
+                    format!("{path}: spec expects `{expected_type}`, got `{actual_type}`")
+                } else {
+                    format!("{path}: 文档期望 `{expected_type}`，实际返回 `{actual_type}`")
+                },
             });
             return;
         }
@@ -567,7 +571,11 @@ fn compare_drift(actual: &Value, expected: &Value, path: &str, issues: &mut Vec<
                         issue_type: "missing_required".to_owned(),
                         expected: "required".to_owned(),
                         actual: "absent".to_owned(),
-                        message: format!("{path}.{r}: 文档标记为必填，但实际响应缺失该字段"),
+                        message: if crate::i18n::is_english() {
+                            format!("{path}.{r}: marked required in spec, but missing from response")
+                        } else {
+                            format!("{path}.{r}: 文档标记为必填，但实际响应缺失该字段")
+                        },
                     });
                 }
             }
@@ -584,7 +592,11 @@ fn compare_drift(actual: &Value, expected: &Value, path: &str, issues: &mut Vec<
                     issue_type: "undeclared_field".to_owned(),
                     expected: "undeclared".to_owned(),
                     actual: actual_type.to_owned(),
-                    message: format!("{child_path}: 实际响应新增未声明字段 (`{actual_type}`)"),
+                    message: if crate::i18n::is_english() {
+                        format!("{child_path}: undeclared field in response (`{actual_type}`)")
+                    } else {
+                        format!("{child_path}: 实际响应新增未声明字段 (`{actual_type}`)")
+                    },
                 });
             }
         }

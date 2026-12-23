@@ -3,6 +3,7 @@ import { Button, Input } from "nsh/base";
 import type { EndpointDoc, ProjectData, SchemaDoc } from "wiredeck-native";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { VisualSchemaEditor } from "../editors/VisualSchemaTree";
+import { tr } from "../i18n";
 import { protocolBadgeStyle } from "../shell/Sidebar";
 import {
   canDiscardSchemaEdits,
@@ -20,7 +21,8 @@ import {
 // ---------------------------------------------------------------------------
 
 interface SchemaUsageLocation {
-  label: string;
+  zh: string;
+  en: string;
   indirect: boolean;
 }
 
@@ -168,7 +170,9 @@ function buildProjectSchemaUsageIndex(p: ProjectData): ProjectSchemaUsageIndex {
 
   const recordSlot = (
     ep: EndpointDoc,
-    slotLabel: string,
+    slotKey: string,
+    slotZh: string,
+    slotEn: string,
     explicitRootRef: string | undefined,
     jsonStr: string | undefined,
   ) => {
@@ -246,11 +250,12 @@ function buildProjectSchemaUsageIndex(p: ProjectData): ProjectSchemaUsageIndex {
         entry = { endpoint: ep, locations: new Map() };
         schemaMap.set(epKey, entry);
       }
-      const existing = entry.locations.get(slotLabel);
+      const existing = entry.locations.get(slotKey);
       // Prefer direct label if an endpoint uses the same model both directly and nested in the same slot.
       if (!existing || (existing.indirect && !isIndirect)) {
-        entry.locations.set(slotLabel, {
-          label: isIndirect ? `嵌套 · ${slotLabel}` : slotLabel,
+        entry.locations.set(slotKey, {
+          zh: isIndirect ? `嵌套 · ${slotZh}` : slotZh,
+          en: isIndirect ? `Nested · ${slotEn}` : slotEn,
           indirect: isIndirect,
         });
       }
@@ -259,21 +264,37 @@ function buildProjectSchemaUsageIndex(p: ProjectData): ProjectSchemaUsageIndex {
 
   for (const ep of endpoints) {
     if (ep.bodySchemaRef || ep.bodySchemaJson) {
-      recordSlot(ep, "请求 Body", ep.bodySchemaRef, ep.bodySchemaJson);
+      recordSlot(ep, "req_body", "请求 Body", "Request Body", ep.bodySchemaRef, ep.bodySchemaJson);
     }
     if (ep.responseSchemas) {
       for (const [code, respJson] of Object.entries(ep.responseSchemas)) {
-        recordSlot(ep, `响应 ${code}`, undefined, respJson);
+        recordSlot(ep, `resp_${code}`, `响应 ${code}`, `Response ${code}`, undefined, respJson);
       }
     }
     for (const ev of ep.wsEvents ?? []) {
       if (ev.schemaJson) {
-        recordSlot(ep, `WS ${ev.name || ev.direction || "事件"}`, undefined, ev.schemaJson);
+        const key = `ws_${ev.name || ev.direction || "event"}`;
+        recordSlot(
+          ep,
+          key,
+          `WS ${ev.name || ev.direction || "事件"}`,
+          `WS ${ev.name || ev.direction || "Event"}`,
+          undefined,
+          ev.schemaJson,
+        );
       }
     }
     for (const tool of ep.mcpToolsSnapshot ?? []) {
       if (tool.inputSchemaJson) {
-        recordSlot(ep, `MCP ${tool.name || "工具"}`, undefined, tool.inputSchemaJson);
+        const key = `mcp_${tool.name || "tool"}`;
+        recordSlot(
+          ep,
+          key,
+          `MCP ${tool.name || "工具"}`,
+          `MCP ${tool.name || "Tool"}`,
+          undefined,
+          tool.inputSchemaJson,
+        );
       }
     }
   }
@@ -343,7 +364,9 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
         (u.endpoint.name ?? "").toLowerCase().includes(q) ||
         (u.endpoint.path ?? "").toLowerCase().includes(q) ||
         (u.endpoint.method ?? "").toLowerCase().includes(q) ||
-        u.locations.some((l) => l.label.toLowerCase().includes(q)),
+        u.locations.some(
+          (l) => l.zh.toLowerCase().includes(q) || l.en.toLowerCase().includes(q),
+        ),
     );
   });
 
@@ -358,12 +381,14 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
       {/* Top Action Bar */}
       <View class="flex-row items-center gap-2">
         <View class="bg-violet-500/10 rounded-md px-2 py-1 shrink-0">
-          <Text class="text-xs font-semibold text-violet-600 dark:text-violet-400">模型</Text>
+          <Text class="text-xs font-semibold text-violet-600 dark:text-violet-400">
+            {tr("模型", "Model")}
+          </Text>
         </View>
         <Input
           testID="schema-name-input"
           value={schema().name ?? ""}
-          placeholder="模型名称"
+          placeholder={tr("模型名称", "Model name")}
           onChange={(e) => editSchemaTab(props.tab().id, { name: e.value })}
           class="flex-1 min-w-0 h-8 px-2 rounded-md border border-input bg-card text-foreground text-sm font-semibold"
         />
@@ -383,7 +408,7 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
                 : "text-xs text-secondary-foreground"
             }
           >
-            {showRawJson() ? "可视化字段" : "JSON 源码"}
+            {showRawJson() ? tr("可视化字段", "Visual Fields") : tr("JSON 源码", "Raw JSON")}
           </Text>
         </Button>
         <Button
@@ -403,7 +428,7 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
                 : "text-xs text-secondary-foreground"
             }
           >
-            放弃修改
+            {tr("放弃修改", "Discard")}
           </Text>
         </Button>
         <Button
@@ -413,7 +438,7 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
           class="h-8 px-3 items-center justify-center rounded-md bg-primary disabled:opacity-50 shrink-0"
         >
           <Text class="text-xs font-semibold text-primary-foreground">
-            {props.tab().saving ? "保存中…" : "保存 YAML  ⌘S"}
+            {props.tab().saving ? tr("保存中…", "Saving…") : tr("保存 YAML  ⌘S", "Save YAML  ⌘S")}
           </Text>
         </Button>
       </View>
@@ -422,7 +447,7 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
       <Input
         testID="schema-description-input"
         value={schema().description ?? ""}
-        placeholder="模型描述（可选）"
+        placeholder={tr("模型描述（可选）", "Model description (optional)")}
         onChange={(e) => editSchemaTab(props.tab().id, { description: e.value })}
         class="h-8 px-2 rounded-md bg-card border border-input text-xs text-foreground"
       />
@@ -433,11 +458,15 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
           when={endpointUsages().length > 0 || parentSchemas().length > 0}
           else={
             <View class="h-7 px-3 rounded-md bg-muted/25 border border-border/70 flex-row items-center gap-2">
-              <Text class="text-[11px] font-medium text-muted-foreground">接口引用</Text>
+              <Text class="text-[11px] font-medium text-muted-foreground">
+                {tr("接口引用", "Endpoint Usages")}
+              </Text>
               <View class="px-1.5 py-0.5 rounded bg-muted">
                 <Text class="text-[10px] font-mono text-muted-foreground">0</Text>
               </View>
-              <Text class="text-[11px] text-muted-foreground">暂无接口引用此模型</Text>
+              <Text class="text-[11px] text-muted-foreground">
+                {tr("暂无接口引用此模型", "No endpoints reference this model")}
+              </Text>
             </View>
           }
         >
@@ -452,7 +481,9 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
                   <Text class="text-[10px] text-muted-foreground">
                     {usagesCollapsed() ? "▸" : "▾"}
                   </Text>
-                  <Text class="text-[11px] font-semibold text-foreground">接口引用</Text>
+                  <Text class="text-[11px] font-semibold text-foreground">
+                    {tr("接口引用", "Endpoint Usages")}
+                  </Text>
                   <View class="px-1.5 py-0.5 rounded bg-primary/12">
                     <Text class="text-[10px] font-mono font-semibold text-primary">
                       {endpointUsages().length}
@@ -462,7 +493,9 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
 
                 <If when={parentSchemas().length > 0}>
                   <View class="flex-row items-center gap-1 flex-wrap min-w-0">
-                    <Text class="text-[10px] text-muted-foreground ml-1">上层模型:</Text>
+                    <Text class="text-[10px] text-muted-foreground ml-1">
+                      {tr("上层模型:", "Parent Models:")}
+                    </Text>
                     {parentSchemas()
                       .slice(0, 4)
                       .map((parentDoc) => (
@@ -492,7 +525,7 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
                 <Input
                   testID="schema-usages-filter-input"
                   value={usagesFilter()}
-                  placeholder="筛选引用接口..."
+                  placeholder={tr("筛选引用接口...", "Filter referencing endpoints...")}
                   onChange={(e) => usagesFilter.set(e.value)}
                   class="w-44 h-6 px-2 text-[11px] bg-background text-foreground border border-input rounded shrink-0"
                 />
@@ -508,7 +541,9 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
                   style={{ height: usagesListHeight() }}
                   empty={
                     <View class="h-8 items-center justify-center">
-                      <Text class="text-[11px] text-muted-foreground">未找到匹配的引用接口</Text>
+                      <Text class="text-[11px] text-muted-foreground">
+                        {tr("未找到匹配的引用接口", "No matching referencing endpoints")}
+                      </Text>
                     </View>
                   }
                 >
@@ -566,7 +601,7 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
                                       : "text-[10px] font-mono text-primary"
                                   }
                                 >
-                                  {loc.label}
+                                  {tr(loc.zh, loc.en)}
                                 </Text>
                               </View>
                             ))}
@@ -613,10 +648,10 @@ export function SchemaEditor(props: { tab: () => SchemaTab }) {
       {/* Footer */}
       <View class="flex-row items-center gap-2">
         <Text class="text-[11px] text-muted-foreground font-mono flex-1 line-clamp-1">
-          {schema().relPath || "新模型 · schemas/"}
+          {schema().relPath || tr("新模型 · schemas/", "New Model · schemas/")}
         </Text>
         <Text class="text-[11px] text-muted-foreground">
-          {props.tab().hasDraft ? "未保存" : "已保存"}
+          {props.tab().hasDraft ? tr("未保存", "Unsaved") : tr("已保存", "Saved")}
         </Text>
       </View>
     </View>

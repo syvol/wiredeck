@@ -5,6 +5,7 @@
 
 pub mod engine;
 pub mod env;
+pub mod i18n;
 pub mod interop;
 pub mod model;
 pub mod pipeline;
@@ -511,12 +512,18 @@ impl WorkspaceApi {
 
     /// Loads persisted global application settings (proxy, i18n, theme, request defaults, certs, shortcuts).
     pub fn get_global_settings() -> Result<GlobalSettings, JsError> {
-        storage::with_storage(|db| db.get_global_settings()).map_err(JsError::Error)
+        let settings =
+            storage::with_storage(|db| db.get_global_settings()).map_err(JsError::Error)?;
+        crate::i18n::set_language(&settings.language);
+        Ok(settings)
     }
 
     /// Saves global application settings to SQLite and returns the normalized copy.
     pub fn save_global_settings(settings: GlobalSettings) -> Result<GlobalSettings, JsError> {
-        storage::with_storage(|db| db.save_global_settings(&settings)).map_err(JsError::Error)
+        let saved = storage::with_storage(|db| db.save_global_settings(&settings))
+            .map_err(JsError::Error)?;
+        crate::i18n::set_language(&saved.language);
+        Ok(saved)
     }
 
     /// Validates an X.509 PEM certificate (and optional private key PEM), returning parsed cert count.
@@ -3185,6 +3192,73 @@ paths:
             env::resolve_folder_base_url(&folder, &proj, "custom_only", &vars),
             "https://custom-summit.example.com/api/v1"
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn i18n_switches_native_errors_drift_and_exports_between_zh_and_en() {
+        let root = temp_dir("i18n");
+        workspace::seed_demo_project(&root).unwrap();
+        let proj = workspace::load_project(&root, Some("staging")).unwrap();
+
+        let bad_binary_ep = EndpointDoc {
+            kind: ProtocolKind::Http,
+            method: "POST".to_owned(),
+            body_type: "binary".to_owned(),
+            body: String::new(),
+            ..EndpointDoc::default()
+        };
+        let vars = BTreeMap::new();
+        let expected_schema = r#"{
+            "type": "object",
+            "required": ["order_id"],
+            "properties": {
+                "order_id": { "type": "string" }
+            }
+        }"#;
+        let actual_json = serde_json::json!({ "extra_field": 123 });
+
+        // 1. Verify en-US localization across body errors, contract drift, and Markdown/HTML exports
+        crate::i18n::with_test_language("en-US", || {
+            let mut headers = Vec::new();
+            let err = engine::body::encode(&bad_binary_ep, &vars, &mut headers).unwrap_err();
+            assert_eq!(err, "Please choose a binary file first");
+
+            let drift = schema::detect_contract_drift(&actual_json, expected_schema, &proj.schemas);
+            assert!(drift.iter().any(|d| d.message.contains("marked required in spec")));
+            assert!(drift.iter().any(|d| d.message.contains("undeclared field")));
+
+            let md = interop::export_markdown_doc(&proj);
+            assert!(md.contains("## Environments"));
+            assert!(md.contains("## Endpoints"));
+            assert!(!md.contains("## 接口文档"));
+
+            let html = interop::export_html_doc(&proj);
+            assert!(html.contains(r#"<html lang="en-US">"#));
+            assert!(html.contains("Wiredeck API Docs"));
+            assert!(html.contains("Search endpoints, paths, protocols..."));
+        });
+
+        // 2. Verify zh-CN localization across the exact same paths
+        crate::i18n::with_test_language("zh-CN", || {
+            let mut headers = Vec::new();
+            let err = engine::body::encode(&bad_binary_ep, &vars, &mut headers).unwrap_err();
+            assert_eq!(err, "请先选择二进制文件");
+
+            let drift = schema::detect_contract_drift(&actual_json, expected_schema, &proj.schemas);
+            assert!(drift.iter().any(|d| d.message.contains("文档标记为必填")));
+            assert!(drift.iter().any(|d| d.message.contains("实际响应新增未声明字段")));
+
+            let md = interop::export_markdown_doc(&proj);
+            assert!(md.contains("## 环境配置 (Environments)"));
+            assert!(md.contains("## 接口文档 (Endpoints)"));
+
+            let html = interop::export_html_doc(&proj);
+            assert!(html.contains(r#"<html lang="zh-CN">"#));
+            assert!(html.contains("Wiredeck API 文档"));
+            assert!(html.contains("搜索接口名称、路径、协议..."));
+        });
 
         let _ = std::fs::remove_dir_all(&root);
     }

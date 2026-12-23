@@ -8,6 +8,7 @@ import { computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Tab, Tabs } from "nsh/base";
 import { WorkspaceApi } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
+import { tr } from "../i18n";
 import { TitleIcon } from "../shell/TitleIcon";
 import {
   archiveModalTabId,
@@ -107,8 +108,8 @@ export function ProjectHubModal() {
     pickingFolder.set(true);
     try {
       const picked = await WorkspaceApi.pickFolder(
-        "选择本地 YAML 项目目录",
-        "打开项目",
+        tr("选择本地 YAML 项目目录", "Select Local YAML Project Directory"),
+        tr("打开项目", "Open Project"),
         openDirPath().trim() || project()?.rootPath || null,
       );
       if (!picked) return;
@@ -119,7 +120,7 @@ export function ProjectHubModal() {
         closeModal();
       }
     } catch (err) {
-      notify(`选择文件夹失败: ${String(err)}`, "error");
+      notify(tr(`选择文件夹失败: ${String(err)}`, `Failed to pick folder: ${String(err)}`), "error");
     } finally {
       pickingFolder.set(false);
     }
@@ -130,8 +131,8 @@ export function ProjectHubModal() {
     pickingFolder.set(true);
     try {
       const picked = await WorkspaceApi.pickFolder(
-        "选择新项目的存放目录（可在弹窗中新建文件夹）",
-        "选择此目录",
+        tr("选择新项目的存放目录（可在弹窗中新建文件夹）", "Select directory for the new project (you can create a folder in the dialog)"),
+        tr("选择此目录", "Select Directory"),
         newProjPath().trim() || project()?.rootPath || null,
       );
       if (!picked) return;
@@ -141,7 +142,7 @@ export function ProjectHubModal() {
         if (base) newProjName.set(base);
       }
     } catch (err) {
-      notify(`选择文件夹失败: ${String(err)}`, "error");
+      notify(tr(`选择文件夹失败: ${String(err)}`, `Failed to pick folder: ${String(err)}`), "error");
     } finally {
       pickingFolder.set(false);
     }
@@ -188,22 +189,31 @@ export function ProjectHubModal() {
         <View class="flex-1 min-w-0 gap-0.5">
           <Text class="text-sm font-bold text-foreground line-clamp-1">
             {archivingTab()
-              ? `归档速调请求至项目 YAML · ${archivingTab()?.endpoint.name}`
-              : "本地 YAML 项目中心 (Local-First Project Hub)"}
+              ? tr(
+                  `归档速调请求至项目 YAML · ${archivingTab()?.endpoint.name}`,
+                  `Archive Scratchpad to Project YAML · ${archivingTab()?.endpoint.name}`,
+                )
+              : tr("本地 YAML 项目中心 (Local-First Project Hub)", "Local-First YAML Project Hub")}
           </Text>
           <Text class="text-[11px] text-muted-foreground line-clamp-1">
             {archivingTab()
               ? project()
-                ? `保存到「${project()?.name}」`
-                : "选择已打开的项目保存副本，原速调请求会保留"
-              : "一个磁盘目录即一个项目，支持直接打开业务仓库中的 api-docs/ 目录并热重载 Git 变更"}
+                ? tr(`保存到「${project()?.name}」`, `Save to "${project()?.name}"`)
+                : tr(
+                    "选择已打开的项目保存副本，原速调请求会保留",
+                    "Choose an open project to save a copy; the original scratchpad will be kept",
+                  )
+              : tr(
+                  "一个磁盘目录即一个项目，支持直接打开业务仓库中的 api-docs/ 目录并热重载 Git 变更",
+                  "One folder on disk equals one project — open api-docs/ directly in your repo with Git hot reload",
+                )}
           </Text>
         </View>
         <Button
           onPress={closeModal}
           class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
         >
-          <Text class="text-xs text-secondary-foreground">关闭</Text>
+          <Text class="text-xs text-secondary-foreground">{tr("关闭", "Close")}</Text>
         </Button>
       </View>
 
@@ -223,25 +233,29 @@ export function ProjectHubModal() {
               onChange={archiveRoot.set}
               trigger={
                 <View class="h-8 px-2.5 rounded border border-input bg-background flex-row items-center gap-2">
-                  <Text class="text-xs text-foreground line-clamp-1">{destination()?.name ?? "选择目标项目"}</Text>
+                  <Text class="text-xs text-foreground line-clamp-1">
+                    {destination()?.name ?? tr("选择目标项目", "Select Target Project")}
+                  </Text>
                   <Text class="text-xs text-muted-foreground">▾</Text>
                 </View>
               }
             />
           </If>
           <View class="gap-1">
-            <Text class="text-xs font-semibold text-foreground">接口名称</Text>
+            <Text class="text-xs font-semibold text-foreground">{tr("接口名称", "Endpoint Name")}</Text>
             <Input
               testID="archive-name-input"
               value={archiveName()}
-              placeholder="例如：查询订单详情 / 退款接口"
+              placeholder={tr("例如：查询订单详情 / 退款接口", "e.g. Get Order Details / Refund API")}
               onChange={(e) => archiveName.set(e.value)}
               class="h-8 px-2.5 text-xs bg-background text-foreground border border-input rounded"
             />
           </View>
 
           <View class="gap-1">
-            <Text class="text-xs font-semibold text-foreground">目标项目目录 (collections/...)</Text>
+            <Text class="text-xs font-semibold text-foreground">
+              {tr("目标项目目录 (collections/...)", "Target Project Folder (collections/...)")}
+            </Text>
             <View class="flex-row gap-1.5 flex-wrap">
               {(destination()?.folders ?? []).map((f) => (
                 <Button
@@ -266,11 +280,13 @@ export function ProjectHubModal() {
           </View>
 
           <View class="gap-1">
-            <Text class="text-xs font-semibold text-foreground">YAML 文件名标识 (Slug，留空则按接口名生成)</Text>
+            <Text class="text-xs font-semibold text-foreground">
+              {tr("YAML 文件名标识 (Slug，留空则按接口名生成)", "YAML Filename Slug (leave blank to auto-generate)")}
+            </Text>
             <Input
               testID="archive-slug-input"
               value={archiveSlug()}
-              placeholder="例如：create_refund"
+              placeholder={tr("例如：create_refund", "e.g. create_refund")}
               onChange={(e) => archiveSlug.set(e.value)}
               class="h-8 px-2.5 text-xs font-mono bg-background text-foreground border border-input rounded"
             />
@@ -281,7 +297,7 @@ export function ProjectHubModal() {
               onPress={closeModal}
               class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
             >
-              <Text class="text-xs text-secondary-foreground">取消</Text>
+              <Text class="text-xs text-secondary-foreground">{tr("取消", "Cancel")}</Text>
             </Button>
             <Button
               testID="archive-confirm-btn"
@@ -302,7 +318,9 @@ export function ProjectHubModal() {
               }}
               class="h-8 px-4 rounded bg-primary items-center justify-center disabled:opacity-50"
             >
-              <Text class="text-xs font-semibold text-primary-foreground">保存为项目 YAML</Text>
+              <Text class="text-xs font-semibold text-primary-foreground">
+                {tr("保存为项目 YAML", "Save as Project YAML")}
+              </Text>
             </Button>
           </View>
         </View>
@@ -325,7 +343,7 @@ export function ProjectHubModal() {
                     : "text-xs font-medium text-muted-foreground"
                 }
               >
-                打开 / 切换项目
+                {tr("打开 / 切换项目", "Open / Switch Project")}
               </Text>
             </Tab>
             <Tab
@@ -341,7 +359,7 @@ export function ProjectHubModal() {
                     : "text-xs font-medium text-muted-foreground"
                 }
               >
-                新建 YAML 项目
+                {tr("新建 YAML 项目", "New YAML Project")}
               </Text>
             </Tab>
           </Tabs>
@@ -351,7 +369,9 @@ export function ProjectHubModal() {
             onPress={() => void checkExternalProjectChanges(true)}
             class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
           >
-            <Text class="text-xs text-secondary-foreground">↻ 扫描磁盘 Git 变更</Text>
+            <Text class="text-xs text-secondary-foreground">
+              {tr("↻ 扫描磁盘 Git 变更", "↻ Scan Disk Git Changes")}
+            </Text>
           </Button>
         </View>
 
@@ -374,7 +394,9 @@ export function ProjectHubModal() {
             }}
           >
             <View class="gap-1.5">
-              <Text class="text-xs font-semibold text-foreground">打开本地项目目录（包含 project.yaml）</Text>
+              <Text class="text-xs font-semibold text-foreground">
+                {tr("打开本地项目目录（包含 project.yaml）", "Open Local Project Directory (containing project.yaml)")}
+              </Text>
               <View class="flex-row items-center gap-2">
                 <Input
                   testID="open-project-path-input"
@@ -391,21 +413,25 @@ export function ProjectHubModal() {
                   class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border flex-row items-center gap-1.5 shrink-0 disabled:opacity-50"
                 >
                   <TitleIcon name="folder" size={14} />
-                  <Text class="text-xs font-medium text-secondary-foreground">选择文件夹</Text>
+                  <Text class="text-xs font-medium text-secondary-foreground">
+                    {tr("选择文件夹", "Browse Folder")}
+                  </Text>
                 </Button>
                 <Button
                   testID="open-project-submit-btn"
                   onPress={() => void handleOpenSubmit()}
                   class="h-8 px-3.5 rounded bg-primary items-center justify-center shrink-0"
                 >
-                  <Text class="text-xs font-semibold text-primary-foreground">加载目录</Text>
+                  <Text class="text-xs font-semibold text-primary-foreground">
+                    {tr("加载目录", "Load Folder")}
+                  </Text>
                 </Button>
               </View>
             </View>
 
             <View class="flex-1 gap-1.5 min-h-0 overflow-hidden">
               <Text class="text-xs font-semibold text-foreground">
-                最近打开的项目 ({recentProjects().length})
+                {tr(`最近打开的项目 (${recentProjects().length})`, `Recent Projects (${recentProjects().length})`)}
               </Text>
               <Scroll class="flex-1">
                 <View class="gap-1.5">
@@ -430,7 +456,9 @@ export function ProjectHubModal() {
                           </Text>
                           <If when={openProjects().some((p) => p.rootPath === rp().rootPath)}>
                             <Text class="text-[10px] font-semibold text-primary shrink-0">
-                              {rp().rootPath === project()?.rootPath ? "当前项目" : "已打开"}
+                              {rp().rootPath === project()?.rootPath
+                                ? tr("当前项目", "Current")
+                                : tr("已打开", "Open")}
                             </Text>
                           </If>
                         </View>
@@ -462,17 +490,19 @@ export function ProjectHubModal() {
             }}
           >
             <View class="gap-1">
-              <Text class="text-xs font-semibold text-foreground">项目名称</Text>
+              <Text class="text-xs font-semibold text-foreground">{tr("项目名称", "Project Name")}</Text>
               <Input
                 testID="new-project-name-input"
                 value={newProjName()}
-                placeholder="例如：E-Commerce Gateway API"
+                placeholder={tr("例如：E-Commerce Gateway API", "e.g. E-Commerce Gateway API")}
                 onChange={(e) => newProjName.set(e.value)}
                 class="h-8 px-2.5 text-xs bg-background text-foreground border border-input rounded"
               />
             </View>
             <View class="gap-1.5">
-              <Text class="text-xs font-semibold text-foreground">目标磁盘目录路径</Text>
+              <Text class="text-xs font-semibold text-foreground">
+                {tr("目标磁盘目录路径", "Target Directory Path")}
+              </Text>
               <View class="flex-row items-center gap-2">
                 <Input
                   testID="new-project-path-input"
@@ -489,7 +519,9 @@ export function ProjectHubModal() {
                   class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border flex-row items-center gap-1.5 shrink-0 disabled:opacity-50"
                 >
                   <TitleIcon name="folder" size={14} />
-                  <Text class="text-xs font-medium text-secondary-foreground">选择文件夹</Text>
+                  <Text class="text-xs font-medium text-secondary-foreground">
+                    {tr("选择文件夹", "Browse Folder")}
+                  </Text>
                 </Button>
               </View>
               <View class="flex-row items-center justify-between gap-2">
@@ -503,7 +535,10 @@ export function ProjectHubModal() {
                 >
                   {newProjPath().trim()
                     ? `→ ${newProjPath().trim().replace(/[\\/]+$/, "")}/project.yaml`
-                    : "将自动生成 project.yaml、environments/local.yaml、.gitignore、collections/、schemas/、mcp/ 与 protos/。"}
+                    : tr(
+                        "将自动生成 project.yaml、environments/local.yaml、.gitignore、collections/、schemas/、mcp/ 与 protos/。",
+                        "Automatically initializes project.yaml, environments/local.yaml, .gitignore, collections/, schemas/, mcp/, and protos/.",
+                      )}
                 </Text>
                 <If when={Boolean(suggestedSubfolderSlug())}>
                   <Button
@@ -512,7 +547,7 @@ export function ProjectHubModal() {
                     class="h-6 px-2 rounded bg-primary/10 hover:bg-primary/20 border border-primary/30 items-center justify-center shrink-0"
                   >
                     <Text class="text-[11px] font-mono font-medium text-primary">
-                      + 追加子目录 /{suggestedSubfolderSlug()}
+                      {tr(`+ 追加子目录 /${suggestedSubfolderSlug()}`, `+ Append subfolder /${suggestedSubfolderSlug()}`)}
                     </Text>
                   </Button>
                 </If>
@@ -524,7 +559,9 @@ export function ProjectHubModal() {
                 onPress={() => void handleCreateSubmit()}
                 class="h-8 px-4 rounded bg-primary items-center justify-center"
               >
-                <Text class="text-xs font-semibold text-primary-foreground">初始化 YAML 项目</Text>
+                <Text class="text-xs font-semibold text-primary-foreground">
+                  {tr("初始化 YAML 项目", "Initialize YAML Project")}
+                </Text>
               </Button>
             </View>
           </View>
