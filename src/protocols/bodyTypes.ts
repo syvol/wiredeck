@@ -7,7 +7,7 @@ export const BODY_TYPES = [
   ["text", "Text"],
   ["binary", "Binary"],
   ["graphql", "GraphQL"],
-  ["msgpack", "msgpack"],
+  ["msgpack", "MsgPack"],
 ] as const;
 
 export type BodyType = typeof BODY_TYPES[number][0];

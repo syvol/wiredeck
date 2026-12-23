@@ -957,20 +957,34 @@ test("HTTP body editors keep independent drafts and support multipart and binary
   await app.press("body-type-none");
   expect(app.shows("body-none")).toBe(true);
   await app.press("body-type-form-data");
-  expect(app.shows("text:添加参数")).toBe(true);
+  expect(app.shows("text:暂无表单参数")).toBe(true);
   expect(app.shows("body-field-value-0")).toBe(false);
+  await app.press("body-field-empty-add-btn");
   await app.type("body-field-key-0", "upload");
-  expect(app.shows("body-field-key-1")).toBe(true);
-  expect(app.shows("body-field-key-2")).toBe(false);
+  expect(app.shows("body-field-inline-add-btn")).toBe(true);
+  expect(app.shows("body-field-key-1")).toBe(false);
   await app.type("body-field-description-0", "附件");
+  await app.press("body-field-required-0");
   await app.press("body-field-type-0");
   await app.press("text:文件");
   await app.press("body-field-file-0");
   await app.waitUntil(() => app.texts().includes("demo.bin"));
   expect(app.texts()).toContain("4 B");
+  await app.press("body-field-bulk-btn");
+  expect(app.value("body-field-bulk-input")).toBe("");
+  await app.type("body-field-bulk-input", "# upload: example");
+  await app.press("body-field-bulk-btn");
+  expect(app.texts()).toContain("demo.bin");
+  expect(app.texts()).toContain("*必填");
+  expect(app.value("body-field-value-1")).toBe("example");
+  await app.press("body-field-bulk-btn");
+  expect(app.value("body-field-bulk-input")).toBe("# upload: example");
+  await app.press("body-field-bulk-cancel");
+  await app.press("body-field-remove-1");
 
   await app.press("body-type-x-www-form-urlencoded");
-  expect(app.shows("text:添加参数")).toBe(true);
+  expect(app.shows("body-field-empty-add-btn")).toBe(true);
+  await app.press("body-field-add-btn");
   await app.type("body-field-key-0", "query");
   await app.submit("body-field-key-0");
   await app.keyboard.press("a");
@@ -981,10 +995,9 @@ test("HTTP body editors keep independent drafts and support multipart and binary
   await app.keyboard.press("p");
   await app.type("body-field-key-1", "age");
   expect(app.shows("text:page")).toBe(true);
-  expect(app.shows("body-field-key-2")).toBe(true);
-  expect(app.shows("body-field-remove-2")).toBe(false);
-  await app.press("body-field-remove-1");
   expect(app.shows("body-field-key-2")).toBe(false);
+  await app.press("body-field-remove-1");
+  expect(app.shows("body-field-key-1")).toBe(false);
   expect(app.shows("body-field-type-0")).toBe(false);
   await app.press("body-type-xml");
   await app.type("body-editor-xml", "<order/>");
@@ -1013,11 +1026,42 @@ test("HTTP body editors keep independent drafts and support multipart and binary
   expect(app.shows("text:附件")).toBe(true);
   await app.press("body-field-remove-0");
   expect(app.texts()).not.toContain("demo.bin");
-  expect(app.shows("text:添加参数")).toBe(true);
+  expect(app.shows("body-field-empty-add-btn")).toBe(true);
   expect(app.shows("body-field-key-1")).toBe(false);
   await app.press("body-type-x-www-form-urlencoded");
   expect(app.shows("text:搜索词")).toBe(true);
   expect(app.shows("text:a & b")).toBe(true);
+});
+
+test("HTTP body form bulk editing preserves repeated fields and fits the split pane", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1180, height: 800 });
+  await app.waitFor("mode-split");
+  await app.press("mode-split");
+  await app.waitFor("workbench-mode-split");
+  await app.press("http-subtab-body");
+  await app.press("body-type-x-www-form-urlencoded");
+  await app.press("body-field-bulk-btn");
+  await app.type("body-field-bulk-input", "tag=one\n# tag: two");
+  await app.press("body-field-bulk-btn");
+  await app.type("body-field-description-0", "第一项");
+  await app.type("body-field-description-1", "第二项");
+  await app.press("body-field-bulk-btn");
+  expect(app.value("body-field-bulk-input")).toBe("tag: one\n# tag: two");
+  await app.clear("body-field-bulk-input");
+  await app.type("body-field-bulk-input", "tag: 1\n# tag: 2");
+  await app.press("body-field-bulk-btn");
+  expect(app.value("body-field-description-0")).toBe("第一项");
+  expect(app.value("body-field-description-1")).toBe("第二项");
+  expect(app.value("body-field-value-1")).toBe("2");
+  for (const id of ["body-field-key-0", "body-field-value-0", "body-field-description-0", "body-field-remove-0"]) {
+    expect(app.layout(id)!.clipped).toBe(false);
+  }
+  await app.press("body-type-more");
+  await app.press("text:MsgPack");
+  expect(app.shows("body-editor-msgpack")).toBe(true);
+  expect(app.layout("body-type-msgpack")!.clipped).toBe(false);
+  await app.press("body-type-x-www-form-urlencoded");
+  expect(app.value("body-field-description-1")).toBe("第二项");
 });
 
 test("shared models open once per tab, preserve edits and guard unsaved changes", async () => {

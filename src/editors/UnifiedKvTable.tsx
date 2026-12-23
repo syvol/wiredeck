@@ -2,17 +2,24 @@
 //! - Blended mode (`showDocMeta = true`): renders Debug columns (`✓`, `Key`, `Value` with automatic `<Select>` for enum params + custom value override)
 //!   side-by-side with Spec documentation columns (`类型/必填`, `说明与枚举`).
 //! - Zen Debug / Split-Right mode (`showDocMeta = false`): compact Key/Value editor only.
+//! - Body forms share the same grid, with text/file values and draft-only field metadata.
 //! - Prominent top/empty/inline `+ 添加` actions and `批量编辑` (`key: value`) for effortless custom Query/Header authoring.
 
-import { Scroll, signal, Text, View } from "nsh";
+import { computed, type InputRef, Scroll, signal, Text, View, type ViewStyle } from "nsh";
 import { Button, Checkbox, Input } from "nsh/base";
 import type { KvParam } from "wiredeck-native";
 import { tr } from "../i18n";
 import type { InheritedKvRow } from "../state/store";
 import { AppSelect } from "./AppSelect";
+import { FileButton, type FileValue } from "./FileButton";
+
+export interface KvTableRow extends KvParam {
+  file?: FileValue;
+}
 
 export interface UnifiedKvTableProps {
-  rows: () => KvParam[];
+  rows: () => KvTableRow[];
+  formMode?: "multipart" | "urlencoded";
   inheritedRows?: () => InheritedKvRow[];
   showDocMeta: () => boolean;
   keyPlaceholder?: string;
@@ -20,7 +27,7 @@ export interface UnifiedKvTableProps {
   emptyLabel?: string;
   addLabel?: string;
   testIDPrefix?: string;
-  onChange: (nextRows: KvParam[], editedSpecMeta: boolean) => void;
+  onChange: (nextRows: KvTableRow[], editedSpecMeta: boolean) => void;
 }
 
 export function UnifiedKvTable(props: UnifiedKvTableProps) {
@@ -29,9 +36,19 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
   const showInherited = signal(true);
   const customEnumRows = signal<Record<number, boolean>>({});
 
+  const keyInputs: InputRef[] = [];
+  let focusOnMount = -1;
+  const rowID = (field: string, index: number) =>
+    props.testIDPrefix ? `${props.testIDPrefix}-${field}-${index}` : undefined;
+  const isFile = (row: KvTableRow) => props.formMode === "multipart" && !!row.file;
+  const newRow = (key = "", value = "", enabled = true): KvTableRow =>
+    props.formMode
+      ? { key, value, enabled }
+      : { key, value, enabled, paramType: "string", required: false, description: "", example: "", enumValues: [] };
+
   const updateRow = (
     idx: number,
-    patch: Partial<KvParam>,
+    patch: Partial<KvTableRow>,
     isSpecMeta: boolean,
   ) => {
     const next = props.rows().map((row, i) =>
@@ -40,33 +57,37 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
     props.onChange(next, isSpecMeta);
   };
 
+  const typeOptions = computed(() => props.formMode ? [
+    { value: "text", title: tr("文本", "Text") },
+    { value: "file", title: tr("文件", "File") },
+  ] : ["string", "integer", "number", "boolean", "enum"].map((value) => ({ value, title: value })));
+  const rowType = (row: KvTableRow) => {
+    if (!props.formMode) return row.paramType || "string";
+    return isFile(row) ? "file" : "text";
+  };
+  const changeType = (idx: number, value: string | null) => {
+    if (!value || value === rowType(props.rows()[idx])) return;
+    if (props.formMode === "multipart") {
+      const file = value === "file" ? { name: "", type: "", size: 0, base64: "" } : undefined;
+      updateRow(idx, { file }, false);
+    } else {
+      updateRow(idx, { paramType: value }, true);
+    }
+  };
+
   const removeRow = (idx: number) => {
     const next = props.rows().filter((_, i) => i !== idx);
     props.onChange(next, false);
   };
 
   const addRow = () => {
-    if (bulkMode()) {
-      bulkMode.set(false);
-    }
-    const next: KvParam[] = [
-      ...props.rows(),
-      {
-        key: "",
-        value: "",
-        enabled: true,
-        paramType: "string",
-        required: false,
-        description: "",
-        example: "",
-        enumValues: [],
-      },
-    ];
-    props.onChange(next, false);
+    if (props.formMode) focusOnMount = props.rows().length;
+    bulkMode.set(false);
+    props.onChange([...props.rows(), newRow()], false);
   };
 
   const openBulkEditor = () => {
-    const lines = props.rows().map((r) => {
+    const lines = props.rows().filter((row) => !isFile(row)).map((r) => {
       const prefix = r.enabled === false ? "# " : "";
       return `${prefix}${r.key ?? ""}: ${r.value ?? ""}`;
     });
@@ -75,62 +96,62 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
   };
 
   const applyBulkEditor = () => {
-    const existingByKey = new Map<string, KvParam>();
-    for (const r of props.rows()) {
-      if (r.key) existingByKey.set(r.key, r);
-    }
-    const parsed: KvParam[] = [];
-    for (const rawLine of bulkText().split("\n")) {
-      const trimmed = rawLine.trim();
-      if (!trimmed) continue;
-      let enabled = true;
-      let line = trimmed;
-      if (line.startsWith("#")) {
-        enabled = false;
-        line = line.slice(1).trim();
+    // Repeated keys are valid. Match their metadata in order, independently of files.
+    const existingByKey = new Map<string, KvTableRow[]>();
+    const files: [number, KvTableRow][] = [];
+    props.rows().forEach((row, index) => {
+      if (isFile(row)) {
+        files.push([index, row]);
+      } else if (row.key) {
+        const entries = existingByKey.get(row.key) ?? [];
+        entries.push(row);
+        existingByKey.set(row.key, entries);
       }
-      if (!line) continue;
-      const colonIdx = line.indexOf(":");
-      const eqIdx = line.indexOf("=");
-      const sepIdx =
-        colonIdx >= 0 && eqIdx >= 0
-          ? Math.min(colonIdx, eqIdx)
-          : colonIdx >= 0
-            ? colonIdx
-            : eqIdx;
-      const key = (sepIdx >= 0 ? line.slice(0, sepIdx) : line).trim();
-      const value = (sepIdx >= 0 ? line.slice(sepIdx + 1) : "").trim();
+    });
+    const parsed: KvTableRow[] = [];
+    for (const rawLine of bulkText().split("\n")) {
+      const trimmed = rawLine.trimStart();
+      const enabled = !trimmed.startsWith("#");
+      const line = enabled ? trimmed : trimmed.slice(1).trimStart();
+      const sep = line.search(/[:=]/);
+      const key = (sep < 0 ? line : line.slice(0, sep)).trim();
       if (!key) continue;
-      const prev = existingByKey.get(key);
-      parsed.push(
-        prev
-          ? { ...prev, key, value, enabled }
-          : {
-              key,
-              value,
-              enabled,
-              paramType: "string",
-              required: false,
-              description: "",
-              example: "",
-              enumValues: [],
-            },
-      );
+      const rawValue = sep < 0 ? "" : line.slice(sep + 1);
+      const value = props.formMode ? rawValue.replace(/^ /, "") : rawValue.trim();
+      const prev = existingByKey.get(key)?.shift();
+      parsed.push(prev ? { ...prev, value, enabled } : newRow(key, value, enabled));
     }
+    for (const [index, row] of files) parsed.splice(index, 0, row);
     props.onChange(parsed, false);
     bulkMode.set(false);
   };
 
   const addButtonLabel = () => props.addLabel ?? tr("+ 添加参数", "+ Add Param");
   const showDocColumns = () => props.showDocMeta() && !bulkMode();
-  const compactHeader = signal(false);
+  const tableWidth = signal(0);
+  const compactHeader = () => tableWidth() < 800;
+  const wrapForm = () => !!props.formMode && tableWidth() > 0 && tableWidth() < 645;
+  const stackForm = () => wrapForm() && tableWidth() < 475;
+  // Keep the same inputs mounted when a split pane is resized.
+  const rowLayout = (): ViewStyle | undefined => wrapForm() ? {
+    display: "grid",
+    gridTemplateColumns: stackForm()
+      ? "24px minmax(0, 1fr) 100px 28px"
+      : "24px minmax(0, 1fr) minmax(0, 1fr) 112px 28px",
+    rowGap: 4,
+  } : undefined;
   const actionWidth = signal(0);
+  const lastHeading = () => {
+    if (!showDocColumns()) return compactHeader() ? tr("值", "Value") : tr("调试值 (Value)", "Value");
+    if (props.formMode) return tr("说明", "Description");
+    return compactHeader() ? tr("说明", "Docs") : tr("文档说明与枚举", "Description & Enum");
+  };
 
   return (
     <View class="flex-1 flex-col bg-card border border-border rounded-md overflow-hidden">
       {/* Header Row with Always-Visible Bulk Edit + Add Custom Parameter Actions */}
       <View
-        onLayout={(e) => compactHeader.set(e.bounds.size.width < 800)}
+        onLayout={(e) => tableWidth.set(e.bounds.size.width)}
         class="flex-row items-center bg-muted/60 border-b border-border px-2 py-1 gap-2"
       >
         <View class="w-6 items-center shrink-0">
@@ -141,12 +162,14 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
             {tr("参数名 (Key)", "Key")}
           </Text>
         </View>
-        <If when={showDocColumns()}>
+        <If when={showDocColumns() && !stackForm()}>
           <View class="flex-1 min-w-0">
             <Text class="text-[11px] font-semibold text-muted-foreground line-clamp-1">
               {tr("调试值 (Value)", "Value")}
             </Text>
           </View>
+        </If>
+        <If when={showDocColumns() && !wrapForm()}>
           <View class="w-28 shrink-0">
             <Text class="text-[11px] font-semibold text-muted-foreground line-clamp-1">
               {tr("类型 / 必填", "Type / Req")}
@@ -154,12 +177,17 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
           </View>
         </If>
         {/* Last heading shares the row's remove gutter (w-7 + gap-2) with the actions. */}
-        <View class="flex-row items-center gap-1" style={{ flex: "1 1 36px", minWidth: actionWidth() + 40 }}>
-          <Text class="flex-1 min-w-0 text-[11px] font-semibold text-muted-foreground line-clamp-1">
-            {showDocColumns()
-              ? compactHeader() ? tr("说明", "Docs") : tr("文档说明与枚举", "Description & Enum")
-              : compactHeader() ? tr("值", "Value") : tr("调试值 (Value)", "Value")}
-          </Text>
+        <View
+          class="flex-row items-center justify-end gap-1"
+          style={wrapForm()
+            ? { minWidth: stackForm() ? 0 : 148 }
+            : { flex: "1 1 36px", minWidth: actionWidth() + 40 }}
+        >
+          <If when={!wrapForm()}>
+            <Text class="flex-1 min-w-0 text-[11px] font-semibold text-muted-foreground line-clamp-1">
+              {lastHeading()}
+            </Text>
+          </If>
           <View class="flex-row items-center gap-1 shrink-0" onLayout={(e) => actionWidth.set(e.bounds.size.width)}>
             <If when={(props.inheritedRows?.() ?? []).length > 0}>
               <Button
@@ -223,6 +251,7 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
         else={
           <View class="flex-1 flex-col p-2 gap-1.5 min-h-0">
             <Input
+              testID={props.testIDPrefix ? `${props.testIDPrefix}-bulk-input` : undefined}
               multiline={true}
               value={bulkText()}
               placeholder={tr(
@@ -233,14 +262,17 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
               class="flex-1 p-2 text-xs font-mono bg-background text-foreground border border-input rounded"
             />
             <View class="flex-row items-center justify-between gap-2">
-              <Text class="text-[10px] text-muted-foreground">
-                {tr(
-                  "支持 `key: value` 或 `key=value`，以 `#` 开头保留为禁用项",
-                  "Supports `key: value` or `key=value`; lines starting with `#` stay disabled",
-                )}
+              <Text class="flex-1 min-w-0 text-[10px] text-muted-foreground">
+                {props.rows().some(isFile)
+                  ? tr("仅编辑文本参数，文件行将保留", "Only text fields are editable. File rows will be kept.")
+                  : tr(
+                    "支持 `key: value` 或 `key=value`，以 `#` 开头保留为禁用项",
+                    "Supports `key: value` or `key=value`; lines starting with `#` stay disabled",
+                  )}
               </Text>
               <View class="flex-row items-center gap-1.5 shrink-0">
                 <Button
+                  testID={props.testIDPrefix ? `${props.testIDPrefix}-bulk-cancel` : undefined}
                   onPress={() => bulkMode.set(false)}
                   class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border"
                 >
@@ -348,12 +380,18 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
             <View>
               <Each of={props.rows()} key="index">
                 {(row, idx) => {
-                  const hasEnums = () => (row().enumValues ?? []).length > 0;
+                  let valueInput: InputRef | undefined;
+                  const nextKey = () => {
+                    if (idx() + 1 < props.rows().length) keyInputs[idx() + 1]?.focus();
+                    else if (row().key || row().value || row().file) addRow();
+                  };
+                  const hasEnums = () => !props.formMode && (row().enumValues ?? []).length > 0;
                   const useCustomVal = () => Boolean(customEnumRows()[idx()]);
                   return (
-                    <View class="flex-row items-center border-b border-border/60 px-2 py-1 gap-2">
+                    <View class="flex-row items-center border-b border-border/60 px-2 py-1 gap-2" style={rowLayout()}>
                       <View class="w-6 items-center justify-center shrink-0">
                         <Checkbox
+                          testID={rowID("enabled", idx())}
                           checked={row().enabled ?? true}
                           onChange={(e) => updateRow(idx(), { enabled: e.checked }, false)}
                           class="items-center justify-center"
@@ -366,13 +404,20 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                         />
                       </View>
 
-                      <View class="flex-1 min-w-28">
+                      <View class={wrapForm() ? "min-w-0" : "flex-1 min-w-28"}>
                         <Input
-                          testID={
-                            props.testIDPrefix
-                              ? `${props.testIDPrefix}-key-${idx()}`
-                              : undefined
-                          }
+                          testID={rowID("key", idx())}
+                          ref={(input) => {
+                            keyInputs[idx()] = input;
+                            if (focusOnMount === idx()) {
+                              focusOnMount = -1;
+                              input.focus();
+                            }
+                          }}
+                          autoCorrect={false}
+                          autoCapitalize="none"
+                          submitBehavior={props.formMode ? "submit" : undefined}
+                          onSubmit={props.formMode ? () => isFile(row()) ? nextKey() : valueInput?.focus() : undefined}
                           value={row().key ?? ""}
                           placeholder={props.keyPlaceholder ?? "key"}
                           onChange={(e) => updateRow(idx(), { key: e.value }, false)}
@@ -380,23 +425,33 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                         />
                       </View>
 
-                      <View class="flex-1 min-w-36 flex-row items-center gap-1">
-                        <If
-                          when={hasEnums() && !useCustomVal()}
-                          else={
-                            <Input
-                              testID={
-                                props.testIDPrefix
-                                  ? `${props.testIDPrefix}-val-${idx()}`
-                                  : undefined
-                              }
-                              value={row().value ?? ""}
-                              placeholder={row().example || props.valuePlaceholder || "{{var}}"}
-                              onChange={(e) => updateRow(idx(), { value: e.value }, false)}
-                              class="flex-1 h-7 px-2 text-xs font-mono text-foreground bg-background border border-border rounded"
-                            />
-                          }
-                        >
+                      <View
+                        class={wrapForm() ? "min-w-0 flex-row items-center gap-1" : "flex-1 min-w-36 flex-row items-center gap-1"}
+                        style={stackForm() ? { gridColumn: "2 / -1", gridRow: 2 } : undefined}
+                      >
+                        <If when={isFile(row())}>
+                          <FileButton
+                            inline
+                            id={rowID("file", idx())}
+                            file={row().file}
+                            onPick={(file) => updateRow(idx(), { file }, false)}
+                          />
+                        </If>
+                        <If when={!isFile(row()) && (!hasEnums() || useCustomVal())}>
+                          <Input
+                            testID={rowID(props.formMode ? "value" : "val", idx())}
+                            ref={(input) => { valueInput = input; }}
+                            value={row().value ?? ""}
+                            placeholder={row().example || props.valuePlaceholder || "{{var}}"}
+                            autoCorrect={false}
+                            autoCapitalize="none"
+                            submitBehavior={props.formMode ? "submit" : undefined}
+                            onSubmit={props.formMode ? nextKey : undefined}
+                            onChange={(e) => updateRow(idx(), { value: e.value }, false)}
+                            class="flex-1 h-7 px-2 text-xs font-mono text-foreground bg-background border border-border rounded"
+                          />
+                        </If>
+                        <If when={hasEnums() && !useCustomVal()}>
                           <View class="flex-1 min-w-0">
                             <AppSelect
                               value={row().value || null}
@@ -432,30 +487,29 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                       </View>
 
                       <If when={props.showDocMeta()}>
-                        <View class="w-28 flex-row items-center gap-1 shrink-0">
-                          <AppSelect
-                            value={row().paramType || "string"}
-                            options={[
-                              { value: "string", title: "string" },
-                              { value: "integer", title: "integer" },
-                              { value: "number", title: "number" },
-                              { value: "boolean", title: "boolean" },
-                              { value: "enum", title: "enum" },
-                            ]}
-                            onChange={(val) => {
-                              if (val) updateRow(idx(), { paramType: val }, true);
-                            }}
-                            popupClass="min-w-32"
-                            trigger={
-                              <View class="h-7 px-1.5 flex-row items-center gap-1 bg-muted/60 hover:bg-accent border border-border rounded">
-                                <Text class="text-[11px] font-mono text-foreground">
-                                  {row().paramType || "string"}
-                                </Text>
-                                <Text class="text-[10px] text-muted-foreground">▾</Text>
-                              </View>
-                            }
-                          />
+                        <View class={stackForm() ? "flex-row items-center gap-1" : "w-28 flex-row items-center gap-1 shrink-0"}>
+                          <If when={props.formMode === "urlencoded"}>
+                            <Text class="px-1.5 text-[11px] font-mono text-muted-foreground">{tr("文本", "Text")}</Text>
+                          </If>
+                          <If when={props.formMode !== "urlencoded"}>
+                            <AppSelect
+                              testID={rowID("type", idx())}
+                              value={rowType(row())}
+                              options={typeOptions()}
+                              onChange={(value) => changeType(idx(), value)}
+                              popupClass="min-w-32"
+                              trigger={
+                                <View class="h-7 px-1.5 flex-row items-center gap-1 bg-muted/60 hover:bg-accent border border-border rounded">
+                                  <Text class="text-[11px] font-mono text-foreground">
+                                    {typeOptions().find((option) => option.value === rowType(row()))?.title ?? rowType(row())}
+                                  </Text>
+                                  <Text class="text-[10px] text-muted-foreground">▾</Text>
+                                </View>
+                              }
+                            />
+                          </If>
                           <Button
+                            testID={rowID("required", idx())}
                             onPress={() =>
                               updateRow(idx(), { required: !(row().required ?? false) }, true)
                             }
@@ -477,10 +531,19 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
                           </Button>
                         </View>
 
-                        <View class="flex-1 min-w-32">
+                        <View
+                          class={wrapForm() ? "min-w-0" : "flex-1 min-w-32"}
+                          style={wrapForm() ? {
+                            gridRow: stackForm() ? 3 : 2,
+                            gridColumn: stackForm() ? "2 / -1" : "2 / -2",
+                          } : undefined}
+                        >
                           <Input
+                            testID={rowID("description", idx())}
                             value={row().description ?? ""}
-                            placeholder={tr("字段说明 / 业务约束", "Description / constraints")}
+                            placeholder={props.formMode ? tr("参数说明", "Description") : tr("字段说明 / 业务约束", "Description / constraints")}
+                            submitBehavior={props.formMode ? "submit" : undefined}
+                            onSubmit={props.formMode ? nextKey : undefined}
                             onChange={(e) => updateRow(idx(), { description: e.value }, true)}
                             class="h-7 px-2 text-xs text-muted-foreground bg-background/70 border border-border/70 rounded"
                           />
@@ -489,6 +552,8 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
 
                       <View class="w-7 items-center justify-center shrink-0">
                         <Button
+                          testID={rowID("remove", idx())}
+                          accessibilityLabel={tr("删除参数", "Delete parameter")}
                           onPress={() => removeRow(idx())}
                           class="size-6 rounded hover:bg-destructive/15 items-center justify-center"
                         >
@@ -503,6 +568,7 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
               {/* Inline Row Appender directly beneath existing rows */}
               <View class="px-2 py-1.5">
                 <Button
+                  testID={props.testIDPrefix ? `${props.testIDPrefix}-inline-add-btn` : undefined}
                   onPress={addRow}
                   class="h-7 px-2.5 rounded border border-dashed border-border hover:border-primary/50 hover:bg-accent/40 flex-row items-center justify-center"
                 >
@@ -514,17 +580,6 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
             </View>
           </If>
         </Scroll>
-
-        <If when={props.showDocMeta()}>
-          <View class="flex-row items-center justify-end px-2.5 py-1 bg-muted/30 border-t border-border">
-            <Text class="text-[10px] text-muted-foreground">
-              {tr(
-                "修改 Value 仅存本地草稿 · 修改类型/说明将标记为文档 Spec 变更",
-                "Editing Value updates local draft only · Editing Type/Description marks a Spec change",
-              )}
-            </Text>
-          </View>
-        </If>
       </If>
     </View>
   );

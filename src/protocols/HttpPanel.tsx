@@ -676,8 +676,9 @@ export function HttpPanel(props: HttpPanelProps) {
           </If>
 
           <If when={reqSubTab() === "body"}>
-            <View class="flex-1 min-w-0 min-h-0 gap-1 overflow-hidden">
-              <View class="flex-row items-center gap-1.5 min-w-0">
+            <View class="flex-1 min-w-0 min-h-0 gap-2 overflow-hidden">
+              <View class="flex-row items-center gap-1.5 min-w-0 shrink-0">
+                <View class="absolute left-0 right-0 bottom-0 h-px bg-border" />
                 <BodyTypeSelector tab={props.tab} />
                 <If when={props.showDocMeta() && schemaFields().length > 0}>
                   <View class="flex-row gap-1.5">
