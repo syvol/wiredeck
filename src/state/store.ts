@@ -297,6 +297,9 @@ export const settingsModalOpen = signal<boolean>(false);
 export const settingsModalSection = signal<SettingsSection>("proxy");
 export const projectHubOpen = signal<boolean>(false);
 export const projectHubTab = signal<"open" | "create">("open");
+export type HomeImportFormat = "openapi" | "postman" | "mcp" | "curl";
+export const projectHubImport = signal<HomeImportFormat | null>(null);
+export const lastProjectRoot = signal("");
 export const archiveModalTabId = signal<string | null>(null);
 export const pendingCloseAfterArchiveTabId = signal<string | null>(null);
 export const knownProjectProtocols = signal<Record<string, ProtocolKind[]>>({});
@@ -408,6 +411,9 @@ export interface HomeWorkspaceItem {
   envColor: string;
   protocols: ProtocolKind[];
   activeStreams: number;
+  endpointCount: number;
+  schemaCount: number;
+  tabCount: number;
 }
 
 const CANONICAL_PROTOCOLS: ProtocolKind[] = ["http", "ws", "aisse", "mcp", "grpc"];
@@ -442,12 +448,39 @@ export const openWorkspaceItems = computed<HomeWorkspaceItem[]>(() => {
       envColor: env?.color || "#64748b",
       protocols: extractProjectProtocols(p),
       activeStreams,
+      endpointCount: p.endpoints?.length ?? 0,
+      schemaCount: p.schemas?.length ?? 0,
+      tabCount: w.openTabs().length,
     });
   }
   return list;
 });
 
 export const scratchpadTabsSummary = computed(() => scratchpads.openTabs().filter(isRequest));
+
+// Project scratchpads use their owner's environment. Keep the owner with each
+// shortcut so selecting a tab never moves it into a different project.
+export const homeScratchpads = computed(() =>
+  [scratchpads, ...workspaces()].flatMap((owner) =>
+    owner.openTabs().filter(isRequest).filter((t) => t.isScratchpad).map((tab) => ({
+      tab,
+      workspace: owner.key,
+      projectName: owner.project()?.name,
+    })),
+  ).sort((a, b) => b.tab.id.localeCompare(a.tab.id)),
+);
+
+export const homeHistory = home.historyEntries;
+
+function refreshHomeHistory() {
+  if (!isHome()) return;
+  try {
+    // An empty project ID lists recent executions across projects and scratchpads.
+    homeHistory.set(WorkspaceApi.listHistory("", 4));
+  } catch {
+    homeHistory.set([]);
+  }
+}
 
 export const scratchpadStreamCount = computed<number>(() => {
   let count = 0;
@@ -626,13 +659,18 @@ function computeBodyDiagnostics(ep: EndpointDoc, owner = current()): SchemaDiagn
 function selectWorkspace(next: Workspace) {
   navigationVersion++;
   if (next === current()) return;
+  const pendingImport = projectHubOpen() && next.project() ? projectHubImport() : null;
   batch(() => {
     current.set(next);
+    if (next.project()) lastProjectRoot.set(next.key);
+    if (next === home) refreshHomeHistory();
+    else homeHistory.set([]);
     toasts.set([]);
     commandOpen.set(false);
     archiveModalTabId.set(null);
     pendingCloseAfterArchiveTabId.set(null);
     projectHubOpen.set(false);
+    projectHubImport.set(null);
     projectHubTab.set("open");
     envModalOpen.set(false);
     settingsModalOpen.set(false);
@@ -642,13 +680,22 @@ function selectWorkspace(next: Workspace) {
     newFolderModalOpen.set(false);
     scratchpadModalOpen.set(false);
     diffModal.update((m) => ({ ...m, open: false, onConfirm: undefined }));
+    if (pendingImport) openImportModal("collections", pendingImport);
   });
 }
 
-export function openProjectHub(tab: "open" | "create" = "open") {
+export function openProjectHub(tab: "open" | "create" = "open", format: HomeImportFormat | null = null) {
+  projectHubImport.set(format);
   projectHubTab.set(tab);
   archiveModalTabId.set(null);
   projectHubOpen.set(true);
+}
+
+export function openHomeImport(format: HomeImportFormat, rootPath?: string) {
+  const target = workspaces().find((w) => w.key === rootPath);
+  if (target) selectWorkspace(target);
+  else if (format !== "curl") return openProjectHub("open", format);
+  openImportModal("collections", format);
 }
 
 export function showHome() {
@@ -659,9 +706,19 @@ export function showScratchpads() {
   selectWorkspace(scratchpads);
 }
 
-export function openScratchpadFromHome(tabId?: string) {
-  if (tabId) scratchpads.activeTabId.set(tabId);
-  showScratchpads();
+export function openScratchpadFromHome(tabId?: string, workspace = scratchpads.key, send = false) {
+  const owner = workspace === scratchpads.key ? scratchpads : workspaces().find((w) => w.key === workspace);
+  if (!owner) return;
+  selectWorkspace(owner);
+  if (!tabId) return;
+  const tab = requestTab(owner, tabId);
+  if (!tab) return;
+  activateTab(tabId);
+  // executeActiveAction toggles connections. Never disconnect a running stream here.
+  const state = owner.streamStates()[tabId]?.status;
+  if (send && !tab.loading && state !== "active" && state !== "connecting") {
+    void executeActiveAction(tabId);
+  }
 }
 
 function applyLoadedProject(owner: Workspace, p: ProjectData, keepFolderTabs = false) {
@@ -2811,6 +2868,7 @@ export async function sendHttpForTab(tabId: string) {
     };
 
     owner.unaryResults.update((prev) => ({ ...prev, [tabId]: mergedResult }));
+    refreshHomeHistory();
     owner.openTabs.update((tabs) =>
       tabs.map((t) => (t.id === tabId ? { ...t, loading: false, error: "" } : t)),
     );
@@ -2855,6 +2913,7 @@ export async function sendGrpcUnaryForTab(tabId: string) {
       endpoint: tab.endpoint,
     });
     owner.unaryResults.update((prev) => ({ ...prev, [tabId]: result }));
+    refreshHomeHistory();
     owner.openTabs.update((tabs) =>
       tabs.map((t) => (t.id === tabId ? { ...t, loading: false, error: "" } : t)),
     );
@@ -3020,6 +3079,7 @@ export async function startStreamForTab(tabId: string, bodyOverride?: string, ow
       if (owner.sessions.get(tabId) === session) {
         owner.sessions.delete(tabId);
       }
+      refreshHomeHistory();
       if (p?.id && !owner.closed) {
         try {
           owner.historyEntries.set(WorkspaceApi.listHistory(p.id, 80));
@@ -3425,6 +3485,33 @@ function serializeEndpointDraft(ep: EndpointDoc): string {
     grpcProtoFile: ep.grpcProtoFile,
     pipeline: ep.pipeline,
   });
+}
+
+export async function replayFromHome(entry: HistoryEntry, send = false) {
+  try {
+    if (entry.projectId) {
+      const target = openProjects().find((p) => p.id === entry.projectId)
+        ?? recentProjects().find((p) => p.id === entry.projectId);
+      if (!target?.rootPath) {
+        notify(tr("请先打开这条记录所属的项目", "Open the original project to replay this request"), "warn");
+        return;
+      }
+      if (!await switchProject(target.rootPath) || project()?.id !== entry.projectId) return;
+    } else {
+      showScratchpads();
+    }
+    // Isolate the snapshot from any in-progress edits to the original endpoint.
+    const changedEnv = entry.projectId && entry.envName && entry.envName !== activeEnvId();
+    const id = replayHistoryEntry(entry, current(), send && !changedEnv ? "resend" : "preview");
+    if (!send) return;
+    if (changedEnv) {
+      notify(tr("已还原请求，当前环境与记录不同，请确认后发送", "Request restored. Check the changed environment before sending."), "warn");
+      return;
+    }
+    await executeActiveAction(id);
+  } catch (err) {
+    notify(tr(`回放失败：${String(err)}`, `Replay failed: ${String(err)}`), "error");
+  }
 }
 
 export function replayHistoryEntry(

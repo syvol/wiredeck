@@ -426,19 +426,21 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
   await app.waitUntil(() => !app.shows("close-confirm-dialog"), { timeout: 3000 });
 });
 
-test("keeps management icons before their selectors, search centered and home empty", async () => {
+test("the title bar Home button returns from projects and scratchpads while keeping search centered", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1360, height: 860 });
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
-  expect(app.shows("home-btn")).toBe(false);
+  expect(app.shows("home-btn")).toBe(true);
   for (const width of [1360, 960]) {
     await app.setViewport(width, 740);
     const search = app.layout("command-palette-trigger")!;
     expect(Math.abs(search.x + search.width / 2 - width / 2)).toBeLessThan(1);
+    const homeButton = app.layout("home-btn")!;
     const folder = app.layout("project-hub-btn")!;
     const projects = app.layout("project-switcher")!;
     const reload = app.layout("reload-project-btn")!;
     const key = app.layout("env-manager-btn")!;
     const environments = app.layout("env-switcher")!;
+    expect(homeButton.x + homeButton.width).toBeLessThan(folder.x);
     expect(folder.x + folder.width).toBeLessThanOrEqual(projects.x);
     expect(projects.x + projects.width).toBeLessThanOrEqual(reload.x);
     expect(reload.x + reload.width).toBeLessThan(search.x);
@@ -447,8 +449,8 @@ test("keeps management icons before their selectors, search centered and home em
   }
 
   await app.press("mode-doc");
-  await app.press("project-switcher");
-  await app.press("switch-home");
+  await app.press("home-btn");
+  expect(app.shows("home-btn")).toBe(true);
   expect(app.layout("home-page")!.y).toBe(44);
   expect(app.layout("home-page")!.height).toBe(696);
   expect(app.shows("project-hub-btn")).toBe(true);
@@ -466,8 +468,8 @@ test("keeps management icons before their selectors, search centered and home em
   await app.press("quick-request-btn");
   await app.press("scratchpad-pick-ws");
   expect(app.shows("ws-connect-btn")).toBe(true);
-  await app.press("project-switcher");
-  await app.press("switch-home");
+  await app.press("home-btn");
+  expect(app.shows("home-page")).toBe(true);
   await app.press("project-switcher");
   await app.press("switch-scratchpads");
   expect(app.shows("ws-connect-btn")).toBe(true);
@@ -542,7 +544,7 @@ test("switches projects without resetting drafts and closes only the selected pr
   expect(app.shows("home-page")).toBe(true);
 });
 
-test("renders single-column Layout A home page with quick protocols, scratchpads, and project lifecycle", async () => {
+test("renders the Home dashboard with quick protocols, scratchpads, and project lifecycle", async () => {
   const app = await open("./App.tsx", {
     platform: "macos",
     width: 1280,
@@ -554,16 +556,28 @@ test("renders single-column Layout A home page with quick protocols, scratchpads
   await app.press("switch-home");
   await app.waitUntil(() => app.shows("home-container"), { timeout: 3000 });
 
-  // Centered single-column container (max-w-[680px] centered at x=640)
-  const container = app.layout("home-container")!;
-  expect(container).not.toBeNull();
-  expect(container.width).toBeLessThanOrEqual(680);
-  expect(Math.abs(container.x + container.width / 2 - 640)).toBeLessThan(12);
+  for (const width of [960, 1280]) {
+    await app.setViewport(width, 800);
+    const container = app.layout("home-container")!;
+    const active = app.layout("home-active")!;
+    const recent = app.layout("home-recent")!;
+    expect(container.width).toBeGreaterThan(880);
+    expect(Math.abs(container.x + container.width / 2 - width / 2)).toBeLessThan(12);
+    expect(active.y).toBe(recent.y);
+    expect(active.x + active.width).toBeLessThan(recent.x);
+    expect(app.layout("home-activity")!.x).toBe(active.x);
+    expect(app.layout("home-imports")!.x).toBe(recent.x);
+    expect(app.layout("home-quick-http")!.y).toBe(app.layout("home-quick-grpc")!.y);
+  }
 
-  // Direct actions and 1-click multi-protocol pills
+  // Direct actions and protocol cards
   expect(app.shows("home-open-project-btn")).toBe(true);
   expect(app.shows("home-create-project-btn")).toBe(true);
-  expect(app.shows("home-import-btn")).toBe(true);
+  expect(app.shows("home-quick-input")).toBe(true);
+  expect(app.shows("home-quick-send")).toBe(true);
+  for (const format of ["openapi", "postman", "curl", "mcp"]) {
+    expect(app.shows(`home-import-${format}`)).toBe(true);
+  }
   expect(app.shows("home-quick-http")).toBe(true);
   expect(app.shows("home-quick-ws")).toBe(true);
   expect(app.shows("home-quick-aisse")).toBe(true);
@@ -574,6 +588,9 @@ test("renders single-column Layout A home page with quick protocols, scratchpads
   expect(app.shows("home-open-item-0")).toBe(true);
   const homeTexts = app.texts().join("\n");
   expect(homeTexts).toContain("Payment Platform API");
+  expect(homeTexts).toContain("接口");
+  expect(homeTexts).toContain("模型");
+  expect(homeTexts).toContain("标签页");
   expect(homeTexts).not.toContain("已打开");
   expect(homeTexts).not.toContain("打开 Tab");
 
@@ -608,7 +625,7 @@ test("renders single-column Layout A home page with quick protocols, scratchpads
   await app.press("关闭");
   await app.waitUntil(() => !app.shows("project-hub-dialog"), { timeout: 3000 });
 
-  // 1-click protocol pill creates a WS scratchpad and surfaces it on Home
+  // The WebSocket card creates a scratchpad and surfaces it on Home
   await app.press("home-quick-ws");
   await app.waitUntil(() => app.shows("ws-connect-btn"), { timeout: 3000 });
   await app.press("project-switcher");
@@ -632,6 +649,121 @@ test("renders single-column Layout A home page with quick protocols, scratchpads
   await app.waitUntil(() => app.shows("id:tree-item-ep:collections/order/create_order.http.yaml"), {
     timeout: 4000,
   });
+});
+
+test("Home sends URLs and pasted cURL and replays history and scratchpad tabs", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 860 });
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  const base = await app.fake("wiredeck-native/test-support", "startEchoHttpServer", []) as string;
+  const goHome = async () => {
+    await app.press("project-switcher");
+    await app.press("switch-home");
+    await app.waitUntil(() => app.shows("home-quick-input"));
+  };
+  await goHome();
+  await app.type("home-quick-input", "not a URL");
+  await app.press("home-quick-send");
+  expect(app.shows("home-page")).toBe(true);
+  expect(app.shows("toast-stack-box")).toBe(true);
+  await app.clear("home-quick-input");
+  await app.type("home-quick-input", `${base}/first?flag=hidden-value`);
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.texts().join(" ").includes("echoUrl") && app.texts().includes("200 OK"));
+  expect(app.texts().join(" ")).toContain("/first?flag=hidden-value");
+  await goHome();
+  expect(app.shows("home-history-0")).toBe(true);
+  expect(app.texts().join(" ")).not.toContain("hidden-value");
+  await app.paste("home-quick-input", {
+    text: [`curl -X POST '${base}/second'`, "-H 'X-Test: hello'", "-d 'wiredeck-home-body'"].join(" \\\n"),
+  });
+  expect(app.shows("home-page")).toBe(true);
+  await app.press("home-quick-send");
+  await app.waitUntil(() => app.texts().join(" ").includes("wiredeck-home-body") && app.texts().includes("200 OK"));
+  expect(app.texts().join(" ")).toContain("Headers (1)");
+  await goHome();
+  await app.press("home-history-1");
+  await app.waitUntil(() => app.texts().join(" ").includes("echoUrl"));
+  expect(app.value("http-path-input")).toContain("/first?flag=hidden-value");
+  await goHome();
+  await app.press("home-history-0-send");
+  await app.waitUntil(() => app.texts().includes("200 OK") && app.texts().join(" ").includes("wiredeck-home-body"));
+  await goHome();
+  await app.press("home-activity-scratchpads");
+  await app.press("home-scratchpad-1-send");
+  await app.waitUntil(() => app.value("http-path-input")?.includes("/first") === true && app.texts().includes("200 OK"));
+  await goHome();
+  expect(app.texts().filter((s) => s.endsWith("/first")).length).toBeGreaterThan(1);
+});
+
+test("Home restores project history separately when the environment changed", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 860 });
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  const base = await app.fake("wiredeck-native/test-support", "startEchoHttpServer", []) as string;
+  await app.press("env-switcher");
+  await app.press("switch-env-staging");
+  await app.waitUntil(() => app.texts().includes("Staging 测试环境"));
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  await app.clear("http-path-input");
+  await app.type("http-path-input", `${base}/recorded`);
+  await app.press("send-http-btn");
+  await app.waitUntil(() => app.texts().includes("200 OK"));
+  await app.clear("http-path-input");
+  await app.type("http-path-input", `${base}/unsaved`);
+  await app.press("env-switcher");
+  await app.press("switch-env-local");
+  await app.waitUntil(() => !app.texts().includes("Staging 测试环境"));
+  await app.press("project-switcher");
+  await app.press("switch-home");
+  await app.press("home-history-0-send");
+  await app.waitUntil(() => app.texts().join(" ").includes("当前环境与记录不同"));
+  expect(app.value("http-path-input")).toBe(`${base}/recorded`);
+  expect(app.texts().join(" ")).toContain("echoUrl");
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  expect(app.value("http-path-input")).toBe(`${base}/unsaved`);
+  await app.press("reset-draft-btn");
+  await app.press("env-switcher");
+  await app.press("switch-env-staging");
+  await app.waitUntil(() => app.texts().includes("Staging 测试环境"));
+});
+
+test("Home opens project folders by drop and routes import cards to the selected format", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 900 });
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await app.press("project-switcher");
+  const root = app.texts().find((line) => line.endsWith("demo-project"))!;
+  await app.press("switch-home");
+  await app.dropFiles("home-drop-zone", [`file://${root}/project.yaml`]);
+  await app.waitUntil(() => app.texts().includes("请拖入本地项目目录"));
+  await app.dropFiles("home-drop-zone", [`file://${root}/collections/order/`]);
+  await app.waitUntil(() => app.shows("empty-close-project-btn"));
+  await app.press("project-switcher");
+  await app.press("switch-home");
+  await app.press("home-close-item-1");
+  await app.press("close-confirm-project-btn");
+  await app.waitUntil(() => app.shows("home-recent-item-0"));
+  expect(app.texts()).toContain("local");
+  expect(app.texts()).toContain("刚刚");
+  for (const [format, hint] of [
+    ["openapi", "Swagger 2.0"],
+    ["postman", "Postman Collection v2.1"],
+    ["mcp", "Claude Desktop"],
+    ["curl", "HTTP 与 AI SSE"],
+  ]) {
+    await app.press(`home-import-${format}`);
+    await app.waitUntil(() => app.shows("import-folder-select"));
+    expect(app.texts().join(" ")).toContain(hint);
+    await app.press("关闭");
+    await app.press("project-switcher");
+    await app.press("switch-home");
+  }
+  await app.press("home-close-item-0");
+  await app.press("close-confirm-project-btn");
+  await app.press("home-import-openapi");
+  await app.waitUntil(() => app.shows("project-hub-dialog"));
+  await app.type("open-project-path-input", root);
+  await app.press("open-project-submit-btn");
+  await app.waitUntil(() => app.shows("import-folder-select"));
+  expect(app.texts().join(" ")).toContain("Swagger 2.0");
 });
 
 test("HTTP body editors keep independent drafts and support multipart and binary files", async () => {
@@ -1342,9 +1474,10 @@ test("switches entire workbench, modals, and editors cleanly between zh-CN and e
   await app.press("project-switcher");
   await app.waitUntil(() => app.shows("switch-home"), { timeout: 3000 });
   await app.press("switch-home");
-  await app.waitUntil(() => app.texts().includes("Open"), { timeout: 3000 });
-  expect(app.texts()).toContain("New");
-  expect(app.texts()).toContain("Import");
+  await app.waitUntil(() => app.texts().includes("Open Project"), { timeout: 3000 });
+  expect(app.texts()).toContain("New Project");
+  expect(app.texts()).toContain("Quick Import");
+  expect(app.texts()).toContain("Recent Activity");
 
   // 10. Switch back to zh-CN and reset settings cleanly so persisted SQLite stays deterministic
   await app.press("settings-btn");

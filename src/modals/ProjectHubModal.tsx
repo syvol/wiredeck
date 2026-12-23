@@ -20,6 +20,7 @@ import {
   openTabs,
   pendingCloseAfterArchiveTabId,
   project,
+  projectHubImport,
   projectHubOpen,
   projectHubTab as hubTab,
   recentProjects,
@@ -85,6 +86,7 @@ export function ProjectHubModal() {
   });
 
   const closeModal = () => {
+    projectHubImport.set(null);
     hubTab.set("open");
     archiveRoot.set(null);
     archiveSlug.set("");
@@ -193,7 +195,9 @@ export function ProjectHubModal() {
                   `归档速调请求至项目 YAML · ${archivingTab()?.endpoint.name}`,
                   `Archive Scratchpad to Project YAML · ${archivingTab()?.endpoint.name}`,
                 )
-              : tr("本地 YAML 项目中心 (Local-First Project Hub)", "Local-First YAML Project Hub")}
+              : projectHubImport()
+                ? tr("选择导入目标项目", "Choose an Import Destination")
+                : tr("本地 YAML 项目中心", "Local Project Hub")}
           </Text>
           <Text class="text-[11px] text-muted-foreground line-clamp-1">
             {archivingTab()
@@ -203,7 +207,9 @@ export function ProjectHubModal() {
                     "选择已打开的项目保存副本，原速调请求会保留",
                     "Choose an open project to save a copy; the original scratchpad will be kept",
                   )
-              : tr(
+              : projectHubImport()
+                ? tr("打开或新建项目后，将继续导入。", "Open or create a project to continue importing.")
+                : tr(
                   "一个磁盘目录即一个项目，支持直接打开业务仓库中的 api-docs/ 目录并热重载 Git 变更",
                   "One folder on disk equals one project — open api-docs/ directly in your repo with Git hot reload",
                 )}
@@ -440,8 +446,9 @@ export function ProjectHubModal() {
                       <Button
                         onPress={() => {
                           if (rp().rootPath) {
-                            void switchProject(rp().rootPath ?? "");
-                            closeModal();
+                            void switchProject(rp().rootPath ?? "").then((ok) => {
+                              if (ok) closeModal();
+                            });
                           }
                         }}
                         class={

@@ -46,6 +46,7 @@ function ToolButton(props: {
   label: string;
   icon: TitleIconName;
   tint?: string;
+  selected?: boolean;
   badge?: boolean;
   onPress: () => void;
 }) {
@@ -53,6 +54,7 @@ function ToolButton(props: {
     <Button
       testID={props.id}
       accessibilityLabel={props.label}
+      selected={props.selected}
       tooltip={
         <Tooltip placement="bottom" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
           <Text class="text-xs text-popover-foreground">{props.label}</Text>
@@ -62,7 +64,7 @@ function ToolButton(props: {
       class={
         props.tint
           ? "group h-[25px] w-[26px] items-center justify-center rounded-md focus-visible:bg-accent shrink-0"
-          : "h-7 w-7 items-center justify-center rounded-md hover:bg-accent focus-visible:bg-accent shrink-0"
+          : "h-7 w-7 items-center justify-center rounded-md hover:bg-accent selected:bg-accent focus-visible:bg-accent shrink-0"
       }
     >
       <If when={props.tint}>
@@ -71,7 +73,7 @@ function ToolButton(props: {
           style={{ backgroundColor: props.tint }}
         />
       </If>
-      <TitleIcon name={props.icon} size={props.tint ? 15 : 16} color={props.tint} />
+      <TitleIcon name={props.icon} size={props.tint ? 15 : 16} color={props.selected ? token("primary") : props.tint} />
       <If when={props.badge}>
         <View class="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-primary pointer-events-none" />
       </If>
@@ -116,7 +118,14 @@ export function AppTitleBar() {
   return (
     <TitleBar class="h-11 bg-[#f8f9fb] dark:bg-[#111925] border-b border-border/60 items-center">
       <View class="flex-row items-center pl-2 pr-2 min-w-0 shrink-0" style={{ width: leftWidth() }}>
-        <View class="flex-row items-center min-w-0 shrink pl-0.5 rounded-lg hover:bg-accent/40">
+        <ToolButton
+          id="home-btn"
+          icon="home"
+          label={tr("首页", "Home")}
+          selected={isHome()}
+          onPress={showHome}
+        />
+        <View class="flex-row items-center min-w-0 shrink ml-1 pl-0.5 rounded-lg hover:bg-accent/40">
           <ToolButton
             id="project-hub-btn"
             icon="folder"
@@ -235,7 +244,7 @@ export function AppTitleBar() {
         onOpenChange={(e) => { if (!e.open) close(); }}
         backdropClass="bg-transparent"
         class="w-full h-full items-start justify-start"
-        style={{ pointerEvents: "box-none", paddingTop: 42, paddingLeft: titleBar().left + 8 }}
+        style={{ pointerEvents: "box-none", paddingTop: 42, paddingLeft: titleBar().left + 8 + 28 + 4 }}
       >
         <View
           testID="project-switcher-popover"
