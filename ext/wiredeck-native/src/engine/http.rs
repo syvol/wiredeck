@@ -528,7 +528,7 @@ pub async fn fetch_remote_text_with_settings(
         .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
     {
         let ua = if settings.request.default_user_agent.trim().is_empty() {
-            "Wiredeck/0.1.2"
+            "Wiredeck/0.1.3"
         } else {
             settings.request.default_user_agent.trim()
         };
