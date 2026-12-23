@@ -90,8 +90,8 @@ export function BottomDrawer() {
               >
                 <Text class="text-[11px] font-medium text-foreground">
                   {tr(
-                    `MCP Stderr 终端 (${terminalLines().length})`,
-                    `MCP Stderr Terminal (${terminalLines().length})`,
+                    `MCP 终端 (${terminalLines().length})`,
+                    `MCP Terminal (${terminalLines().length})`,
                   )}
                 </Text>
               </Tab>

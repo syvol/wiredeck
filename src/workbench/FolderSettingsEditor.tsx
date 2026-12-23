@@ -291,7 +291,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
 
                 <View class="w-28 gap-1">
                   <Text class="text-[11px] font-medium text-muted-foreground">
-                    {tr("排序权重 (order)", "Sort Order")}
+                    {tr("排序权重", "Sort Order")}
                   </Text>
                   <Input
                     testID="folder-settings-order-input"
@@ -312,7 +312,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
               <View class="flex-row items-center gap-3 flex-wrap">
                 <View class="w-60 gap-1">
                   <Text class="text-[11px] font-medium text-muted-foreground">
-                    {tr("默认前置服务 (service)", "Default Service (service)")}
+                    {tr("默认前置服务", "Default Service")}
                   </Text>
                   <AppSelect
                     testID="folder-service-select"
@@ -340,7 +340,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
 
                 <View class="flex-1 min-w-52 gap-1">
                   <Text class="text-[11px] font-medium text-muted-foreground">
-                    {tr("统一路径前缀 (path_prefix)", "Path Prefix (path_prefix)")}
+                    {tr("统一路径前缀", "Path Prefix")}
                   </Text>
                   <Input
                     testID="folder-path-prefix-input"

@@ -114,18 +114,18 @@ export function CommandPalette() {
 
     if (p) {
       items.push(
-        { id: "action:project-settings", label: tr("打开项目设置 (project.yaml — 鉴权 / 全局变量 / 脚本 / Proto)", "Open Project Settings (project.yaml — Auth / Globals / Scripts / Proto)"), keywords: ["project", "settings", "项目设置"], group: tr("项目与目录", "Project & Folders") },
-        { id: "action:new-folder", label: tr("新建接口目录 (_folder.yaml)...", "New Endpoint Folder (_folder.yaml)..."), keywords: ["folder", "目录", "new"], group: tr("项目与目录", "Project & Folders") },
+        { id: "action:project-settings", label: tr("打开项目设置（鉴权 / 全局变量 / 脚本 / Proto）", "Open Project Settings (Auth / Globals / Scripts / Proto)"), keywords: ["project", "settings", "项目设置"], group: tr("项目与目录", "Project & Folders") },
+        { id: "action:new-folder", label: tr("新建接口目录...", "New Folder..."), keywords: ["folder", "目录", "new"], group: tr("项目与目录", "Project & Folders") },
         ...(p.folders ?? []).map((f) => ({
           id: `folder:${f.relPath}`,
-          label: `[${tr("目录", "Folder")}] ${f.name || f.relPath}  (${f.relPath}/_folder.yaml)`,
+          label: `[${tr("目录", "Folder")}] ${f.name || f.relPath}`,
           keywords: ["folder", "目录", f.relPath ?? "", f.name ?? ""],
           group: tr("项目与目录", "Project & Folders"),
         })),
-        { id: "action:reload-git", label: tr("重新扫描磁盘 YAML (Git 热重载)", "Rescan Disk YAML (Git Hot Reload)"), keywords: ["reload", "git", "yaml", "重载"], group: tr("快捷操作", "Quick Actions") },
+        { id: "action:reload-git", label: tr("重新加载项目文件", "Reload Project Files"), keywords: ["reload", "git", "yaml", "重载"], group: tr("快捷操作", "Quick Actions") },
         { id: "action:open-env", label: tr("管理环境、多前置服务与 .env.local 密钥", "Manage Environments, Services & .env.local Secrets"), keywords: ["env", "environment", "secrets", "环境"], group: tr("快捷操作", "Quick Actions"), shortcut: "mod+e" },
         { id: "action:open-export", label: tr("导出项目文档 (Markdown / OpenAPI 3.1 / 离线 HTML)", "Export Project Docs (Markdown / OpenAPI 3.1 / Offline HTML)"), keywords: ["export", "markdown", "openapi", "html", "导出"], group: tr("快捷操作", "Quick Actions") },
-        { id: "action:open-diff", label: tr("对比当前响应与历史记录 / 文档规范 (DiffView)", "Diff Current Response vs History / Spec (DiffView)"), keywords: ["diff", "history", "compare", "对比"], group: tr("快捷操作", "Quick Actions"), shortcut: "mod+d" },
+        { id: "action:open-diff", label: tr("对比当前响应与历史记录 / 文档规范", "Compare Current Response with History / Spec"), keywords: ["diff", "history", "compare", "对比"], group: tr("快捷操作", "Quick Actions"), shortcut: "mod+d" },
       );
     }
     return items;

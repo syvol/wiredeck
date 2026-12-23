@@ -129,8 +129,8 @@ export function SmartCodeEditor(props: SmartCodeEditorProps) {
         if (inner.startsWith("$")) {
           hoverHint.set(
             tr(
-              `⚡ 动态函数 {{${inner}}}（发包时由 Rust 引擎实时计算）`,
-              `⚡ Dynamic function {{${inner}}} (evaluated at send time by Rust engine)`,
+              `⚡ 动态函数 {{${inner}}}（发送时自动生成）`,
+              `⚡ Dynamic function {{${inner}}} (generated automatically on send)`,
             ),
           );
           return;

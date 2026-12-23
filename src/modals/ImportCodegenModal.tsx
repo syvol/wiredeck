@@ -1646,7 +1646,7 @@ export function NewEndpointModal() {
         class="w-[460px] max-w-[92%] bg-card border border-border rounded-xl shadow-2xl p-4 gap-3"
       >
       <Text class="text-sm font-bold text-foreground">
-        {tr("新建多协议接口 (YAML 落盘)", "New Multi-Protocol Endpoint (YAML)")}
+        {tr("新建多协议接口", "New Endpoint")}
       </Text>
 
       <View class="gap-1">
@@ -1760,7 +1760,7 @@ export function NewFolderModal() {
         style={{ pointerEvents: "auto" }}
         class="w-[460px] max-w-[92%] bg-card border border-border rounded-xl shadow-2xl p-4 gap-3"
       >
-        <Text class="text-sm font-bold text-foreground">{tr("新建接口目录 (_folder.yaml)", "New Endpoint Folder (_folder.yaml)")}</Text>
+        <Text class="text-sm font-bold text-foreground">{tr("新建接口目录", "New Folder")}</Text>
 
         <View class="gap-1">
           <Text class="text-xs text-muted-foreground">{tr("上级目录", "Parent Folder")}</Text>
@@ -1850,8 +1850,8 @@ const SCRATCHPAD_PROTOCOLS: {
     color: "#22c55e",
     titleZh: "HTTP / REST / GraphQL",
     titleEn: "HTTP / REST / GraphQL",
-    descZh: "支持全量 MDN 方法、自定义 Method、五段耗时瀑布图与契约偏离检测",
-    descEn: "Full MDN & custom methods, 5-stage timing waterfall, and contract drift detection",
+    descZh: "支持标准与自定义请求方法、阶段耗时分析与响应结构校验",
+    descEn: "Standard & custom HTTP methods, request timing breakdown, and response validation",
   },
   {
     kind: "ws",
@@ -1886,8 +1886,8 @@ const SCRATCHPAD_PROTOCOLS: {
     color: "#06b6d4",
     titleZh: "gRPC / Protobuf 调用",
     titleEn: "gRPC / Protobuf",
-    descZh: "免 protoc 直接解析 .proto 或 Server Reflection，支持 Unary 与双向流",
-    descEn: "Zero-protoc .proto parsing or Server Reflection with Unary and streaming support",
+    descZh: "直接加载 .proto 文件或服务端反射，支持单次调用与流式通信",
+    descEn: "Load .proto files or Server Reflection directly, supporting Unary and streaming calls",
   },
 ];
 

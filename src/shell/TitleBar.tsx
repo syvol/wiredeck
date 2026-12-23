@@ -324,7 +324,7 @@ export function AppTitleBar() {
             >
               <TitleIcon name="sliders" />
               <Text class="text-xs font-medium text-foreground">
-                {tr("项目设置 (project.yaml)", "Project Settings (project.yaml)")}
+                {tr("项目设置", "Project Settings")}
               </Text>
             </Button>
           </If>

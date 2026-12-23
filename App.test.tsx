@@ -1303,7 +1303,7 @@ test("switches entire workbench, modals, and editors cleanly between zh-CN and e
   await app.waitUntil(() => app.shows("env-manager-dialog"), { timeout: 3000 });
   const envTexts = app.texts().join("\n");
   expect(envTexts).toContain("Environments, Services & 4-Layer Variables");
-  expect(envTexts).toContain("Save Env YAML");
+  expect(envTexts).toContain("Save Environment");
   expect(envTexts).toContain("Set Active");
   await app.press("env-close-btn");
   await app.waitUntil(() => !app.shows("env-manager-dialog"), { timeout: 3000 });

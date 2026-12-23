@@ -981,7 +981,7 @@ export function HttpPanel(props: HttpPanelProps) {
                 <View class="gap-1.5">
                   <View class="flex-row items-center justify-between">
                     <Text class="text-xs font-semibold text-foreground">
-                      {tr("零代码变量提取 (Rust JSONPath → Runtime 变量)", "Zero-Code Variable Extraction (Rust JSONPath → Runtime Vars)")}
+                      {tr("响应变量提取", "Response Variable Extraction")}
                     </Text>
                     <Button
                       onPress={() =>
@@ -1076,7 +1076,7 @@ export function HttpPanel(props: HttpPanelProps) {
                 <View class="gap-1.5">
                   <View class="flex-row items-center justify-between">
                     <Text class="text-xs font-semibold text-foreground">
-                      {tr("声明式断言 (Rust 原生执行 < 0.1ms)", "Declarative Assertions (Native Rust < 0.1ms)")}
+                      {tr("响应断言", "Response Assertions")}
                     </Text>
                     <Button
                       onPress={() =>
@@ -1208,8 +1208,8 @@ export function HttpPanel(props: HttpPanelProps) {
                 </If>
                 <Text class="text-xs text-muted-foreground">
                   {tr(
-                    "点击「Send ⌘↩」执行请求 — 将采集 DNS / TCP / TLS / TTFB / 下载五段微秒耗时并自动执行契约偏离检测",
-                    'Click "Send ⌘↩" to execute — captures 5-stage microsecond timings (DNS/TCP/TLS/TTFB/Download) and checks contract drift',
+                    "点击「Send ⌘↩」发送请求查看响应结果",
+                    'Click "Send ⌘↩" to send the request and inspect the response',
                   )}
                 </Text>
               </View>
@@ -1278,7 +1278,7 @@ export function HttpPanel(props: HttpPanelProps) {
                     [
                       ["body", tr("响应 Body", "Response Body")],
                       ["headers", `Headers (${(res().headers ?? []).length})`],
-                      ["waterfall", tr("五段耗时瀑布 & TLS", "Timing Waterfall & TLS")],
+                      ["waterfall", tr("耗时分析 & TLS", "Timing & TLS")],
                       [
                         "assertions",
                         tr(
@@ -1338,7 +1338,7 @@ export function HttpPanel(props: HttpPanelProps) {
                 <If when={respSubTab() === "waterfall"}>
                   <View class="flex-1 bg-card border border-border rounded-md p-3 gap-2">
                     <Text class="text-xs font-semibold text-foreground">
-                      {tr("五段微秒级耗时瀑布", "5-Stage Microsecond Timing Waterfall")} · {res().remoteAddr} · {res().tlsSummary}
+                      {tr("请求阶段耗时", "Request Timing Breakdown")} · {res().remoteAddr} · {res().tlsSummary}
                     </Text>
                     {(
                       [
@@ -1391,7 +1391,7 @@ export function HttpPanel(props: HttpPanelProps) {
                       <If when={Object.keys(res().extractedVars ?? {}).length > 0}>
                         <View class="mt-2 p-2 rounded bg-primary/10 border border-primary/30 gap-1">
                           <Text class="text-xs font-semibold text-primary">
-                            {tr("已提取至本地 Runtime 变量（未改动 Git 文件）：", "Extracted to local Runtime variables (Git files untouched):")}
+                            {tr("已提取至临时变量：", "Extracted to runtime variables:")}
                           </Text>
                           <Each of={Object.entries(res().extractedVars ?? {})} key={(e) => e[0]}>
                             {(entry) => (

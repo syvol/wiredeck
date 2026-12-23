@@ -394,8 +394,8 @@ export function EnvManagerModal() {
           </Text>
           <Text class="text-[11px] text-muted-foreground line-clamp-1">
             {tr(
-              "优先级：Runtime (SQLite) > .env.local 密钥 (Git 忽略) > 当前环境 YAML > 全局变量",
-              "Precedence: Runtime (SQLite) > .env.local Secrets (Git-ignored) > Active Env YAML > Globals",
+              "优先级：临时变量 > 本地密钥 (.env.local) > 当前环境变量 > 全局变量",
+              "Precedence: Runtime Variables > Local Secrets (.env.local) > Active Environment > Globals",
             )}
           </Text>
         </View>
@@ -462,7 +462,7 @@ export function EnvManagerModal() {
                   : "text-xs font-medium text-muted-foreground"
               }
             >
-              {tr("环境与多服务 (YAML)", "Environments & Services (YAML)")}{dirtyEnvIds().length > 0 ? " ●" : ""}
+              {tr("环境与多服务", "Environments & Services")}{dirtyEnvIds().length > 0 ? " ●" : ""}
             </Text>
           </Tab>
           <Tab
@@ -478,7 +478,7 @@ export function EnvManagerModal() {
                   : "text-xs font-medium text-muted-foreground"
               }
             >
-              {tr("🔒 本地私有密钥 (.env.local)", "🔒 Local Secrets (.env.local)")}
+              {tr("🔒 本地私有密钥", "🔒 Local Secrets")}
             </Text>
           </Tab>
           <Tab
@@ -493,7 +493,7 @@ export function EnvManagerModal() {
                   : "text-xs font-medium text-muted-foreground"
               }
             >
-              {tr("⚡ Runtime 运行态变量 (SQLite)", "⚡ Runtime Variables (SQLite)")}
+              {tr("⚡ 临时变量", "⚡ Runtime Variables")}
             </Text>
           </Tab>
         </Tabs>
@@ -616,7 +616,7 @@ export function EnvManagerModal() {
                     class="h-8 px-3 rounded bg-primary items-center justify-center"
                   >
                     <Text class="text-xs font-semibold text-primary-foreground">
-                      {tr("保存环境 YAML", "Save Env YAML")}{isEnvDirty(effectiveEnvId()) ? " ●" : ""}
+                      {tr("保存环境", "Save Environment")}{isEnvDirty(effectiveEnvId()) ? " ●" : ""}
                     </Text>
                   </Button>
                 </View>
@@ -729,10 +729,7 @@ export function EnvManagerModal() {
               <View class="gap-1.5">
                 <View class="flex-row items-center justify-between">
                   <Text class="text-xs font-semibold text-foreground">
-                    {tr(
-                      "多前置服务地址 (Services — HTTP / AI SSE / WS / gRPC 一键联动)",
-                      "Multi-Service Base URLs (Services — HTTP / AI SSE / WS / gRPC)",
-                    )}
+                    {tr("多前置服务地址", "Service Base URLs")}
                   </Text>
                   <Button
                     testID="env-add-service-btn"
@@ -807,7 +804,7 @@ export function EnvManagerModal() {
               <View class="gap-1.5">
                 <View class="flex-row items-center justify-between">
                   <Text class="text-xs font-semibold text-foreground">
-                    {tr("团队共享变量 (Git 跟踪)", "Shared Team Variables (Git-Tracked)")}
+                    {tr("环境变量", "Environment Variables")}
                   </Text>
                   <Button
                     onPress={() =>
@@ -1039,7 +1036,7 @@ export function EnvManagerModal() {
             />
             <Input
               value={newRtVal()}
-              placeholder={tr("临时覆盖值（存 SQLite，不弄脏 Git）", "Ephemeral override (stored in SQLite, keeps Git clean)")}
+              placeholder={tr("临时覆盖值（仅本地生效，不写入项目文件）", "Temporary override (local only, not written to project files)")}
               onChange={(e) => newRtVal.set(e.value)}
               class="flex-1 h-8 px-2 text-xs font-mono bg-background text-foreground border border-input rounded"
             />
@@ -1053,7 +1050,7 @@ export function EnvManagerModal() {
               }}
               class="h-8 px-3 rounded bg-primary items-center justify-center shrink-0"
             >
-              <Text class="text-xs font-semibold text-primary-foreground">{tr("写入 Runtime", "Save Runtime")}</Text>
+              <Text class="text-xs font-semibold text-primary-foreground">{tr("保存变量", "Save Variable")}</Text>
             </Button>
           </View>
 

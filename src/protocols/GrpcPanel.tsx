@@ -117,7 +117,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
         <AppSelect
           value={props.tab().endpoint.grpcSchemaMode || "proto_file"}
           options={[
-            { value: "proto_file", title: tr("Proto 文件", "Proto File"), subtitle: tr("protox 纯 Rust 解析", "Pure-Rust protox parser") },
+            { value: "proto_file", title: tr("Proto 文件", "Proto File"), subtitle: tr("本地 .proto 定义", "Local .proto definition") },
             { value: "reflection", title: "Server Reflection", subtitle: "v1 / v1alpha" },
           ]}
           onChange={(val) => {
@@ -346,10 +346,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
               value={() => props.tab().endpoint.body ?? "{}"}
               language={() => "json"}
               schemaFields={() => selectedMethod()?.inputFields ?? []}
-              toolbarLabel={tr(
-                "JSON 请求体 (Rust prost-reflect 实时转码为 Protobuf Wire 帧)",
-                "JSON Request (encoded to Protobuf wire frame via Rust prost-reflect)",
-              )}
+              toolbarLabel={tr("请求消息 (JSON)", "Request Message (JSON)")}
               onChange={(val) => updateTabDraft(props.tab().id, (ep) => ({ ...ep, body: val }))}
             />
           </If>

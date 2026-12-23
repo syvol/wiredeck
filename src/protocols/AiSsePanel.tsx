@@ -262,8 +262,8 @@ export function AiSsePanel(props: AiSsePanelProps) {
               value={() => props.tab().endpoint.body ?? ""}
               language={() => "json"}
               toolbarLabel={tr(
-                "LLM Request Payload (发包时自动注入已挂载的 MCP Tools)",
-                "LLM Request Payload (auto-injects mounted MCP tools on send)",
+                "请求体 (自动注入已挂载的 MCP 工具)",
+                "Request Payload (auto-injects mounted MCP tools)",
               )}
               onChange={(val) => updateTabDraft(props.tab().id, (ep) => ({ ...ep, body: val }))}
             />
@@ -291,8 +291,8 @@ export function AiSsePanel(props: AiSsePanelProps) {
                 </Text>
                 <Text class="text-[11px] text-muted-foreground">
                   {tr(
-                    "勾选下方项目内 MCP Server 后，发送请求时 Rust 引擎将自动把其 `tools/list` 注入大模型 `tools` 字段；收到模型 `tool_calls` 后可一键由本地 MCP 执行并自动续写下一轮流式对话。",
-                    "Select project MCP servers below to auto-inject their `tools/list` into the LLM `tools` field. When `tool_calls` arrive, execute them locally via MCP and continue streaming in one click.",
+                    "勾选下方项目内的 MCP 服务后，发送请求时会自动注入可用工具列表；收到模型工具调用后可一键执行并继续对话。",
+                    "Select MCP services below to automatically include their tools in the request. When the model requests a tool call, run it and continue the conversation in one click.",
                   )}
                 </Text>
                 <Each of={projectMcpServers()} key={(m) => m.relPath ?? ""}>

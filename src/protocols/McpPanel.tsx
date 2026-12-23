@@ -131,9 +131,9 @@ export function McpPanel(props: McpPanelProps) {
         <AppSelect
           value={props.tab().endpoint.mcpTransportType || "streamable_http"}
           options={[
-            { value: "streamable_http", title: "Streamable HTTP", subtitle: tr("新版标准单端点", "Modern single-endpoint standard") },
-            { value: "stdio", title: "stdio", subtitle: tr("本地子进程", "Local subprocess") },
-            { value: "sse", title: "HTTP + SSE", subtitle: tr("Legacy 兼容模式", "Legacy compatibility mode") },
+            { value: "streamable_http", title: "Streamable HTTP", subtitle: tr("推荐 HTTP 传输", "Recommended HTTP transport") },
+            { value: "stdio", title: "stdio", subtitle: tr("本地命令行启动", "Local command") },
+            { value: "sse", title: "HTTP + SSE", subtitle: tr("传统 SSE 传输", "SSE transport") },
           ]}
           onChange={(val) => {
             if (val) {
@@ -191,7 +191,7 @@ export function McpPanel(props: McpPanelProps) {
           }}
           class="h-8 px-2.5 rounded bg-secondary border border-border items-center justify-center"
         >
-          <Text class="text-xs text-secondary-foreground">{tr("Stderr 终端", "Stderr Terminal")}</Text>
+          <Text class="text-xs text-secondary-foreground">{tr("MCP 终端", "MCP Terminal")}</Text>
         </Button>
 
         <Button
@@ -220,7 +220,7 @@ export function McpPanel(props: McpPanelProps) {
         <View class="flex-row items-center gap-2">
           <Text class="text-[11px] font-mono text-foreground">
             {tr("状态:", "Status:")}{" "}
-            {st()?.status ?? tr("offline (展示 YAML 离线文档快照)", "offline (showing YAML offline snapshot)")}
+            {st()?.status ?? tr("未连接（展示已保存的工具快照）", "Disconnected (showing saved tools snapshot)")}
           </Text>
           <If when={Boolean(st()?.error)}>
             <Text class="text-[11px] font-mono text-destructive">· {st()?.error}</Text>
@@ -232,7 +232,7 @@ export function McpPanel(props: McpPanelProps) {
             class="px-2 py-0.5 rounded bg-secondary border border-border"
           >
             <Text class="text-[10px] text-secondary-foreground">
-              {tr("固化 Tools 快照至 YAML", "Save Tools Snapshot to YAML")}
+              {tr("保存工具快照", "Save Tools Snapshot")}
             </Text>
           </Button>
           <Button
@@ -283,7 +283,7 @@ export function McpPanel(props: McpPanelProps) {
             <Text class="text-[11px] font-semibold text-muted-foreground">
               {(st()?.mcpTools ?? []).length > 0
                 ? tr("在线探测 Tools", "Live Discovered Tools")
-                : tr("YAML 离线 Tools 快照", "Offline YAML Tools Snapshot")}
+                : tr("已保存的工具快照", "Saved Tools Snapshot")}
             </Text>
             <Scroll class="flex-1">
               <View class="gap-1.5">

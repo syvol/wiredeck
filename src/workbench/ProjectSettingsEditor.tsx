@@ -528,7 +528,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                 {tr("四层变量优先级:", "4-Layer Precedence:")}
               </Text>
               <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
-                <Text class="text-[10px] font-mono text-muted-foreground">Runtime</Text>
+                <Text class="text-[10px] font-mono text-muted-foreground">{tr("临时变量", "Runtime")}</Text>
               </View>
               <Text class="text-[10px] text-muted-foreground">&gt;</Text>
               <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
@@ -537,13 +537,13 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
               <Text class="text-[10px] text-muted-foreground">&gt;</Text>
               <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
                 <Text class="text-[10px] font-mono text-muted-foreground">
-                  {tr("环境 YAML", "Env YAML")}
+                  {tr("环境变量", "Environment")}
                 </Text>
               </View>
               <Text class="text-[10px] text-muted-foreground">&gt;</Text>
               <View class="px-1.5 py-0.5 rounded bg-primary/15 border border-primary/40">
                 <Text class="text-[10px] font-mono font-semibold text-primary">
-                  {tr("项目 globals", "Project globals")}
+                  {tr("全局变量", "Globals")}
                 </Text>
               </View>
             </View>
@@ -647,7 +647,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
             <Text class="text-[10px] text-muted-foreground">→</Text>
             <View class="px-1.5 py-0.5 rounded bg-secondary border border-border">
               <Text class="text-[10px] text-muted-foreground">
-                {tr("2. 目录 (_folder.yaml)", "2. Folder (_folder.yaml)")}
+                {tr("2. 目录", "2. Folder")}
               </Text>
             </View>
             <Text class="text-[10px] text-muted-foreground">→</Text>
@@ -739,8 +739,8 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
                 <View class="flex-row items-center justify-between px-2.5 py-1.5 bg-muted/60 border-b border-border">
                   <Text class="text-[11px] font-semibold text-muted-foreground">
                     {tr(
-                      "项目公共断言 (Rust 原生执行 · 级联所有接口)",
-                      "Project Common Assertions (Native Rust · cascades to all endpoints)",
+                      "项目公共断言（对所有接口生效）",
+                      "Project Common Assertions (applies to all endpoints)",
                     )}
                   </Text>
                   <Button

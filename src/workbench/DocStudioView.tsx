@@ -404,8 +404,8 @@ export function DocStudioView(props: DocStudioViewProps) {
           <View class="gap-1.5">
             <Text class="text-xs font-semibold text-muted-foreground">
               {tr(
-                "gRPC Protobuf 服务契约 (protox 自动解析源码注释)",
-                "gRPC Protobuf Contract (parsed from .proto via protox)",
+                "gRPC 服务接口定义",
+                "gRPC Service Definition",
               )}
             </Text>
             <Each of={props.tab().grpcServices} key={(s) => s.fullName ?? ""}>

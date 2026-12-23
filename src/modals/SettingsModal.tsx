@@ -40,7 +40,7 @@ const NAV_ITEMS: { id: SettingsSection; icon: TitleIconName; zh: string; en: str
   { id: "general", icon: "sliders", zh: "通用请求设置", en: "General Request" },
   { id: "certificates", icon: "shield", zh: "证书管理", en: "Certificates" },
   { id: "appearance", icon: "monitor", zh: "外观主题", en: "Appearance" },
-  { id: "i18n", icon: "language", zh: "语言 (i18n)", en: "Language (i18n)" },
+  { id: "i18n", icon: "language", zh: "界面语言", en: "Language" },
   { id: "shortcuts", icon: "keyboard", zh: "快捷键", en: "Shortcuts" },
   { id: "updates", icon: "import", zh: "软件更新", en: "Software Update" },
 ];
@@ -608,8 +608,8 @@ function CertificatesPane() {
       <SettingCard
         title={tr("自定义 CA 根证书 (PEM / CRT)", "Custom CA Root Certificates (PEM / CRT)")}
         subtitle={tr(
-          "用于信任企业内网自签名 CA 或抓包代理根证书，自动注入 rustls 根信任链",
-          "Trusted custom CA roots automatically merged into the native rustls certificate store.",
+          "用于信任企业内网自签名证书或抓包代理根证书",
+          "Trust internal self-signed certificates or debugging proxy root CAs.",
         )}
       >
         <View class="flex-row justify-end">
@@ -689,7 +689,7 @@ function CertificatesPane() {
           when={caCerts().length > 0}
           else={
             <Text class="text-xs text-muted-foreground py-2">
-              {tr("尚未导入自定义 CA 根证书（当前仅使用内置 WebPKI 根证书）", "No custom CA certificates added.")}
+              {tr("尚未添加自定义 CA 根证书", "No custom CA certificates added.")}
             </Text>
           }
         >
@@ -1073,7 +1073,7 @@ function LanguagePane() {
   return (
     <View class="gap-4">
       <SettingCard
-        title={tr("界面显示语言 (i18n)", "Display Language (i18n)")}
+        title={tr("界面显示语言", "Display Language")}
         subtitle={tr(
           "切换后立即生效，并同步至系统原生控件与日期/数字格式",
           "Takes effect immediately across the interface and native locale formatting.",

@@ -266,11 +266,11 @@ export function AppSidebar() {
                   <If when={Boolean(project())}>
                     <Button
                       testID="sidebar-project-settings-btn"
-                      accessibilityLabel={tr("项目设置 (project.yaml)", "Project Settings (project.yaml)")}
+                      accessibilityLabel={tr("项目设置", "Project Settings")}
                       tooltip={
                         <Tooltip placement="bottom" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
                           <Text class="text-xs text-popover-foreground">
-                            {tr("项目设置 (project.yaml)", "Project Settings (project.yaml)")}
+                            {tr("项目设置", "Project Settings")}
                           </Text>
                         </Tooltip>
                       }
@@ -449,7 +449,7 @@ export function AppSidebar() {
                         Menu.popup(
                           [
                             {
-                              label: tr("目录设置 (_folder.yaml)", "Folder Settings (_folder.yaml)"),
+                              label: tr("目录设置", "Folder Settings"),
                               onSelect: () => openFolderSettingsTab(fp),
                             },
                             { type: "separator" },
@@ -527,7 +527,7 @@ export function AppSidebar() {
                             },
                             { type: "separator" },
                             {
-                              label: tr("删除此 YAML 接口文件", "Delete YAML Endpoint"),
+                              label: tr("删除此接口", "Delete Endpoint"),
                               onSelect: () => {
                                 if (ep.relPath) void deleteEndpointFromProject(ep.relPath);
                               },
@@ -762,7 +762,7 @@ export function AppSidebar() {
         <If when={sidebarSection() === "runner"}>
           <View class="flex-1 flex-col p-2.5 gap-2 overflow-hidden">
             <Text class="text-xs font-semibold text-foreground">
-              {tr("批量集合测试 (Collection Runner)", "Collection Runner")}
+              {tr("批量集合测试", "Collection Runner")}
             </Text>
             <Input
               value={runnerFolder()}
