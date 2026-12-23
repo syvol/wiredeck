@@ -1322,12 +1322,12 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   const tmpFolderPath = "collections/order/refund_e2e_tmp";
   const tmpFolderTabId = `id:workbench-tab-folder:${tmpFolderPath}`;
   // Clean up first if an interrupted earlier test left it behind
-  if (app.shows(`id:folder-settings-btn-${tmpFolderPath}`)) {
-    await app.press(`id:folder-settings-btn-${tmpFolderPath}`);
+  if (app.shows(`id:tree-item-folder:${tmpFolderPath}`)) {
+    await app.press(`id:tree-item-folder:${tmpFolderPath}`);
     await app.waitUntil(() => app.shows("folder-delete-btn"), { timeout: 3000 });
     await app.press("folder-delete-btn");
     await app.press("folder-delete-confirm-btn");
-    await app.waitUntil(() => !app.shows(`id:folder-settings-btn-${tmpFolderPath}`), { timeout: 3000 });
+    await app.waitUntil(() => !app.shows(`id:tree-item-folder:${tmpFolderPath}`), { timeout: 3000 });
   }
 
   await app.press("sidebar-create-menu-btn");
@@ -1544,7 +1544,7 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   await app.waitUntil(() => app.shows("folder-delete-confirm-btn"), { timeout: 3000 });
   await app.press("folder-delete-confirm-btn");
   await app.waitUntil(() => !app.shows(tmpFolderTabId), { timeout: 4000 });
-  await app.waitUntil(() => !app.shows(`id:folder-settings-btn-${tmpFolderPath}`), { timeout: 4000 });
+  await app.waitUntil(() => !app.shows(`id:tree-item-folder:${tmpFolderPath}`), { timeout: 4000 });
 });
 
 test("switches entire workbench, modals, and editors cleanly between zh-CN and en-US", async () => {
@@ -1805,7 +1805,7 @@ test("manages filtered endpoints in project and nested folder settings", async (
   const first = `${folder}/bulk_first.http.yaml`;
   const second = `${folder}/child/bulk_second.http.yaml`;
   const moved = `${folder}/bulk_second.http.yaml`;
-  const folderButton = `id:folder-settings-btn-${folder}`;
+  const folderButton = `id:tree-item-folder:${folder}`;
   const createFolder = async (name: string) => {
     await app.type("new-folder-name-input", name);
     await app.type("new-folder-slug-input", name);
@@ -1997,4 +1997,47 @@ test("keeps the selected project and request visible when both tab rows overflow
   expect(close.clipped).toBe(false);
   expect(close.x + close.width).toBeLessThan(environment.x);
   expect(app.layout("workbench-environment")!.x).toBe(environment.x);
+});
+
+test("opens folder detail page on folder click and only expands or collapses on left chevron click", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+
+  const folderItem = "id:tree-item-folder:collections/order";
+  const folderToggle = "id:folder-toggle-btn-collections/order";
+  const folderTab = "id:workbench-tab-folder:collections/order";
+  const childEndpoint = "id:tree-item-ep:collections/order/create_order.http.yaml";
+
+  // Right-side folder settings icon is removed and folder starts expanded
+  expect(app.shows("id:folder-settings-btn-collections/order")).toBe(false);
+  expect(app.shows(childEndpoint)).toBe(true);
+
+  // Clicking the folder row opens its folder detail page without collapsing it
+  await app.press(folderItem);
+  await app.waitUntil(() => app.shows("folder-settings-editor"), { timeout: 3000 });
+  expect(app.shows(folderTab)).toBe(true);
+  expect(app.shows(childEndpoint)).toBe(true);
+
+  // Switch to an endpoint tab and close the folder tab, then click the left chevron:
+  // should collapse the folder WITHOUT opening the folder detail page
+  await app.press(childEndpoint);
+  await app.waitUntil(() => app.shows("http-path-input"), { timeout: 3000 });
+  await app.press("id:close-tab-folder:collections/order");
+  await app.waitUntil(() => !app.shows(folderTab), { timeout: 3000 });
+
+  await app.press(folderToggle);
+  await app.waitUntil(() => !app.shows(childEndpoint), { timeout: 3000 });
+  expect(app.shows(folderTab)).toBe(false);
+  expect(app.shows("folder-settings-editor")).toBe(false);
+  expect(app.shows("http-path-input")).toBe(true);
+
+  // Clicking the folder row while collapsed opens its detail page without expanding it
+  await app.press(folderItem);
+  await app.waitUntil(() => app.shows("folder-settings-editor"), { timeout: 3000 });
+  expect(app.shows(folderTab)).toBe(true);
+  expect(app.shows(childEndpoint)).toBe(false);
+
+  // Clicking the left chevron expands the folder back
+  await app.press(folderToggle);
+  await app.waitUntil(() => app.shows(childEndpoint), { timeout: 3000 });
 });
