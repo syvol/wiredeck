@@ -3,7 +3,7 @@
 //! 4-Mode Spec×Debug state, 3-layer SQLite Working Drafts, Unary results,
 //! 16ms-coalesced StreamSessions, AI SSE × MCP tool bridge, and Modals.
 
-import { batch, colorScheme, computed, setColorScheme, setFontScale, signal, type Signal } from "nsh";
+import { batch, colorScheme, computed, linkedSignal, setColorScheme, setFontScale, signal, type Signal } from "nsh";
 import { setLocale } from "nsh/i18n";
 import {
   EngineApi,
@@ -13,6 +13,7 @@ import {
   type AuthConfig,
   type CollectionRunReport,
   type EndpointDoc,
+  type EndpointStatus,
   type EnvironmentDoc,
   type FolderDoc,
   type GlobalSettings,
@@ -38,6 +39,8 @@ import { ensurePathParams } from "../protocols/pathParams";
 import { runUserScript } from "../pipeline/scriptRunner";
 import { setAppLanguage, tr } from "../i18n";
 import { DEFAULT_SHORTCUTS } from "./shortcuts";
+import { hasSelectedAncestor, parentFolderPathOf } from "./folders";
+export { parentFolderPathOf } from "./folders";
 
 export type WorkbenchMode = "blended" | "split" | "debug" | "doc";
 export type SidebarSection = "collections" | "schemas" | "runner" | "history";
@@ -79,13 +82,14 @@ export interface SchemaTab {
 
 export type ProjectSettingsSubTab =
   | "overview"
+  | "endpoints"
   | "auth"
   | "params"
   | "globals"
   | "pipeline"
   | "protos";
 
-export type FolderSettingsSubTab = "overview" | "auth" | "params" | "pipeline";
+export type FolderSettingsSubTab = "overview" | "endpoints" | "auth" | "params" | "pipeline";
 
 export interface ProjectSettingsTab {
   kind: "project";
@@ -203,6 +207,7 @@ function createWorkspace(key: string) {
     importHistoryEntries: signal<ImportHistoryEntry[]>([]),
     runnerReport: signal<CollectionRunReport | null>(null),
     runnerBusy: signal<boolean>(false),
+    editingEndpoints: signal<boolean>(false),
     bottomDrawerOpen: signal<boolean>(false),
     bottomDrawerTab: signal<BottomDrawerTab>("console"),
     consoleLogs: signal<string[]>([
@@ -232,7 +237,7 @@ const workspaces = signal<Workspace[]>([]);
 // Restarting closes every project, including inactive tabs and scratchpads.
 export const hasWorkInProgress = computed(() =>
   [scratchpads, ...workspaces()].some((workspace) =>
-    workspace.runnerBusy() ||
+    workspace.runnerBusy() || workspace.editingEndpoints() ||
     Object.values(workspace.streamStates()).some((stream) =>
       stream.status === "active" || stream.status === "connecting"
     ) ||
@@ -268,6 +273,7 @@ export const historyEntries = scoped((w) => w.historyEntries);
 export const importHistory = scoped((w) => w.importHistoryEntries);
 export const runnerReport = scoped((w) => w.runnerReport);
 export const runnerBusy = scoped((w) => w.runnerBusy);
+export const editingEndpoints = scoped((w) => w.editingEndpoints);
 export const bottomDrawerOpen = scoped((w) => w.bottomDrawerOpen);
 export const bottomDrawerTab = scoped((w) => w.bottomDrawerTab);
 export const consoleLogs = scoped((w) => w.consoleLogs);
@@ -658,7 +664,7 @@ export function openScratchpadFromHome(tabId?: string) {
   showScratchpads();
 }
 
-function applyLoadedProject(owner: Workspace, p: ProjectData) {
+function applyLoadedProject(owner: Workspace, p: ProjectData, keepFolderTabs = false) {
   if (owner.closed || owner.key !== p.rootPath) return;
   try {
     owner.fingerprint = WorkspaceApi.getProjectFingerprint(owner.key);
@@ -703,7 +709,7 @@ function applyLoadedProject(owner: Workspace, p: ProjectData) {
           if (saved) {
             next.push(!t.hasDraft ? { ...t, folder: deepClone(saved) } : t);
           } else if (
-            t.hasDraft ||
+            keepFolderTabs || t.hasDraft ||
             (p.endpoints ?? []).some((e) => e.folderPath === t.folderPath)
           ) {
             next.push(t);
@@ -1646,6 +1652,127 @@ export async function archiveScratchpadToProject(
   }
 }
 
+export type EndpointBatchAction =
+  | { action: "status"; value: EndpointStatus }
+  | { action: "move"; value: string }
+  | { action: "delete"; value: "" };
+
+export function endpointsInFolder(endpoints: EndpointDoc[], folder: string) {
+  const prefix = folder + "/";
+  return endpoints.filter((ep) => ep.folderPath === folder || ep.folderPath?.startsWith(prefix));
+}
+
+// Tab IDs and transient results are keyed by the on-disk path. Keep them together on a move.
+function moveEndpointTabs(owner: Workspace, paths: Set<string>, folder: string) {
+  const moved = new Map<string, string>();
+  owner.openTabs.update((tabs) => tabs.map((tab) => {
+    if (!isRequest(tab) || !paths.has(tab.relPath)) return tab;
+    const relPath = folder + tab.relPath.slice(tab.relPath.lastIndexOf("/"));
+    const id = `tab:${relPath}`;
+    moved.set(tab.id, id);
+    return { ...tab, id, relPath, endpoint: { ...tab.endpoint, relPath, folderPath: folder } };
+  }));
+  owner.activeTabId.update((id) => moved.get(id) ?? id);
+  owner.splitRightTabId.update((id) => id ? moved.get(id) ?? id : null);
+  const rekey = <T>(values: Record<string, T>) => {
+    const next = { ...values };
+    for (const [from, to] of moved) {
+      if (from === to || !(from in next)) continue;
+      next[to] = next[from];
+      delete next[from];
+    }
+    return next;
+  };
+  owner.unaryResults.update(rekey);
+  owner.streamStates.update(rekey);
+  expandFolderAncestorsInSidebar(owner, folder);
+}
+
+export function editEndpoints(paths: string[], change: EndpointBatchAction) {
+  return applyBatch(paths, change);
+}
+
+async function applyBatch(
+  paths: string[],
+  change: EndpointBatchAction | { action: "deleteFolders"; roots: string[]; folders: Set<string> },
+): Promise<boolean> {
+  const owner = current();
+  const p = owner.project();
+  if (!p?.rootPath || owner.editingEndpoints() || (!paths.length && change.action !== "deleteFolders")) return false;
+  const selected = new Set(paths);
+  for (const tab of owner.openTabs()) {
+    if (change.action === "deleteFolders" && isFolderSettingsTab(tab) &&
+        change.folders.has(tab.folderPath) && (tab.hasDraft || tab.saving)) {
+      notify(tr(`请先保存或丢弃「${tab.folder.name}」的目录设置`, `Save or discard folder settings for “${tab.folder.name}” first`), "warn", owner);
+      return false;
+    }
+    if (!isRequest(tab) || !selected.has(tab.relPath)) continue;
+    if (tab.hasSpecEdits || tab.hasDraft) {
+      notify(tr(`请先保存或丢弃「${tab.endpoint.name}」的修改`, `Save or discard changes to “${tab.endpoint.name}” first`), "warn", owner);
+      return false;
+    }
+    const stream = owner.streamStates()[tab.id]?.status;
+    if (tab.loading || stream === "active" || stream === "connecting") {
+      notify(tr(`请先停止「${tab.endpoint.name}」的请求`, `Stop the request for “${tab.endpoint.name}” first`), "warn", owner);
+      return false;
+    }
+  }
+
+  owner.editingEndpoints.set(true);
+  try {
+    // A different editor or a Git checkout may have replaced files since the user selected them.
+    if (owner.fingerprint && WorkspaceApi.getProjectFingerprint(p.rootPath) !== owner.fingerprint) {
+      const refreshed = await WorkspaceApi.loadProject(p.rootPath, owner.activeEnvId());
+      applyLoadedProject(owner, refreshed);
+      notify(tr(
+        "项目文件已变更，已刷新列表。请重新选择。",
+        "Project files changed. The list was refreshed. Review your selection again.",
+      ), "warn", owner);
+      return false;
+    }
+    const updated = change.action === "deleteFolders"
+      ? await WorkspaceApi.deleteFolders(p.rootPath, change.roots, owner.activeEnvId())
+      : await WorkspaceApi.batchEditEndpoints(p.rootPath, paths, change.action, change.value, owner.activeEnvId());
+    if (owner.closed) return true;
+    batch(() => {
+      if (change.action === "delete" || change.action === "deleteFolders") {
+        for (const tab of owner.openTabs()) {
+          const removedFolder = change.action === "deleteFolders" && isFolderSettingsTab(tab) &&
+            change.folders.has(tab.folderPath);
+          if (removedFolder || (isRequest(tab) && selected.has(tab.relPath))) removeTab(tab.id, owner);
+        }
+        if (change.action === "deleteFolders") {
+          owner.sidebar.userExpandedIds.update((ids) =>
+            ids?.filter((id) => !id.startsWith("folder:") || !change.folders.has(id.slice(7))) ?? null);
+          if (change.folders.has(owner.newEndpointDefaultFolder())) owner.newEndpointDefaultFolder.set("collections");
+          if (change.folders.has(owner.sidebar.runnerFolder())) owner.sidebar.runnerFolder.set("");
+        }
+      } else if (change.action === "move") {
+        moveEndpointTabs(owner, selected, change.value);
+      }
+      // Moving the last endpoint out leaves the folder in place, even without _folder.yaml.
+      applyLoadedProject(owner, updated, true);
+    });
+    const count = paths.length;
+    if (change.action === "deleteFolders") {
+      const n = change.folders.size;
+      notify(tr(`已删除 ${n} 个目录、${count} 个接口`, `Deleted ${n} folders and ${count} endpoints`), "success", owner);
+      return true;
+    }
+    notify(change.action === "delete"
+      ? tr(`已删除 ${count} 个接口`, `Deleted ${count} endpoints`)
+      : change.action === "move"
+        ? tr(`已移动 ${count} 个接口至 ${change.value}`, `Moved ${count} endpoints to ${change.value}`)
+        : tr(`已更新 ${count} 个接口的状态`, `Updated status for ${count} endpoints`), "success", owner);
+    return true;
+  } catch (err) {
+    notify(tr(`批量操作失败 · ${String(err)}`, `Bulk action failed · ${String(err)}`), "error", owner);
+    return false;
+  } finally {
+    owner.editingEndpoints.set(false);
+  }
+}
+
 export async function deleteEndpointFromProject(relPath: string) {
   const owner = current();
   const p = owner.project();
@@ -2320,40 +2447,37 @@ export async function createFolderInProject(
   }
 }
 
-export async function deleteFolderFromProject(folderPath: string): Promise<boolean> {
-  const owner = current();
-  const p = owner.project();
-  const clean = folderPath.replace(/^\/+|\/+$/g, "");
-  if (!p?.rootPath || !clean) return false;
-  try {
-    const updated = await WorkspaceApi.deleteFolder(p.rootPath, clean, owner.activeEnvId());
-    const prefix = `${clean}/`;
-    const toClose = owner.openTabs().filter((t) => {
-      if (isFolderSettingsTab(t)) {
-        return t.folderPath === clean || t.folderPath.startsWith(prefix);
-      }
-      if (isRequest(t) && !t.isScratchpad) {
-        const fp = (t.endpoint.folderPath ?? "").replace(/^\/+|\/+$/g, "");
-        return fp === clean || fp.startsWith(prefix);
-      }
-      return false;
-    });
-    batch(() => {
-      for (const tab of toClose) {
-        removeTab(tab.id, owner);
-      }
-      applyLoadedProject(owner, updated);
-    });
-    notify(tr(`已删除目录: ${clean}`, `Deleted folder: ${clean}`), "info", owner);
-    return true;
-  } catch (err) {
-    notify(
-      tr(`删除目录失败: ${String(err)}`, `Failed to delete folder: ${String(err)}`),
-      "error",
-      owner,
-    );
-    return false;
+// A project switch or reload must invalidate a pending confirmation.
+export const folderDeletion = linkedSignal<{
+  roots: string[];
+  folders: Set<string>;
+  endpoints: string[];
+} | null>(() => {
+  project();
+  return null;
+});
+
+export function requestFolderDeletion(paths: string[]) {
+  const p = project();
+  if (!p || editingEndpoints()) return;
+  const selected = new Set(paths.filter((path) => path.startsWith("collections/")));
+  const roots = [...selected].filter((path) => !hasSelectedAncestor(path, selected));
+  if (!roots.length) return;
+  const folders = new Set<string>(roots);
+  for (const folder of p.folders ?? []) {
+    if (folder.relPath && hasSelectedAncestor(folder.relPath, selected)) folders.add(folder.relPath);
   }
+  const endpoints = (p.endpoints ?? [])
+    .filter((ep) => ep.relPath && hasSelectedAncestor(ep.relPath, selected))
+    .map((ep) => ep.relPath!);
+  folderDeletion.set({ roots, folders, endpoints });
+}
+
+export async function confirmFolderDeletion() {
+  const plan = folderDeletion();
+  if (!plan || editingEndpoints()) return;
+  folderDeletion.set(null);
+  await applyBatch(plan.endpoints, { action: "deleteFolders", roots: plan.roots, folders: plan.folders });
 }
 
 // ---------------------------------------------------------------------------
@@ -2373,12 +2497,6 @@ export function getAncestorFolders(folderPath: string, folders: FolderDoc[]): Fo
   }
   out.reverse();
   return out;
-}
-
-export function parentFolderPathOf(folderPath: string): string {
-  const clean = folderPath.replace(/^\/+|\/+$/g, "");
-  const idx = clean.lastIndexOf("/");
-  return idx > 0 ? clean.slice(0, idx) : "";
 }
 
 export function resolveInheritedAuthInfo(

@@ -1676,6 +1676,7 @@ export function NewEndpointModal() {
       <View class="gap-1">
         <Text class="text-xs text-muted-foreground">{tr("接口名称", "Endpoint Name")}</Text>
         <Input
+          testID="new-endpoint-name-input"
           value={name()}
           placeholder={tr("例如：查询退款详情 / 实时行情流 / 订单助手", "e.g. Get Refund Details / Live Quotes / Order Assistant")}
           onChange={(e) => name.set(e.value)}

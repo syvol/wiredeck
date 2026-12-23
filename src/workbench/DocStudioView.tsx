@@ -9,6 +9,7 @@ import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { SchemaDocTreeView } from "../editors/VisualSchemaTree";
 import { tr } from "../i18n";
+import { endpointStatusOptions } from "./endpointStatus";
 import { protocolBadgeStyle } from "../shell/Sidebar";
 import {
   activeEnvId,
@@ -125,12 +126,7 @@ export function DocStudioView(props: DocStudioViewProps) {
 
               <AppSelect
                 value={props.tab().endpoint.status || "developing"}
-                options={[
-                  { value: "designing", title: tr("设计中", "Designing"), subtitle: "designing" },
-                  { value: "developing", title: tr("开发中", "Developing"), subtitle: "developing" },
-                  { value: "released", title: tr("已发布", "Released"), subtitle: "released" },
-                  { value: "deprecated", title: tr("已废弃", "Deprecated"), subtitle: "deprecated" },
-                ]}
+                options={endpointStatusOptions().map((option) => ({ ...option, subtitle: option.value }))}
                 onChange={(val) => {
                   if (val) {
                     updateTabDraft(

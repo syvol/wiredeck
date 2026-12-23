@@ -5,6 +5,7 @@ import { effect, keymap, mount, Overlay, setColorScheme, Text, View } from "nsh"
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Menu, Window } from "nsh/desktop";
 import { CloseConfirmModal } from "./src/modals/CloseConfirmModal";
+import { FolderDeleteModal } from "./src/modals/FolderDeleteModal";
 import { CommandPalette } from "./src/modals/CommandPalette";
 import { DiffModal } from "./src/modals/DiffModal";
 import { EnvManagerModal } from "./src/modals/EnvManagerModal";
@@ -93,6 +94,7 @@ function WorkspaceContent() {
       <ImportExportModal />
       <NewEndpointModal />
       <NewFolderModal />
+      <FolderDeleteModal />
     </View>
   );
 }

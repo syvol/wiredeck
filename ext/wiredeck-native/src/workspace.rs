@@ -10,6 +10,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
+mod endpoint_batch;
+pub use endpoint_batch::{batch_edit_endpoints, delete_folders};
+
 use crate::{
     env::resolve_variables,
     model::{
@@ -1205,7 +1208,7 @@ fn load_project_inner(
     let schemas_dir = root_canon.join("schemas");
     if schemas_dir.is_dir() {
         let mut files = Vec::new();
-        collect_files_recursive(&schemas_dir, &mut files);
+        collect_files_recursive(&schemas_dir, &mut files, &mut |_| {});
         files.sort();
         for p in files {
             let name_str = p.to_string_lossy();
@@ -1244,7 +1247,19 @@ fn load_project_inner(
             continue;
         }
         let mut files = Vec::new();
-        collect_files_recursive(&dir, &mut files);
+        // A directory exists independently of its endpoints. Represent unconfigured
+        // parents and empty folders in memory without writing metadata on load.
+        collect_files_recursive(&dir, &mut files, &mut |path| {
+            if !path.join("_folder.yaml").exists() {
+                folders.push(FolderDoc {
+                    rel_path: relative_unix(&root_canon, path),
+                    name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    order: 500,
+                    auth: AuthConfig { auth_type: "inherit".into(), ..Default::default() },
+                    ..Default::default()
+                });
+            }
+        });
         files.sort();
         for p in files {
             let fname = p
@@ -1330,12 +1345,13 @@ fn load_project_inner(
     Ok(project)
 }
 
-fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>, on_dir: &mut impl FnMut(&Path)) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.filter_map(Result::ok) {
             let p = entry.path();
-            if p.is_dir() {
-                collect_files_recursive(&p, out);
+            if p.is_dir() && !p.is_symlink() {
+                on_dir(&p);
+                collect_files_recursive(&p, out, on_dir);
             } else if p.is_file() {
                 out.push(p);
             }
@@ -2177,8 +2193,7 @@ pub fn create_folder(
     }
     let clean_slug = sanitize_slug(if raw_slug.is_empty() { name } else { raw_slug });
     let rel_path = format!("{parent}/{clean_slug}");
-    let folder_yaml_path = root.join(&rel_path).join("_folder.yaml");
-    if folder_yaml_path.exists() {
+    if root.join(&rel_path).try_exists().map_err(|e| e.to_string())? {
         return Err(if crate::i18n::is_english() {
             format!("Folder `{rel_path}` already exists; please choose a different slug")
         } else {
@@ -2206,19 +2221,7 @@ pub fn create_folder(
 
 /// Deletes a folder directory tree under `collections/<...>`.
 pub fn delete_folder(root: &Path, folder_rel_path: &str) -> Result<(), String> {
-    let rel = validate_folder_rel_path(folder_rel_path, true)?;
-    let target = root.join(&rel);
-    if target.exists() {
-        fs::remove_dir_all(&target).map_err(|e| {
-            if crate::i18n::is_english() {
-                format!("Failed to delete folder: {e}")
-            } else {
-                format!("删除目录失败: {e}")
-            }
-        })?;
-    }
-    invalidate_project_cache(root);
-    Ok(())
+    delete_folders(root, &[folder_rel_path.to_owned()], "").map(|_| ())
 }
 
 /// Non-destructively merges variables into `project.yaml`'s `globals` map.
@@ -2257,10 +2260,10 @@ pub fn compute_project_fingerprint(root: &Path) -> Result<String, String> {
         total_bytes: &mut u64,
         max_mtime_ns: &mut u128,
     ) {
-        let Ok(meta) = fs::metadata(path) else {
+        let Ok(meta) = fs::symlink_metadata(path) else {
             return;
         };
-        if meta.is_file() {
+        if meta.is_file() || meta.is_dir() {
             *file_count += 1;
             *total_bytes += meta.len();
             if let Ok(modified) = meta.modified() {
@@ -2271,7 +2274,6 @@ pub fn compute_project_fingerprint(root: &Path) -> Result<String, String> {
                     }
                 }
             }
-            return;
         }
         if meta.is_dir() {
             let Ok(entries) = fs::read_dir(path) else {

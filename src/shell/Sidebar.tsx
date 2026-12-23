@@ -7,6 +7,7 @@ import { Menu } from "nsh/desktop";
 import { InteropApi, type EndpointDoc, type ProtocolKind } from "wiredeck-native";
 import { summarizeSchemaDoc } from "../editors/VisualSchemaTree";
 import { tr } from "../i18n";
+import { buildFolderTree, type FolderNode } from "../state/folders";
 import { formatKeystroke, resolveShortcut } from "../state/shortcuts";
 import { TitleIcon, type TitleIconName } from "./TitleIcon";
 import {
@@ -17,7 +18,7 @@ import {
   clearProjectHistory,
   createScratchpadTab,
   deleteEndpointFromProject,
-  deleteFolderFromProject,
+  requestFolderDeletion,
   globalSettings,
   historyEntries,
   isFolderSettingsTab,
@@ -30,7 +31,6 @@ import {
   openNewFolderModal,
   openProjectSettingsTab,
   openResponseDiffWithHistory,
-  parentFolderPathOf,
   project,
   projectHubOpen,
   runCollectionAdvancedSuite,
@@ -127,55 +127,10 @@ export function AppSidebar() {
       }
     >();
 
-    const rootEndpoints: EndpointDoc[] = [];
-    const folderBuckets = new Map<string, EndpointDoc[]>();
-    for (const ep of endpoints) {
-      const hay = `${ep.name ?? ""} ${ep.path ?? ""} ${ep.kind ?? ""} ${ep.method ?? ""}`.toLowerCase();
-      if (filter && !hay.includes(filter)) continue;
-      const fp = (ep.folderPath || (ep.kind === "mcp" ? "mcp" : "collections")).replace(/^\/+|\/+$/g, "");
-      if (fp === "collections" || fp === "") {
-        rootEndpoints.push(ep);
-      } else {
-        const list = folderBuckets.get(fp) ?? [];
-        list.push(ep);
-        folderBuckets.set(fp, list);
-      }
-    }
-
-    const folderMap = new Map<string, { fp: string; title: string; order: number }>();
-    for (const f of folders) {
-      const fp = (f.relPath ?? "").replace(/^\/+|\/+$/g, "");
-      if (!fp || fp === "collections") continue;
-      folderMap.set(fp, { fp, title: f.name || fp, order: f.order ?? 0 });
-    }
-    for (const fp of folderBuckets.keys()) {
-      const clean = fp.replace(/^\/+|\/+$/g, "");
-      if (!clean || clean === "collections") continue;
-      if (!folderMap.has(clean)) {
-        folderMap.set(clean, {
-          fp: clean,
-          title: clean === "mcp" ? "MCP Servers" : clean.split("/").pop() || clean,
-          order: clean === "mcp" ? 999 : 500,
-        });
-      }
-    }
-
-    // Group folders by immediate parent folder (if that parent also exists in folderMap)
-    const childFoldersMap = new Map<string, string[]>();
-    const rootFolderPaths: string[] = [];
-    const sortedFolders = Array.from(folderMap.values()).sort(
-      (a, b) => a.order - b.order || a.fp.localeCompare(b.fp),
-    );
-    for (const entry of sortedFolders) {
-      const parent = parentFolderPathOf(entry.fp);
-      if (parent && folderMap.has(parent)) {
-        const list = childFoldersMap.get(parent) ?? [];
-        list.push(entry.fp);
-        childFoldersMap.set(parent, list);
-      } else {
-        rootFolderPaths.push(entry.fp);
-      }
-    }
+    const matching = filter ? endpoints.filter((ep) =>
+      [ep.name, ep.path, ep.kind, ep.method, ep.folderPath].join(" ").toLowerCase().includes(filter),
+    ) : endpoints;
+    const { root } = buildFolderTree(folders, matching);
 
     const buildEndpointNode = (ep: EndpointDoc): TreeItem => {
       const eid = `ep:${ep.relPath}`;
@@ -204,38 +159,17 @@ export function AppSidebar() {
       };
     };
 
-    const buildFolderNode = (fp: string): TreeItem | null => {
-      const info = folderMap.get(fp);
-      if (!info) return null;
-      const subNodes: TreeItem[] = [];
-      for (const childFp of childFoldersMap.get(fp) ?? []) {
-        const node = buildFolderNode(childFp);
-        if (node) subNodes.push(node);
+    const children = (node: FolderNode): TreeItem[] => {
+      const items: TreeItem[] = [];
+      for (const folder of node.children) {
+        if (filter && !folder.endpointPaths.length) continue;
+        const id = `folder:${folder.path}`;
+        metaMap.set(id, { type: "folder", folderPath: folder.path });
+        items.push({ id, label: folder.name, expandable: true, children: children(folder) });
       }
-      const eps = folderBuckets.get(fp) ?? [];
-      if (filter && eps.length === 0 && subNodes.length === 0) return null;
-
-      const fid = `folder:${fp}`;
-      metaMap.set(fid, { type: "folder", folderPath: fp });
-      const epNodes: TreeItem[] = eps.map(buildEndpointNode);
-
-      return {
-        id: fid,
-        label: info.title,
-        expandable: true,
-        children: [...subNodes, ...epNodes],
-      };
+      return items.concat(node.endpoints.map(buildEndpointNode));
     };
-
-    const items: TreeItem[] = [];
-    for (const fp of rootFolderPaths) {
-      const node = buildFolderNode(fp);
-      if (node) items.push(node);
-    }
-    for (const ep of rootEndpoints) {
-      items.push(buildEndpointNode(ep));
-    }
-
+    const items = children(root);
     return { items, metaMap };
   });
 
@@ -559,7 +493,7 @@ export function AppSidebar() {
                                   { type: "separator" as const },
                                   {
                                     label: tr("删除此目录", "Delete Folder"),
-                                    onSelect: () => void deleteFolderFromProject(fp),
+                                    onSelect: () => requestFolderDeletion([fp]),
                                   },
                                 ]
                               : []),

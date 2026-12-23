@@ -338,6 +338,19 @@ impl WorkspaceApi {
         }))
     }
 
+    /// Applies a validated selection in one pass and reloads the project once.
+    pub fn batch_edit_endpoints(
+        root_path: String,
+        paths: Vec<String>,
+        action: String,
+        value: String,
+        env_id: String,
+    ) -> Result<Later<ProjectData>, JsError> {
+        Ok(spawn_io(async move {
+            workspace::batch_edit_endpoints(Path::new(&root_path), &paths, &action, &value, &env_id)
+        }))
+    }
+
     /// Saves editable project settings (`project.yaml`) and reloads project.
     pub fn save_project_settings(
         root_path: String,
@@ -387,8 +400,18 @@ impl WorkspaceApi {
     ) -> Result<Later<ProjectData>, JsError> {
         Ok(spawn_io(async move {
             let p = Path::new(&root_path);
-            workspace::delete_folder(p, &folder_rel_path)?;
-            workspace::load_project(p, Some(&env_id))
+            workspace::delete_folders(p, &[folder_rel_path], &env_id)
+        }))
+    }
+
+    /// Removes the selected collection subtrees as a single checked operation.
+    pub fn delete_folders(
+        root_path: String,
+        paths: Vec<String>,
+        env_id: String,
+    ) -> Result<Later<ProjectData>, JsError> {
+        Ok(spawn_io(async move {
+            workspace::delete_folders(Path::new(&root_path), &paths, &env_id)
         }))
     }
 

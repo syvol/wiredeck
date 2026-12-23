@@ -17,6 +17,7 @@ import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
 import { tr } from "../i18n";
+import { EndpointList } from "./EndpointList";
 import { TitleIcon } from "../shell/TitleIcon";
 import {
   editProjectSettingsTab,
@@ -79,6 +80,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
     })),
   );
 
+  const endpoints = computed(() => project()?.endpoints ?? []);
   const subTabs = computed<{ id: ProjectSettingsSubTab; label: string }[]>(() => {
     const s = settings();
     const hdrCount = (s.headers ?? []).length;
@@ -88,6 +90,7 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
     const protoCount = (s.protoDirs ?? []).length;
     return [
       { id: "overview", label: tr("概览", "Overview") },
+      { id: "endpoints", label: tr(`全部接口 (${endpoints().length})`, `All Endpoints (${endpoints().length})`) },
       {
         id: "auth",
         label: tr(
@@ -133,6 +136,10 @@ export function ProjectSettingsEditor(props: { tab: () => ProjectSettingsTab }) 
           )}
         </Each>
       </Tabs>
+
+      <If when={props.tab().subTab === "endpoints"}>
+        <EndpointList endpoints={endpoints} />
+      </If>
 
       {/* 1. Overview */}
       <If when={props.tab().subTab === "overview"}>

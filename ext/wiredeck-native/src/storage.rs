@@ -309,6 +309,22 @@ impl Storage {
             .map_err(|e| e.to_string())
     }
 
+    /// A path change affects drafts for all cases, even when their tabs are closed.
+    pub fn endpoint_draft_paths(
+        &self,
+        project_id: &str,
+    ) -> Result<std::collections::HashSet<String>, String> {
+        let mut query = self
+            .conn
+            .prepare("SELECT DISTINCT asset_rel_path FROM working_drafts WHERE project_id = ?1")
+            .map_err(|e| e.to_string())?;
+        query
+            .query_map([project_id], |row| row.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())
+    }
+
     /// Deletes a working draft (e.g. after saving case or resetting draft).
     pub fn delete_working_draft(
         &self,

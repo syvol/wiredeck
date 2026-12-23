@@ -18,12 +18,14 @@ import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
 import { tr } from "../i18n";
+import { EndpointList } from "./EndpointList";
 import { TitleIcon } from "../shell/TitleIcon";
 import {
   activeEnvId,
   activeEnvironment,
-  deleteFolderFromProject,
+  requestFolderDeletion,
   editFolderSettingsTab,
+  endpointsInFolder,
   getAncestorFolders,
   newEndpointDefaultFolder,
   newEndpointModalOpen,
@@ -65,7 +67,6 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
   const paramsKind = signal<"headers" | "query">("headers");
   const showBasicPassword = signal(false);
   const scriptKind = signal<"pre" | "post">("pre");
-  const confirmDelete = signal(false);
 
   const folder = () => props.tab().folder;
   const folderPath = () => props.tab().folderPath;
@@ -212,12 +213,14 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
     }
   });
 
+  const endpoints = computed(() => endpointsInFolder(project()?.endpoints ?? [], folderPath()));
   const subTabs = computed<{ id: FolderSettingsSubTab; label: string }[]>(() => {
     const f = folder();
     const paramCount = (f.headers ?? []).length + (f.query ?? []).length;
     const assertCount = (f.pipeline?.assertions ?? []).length;
     return [
       { id: "overview", label: tr("概览与服务", "Overview & Service") },
+      { id: "endpoints", label: tr(`全部接口 (${endpoints().length})`, `All Endpoints (${endpoints().length})`) },
       {
         id: "auth",
         label: tr(
@@ -258,6 +261,10 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
           )}
         </Each>
       </Tabs>
+
+      <If when={props.tab().subTab === "endpoints"}>
+        <EndpointList endpoints={endpoints} folder={folderPath()} />
+      </If>
 
       {/* 1. Overview & Service + path_prefix */}
       <If when={props.tab().subTab === "overview"}>
@@ -949,7 +956,7 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             onPress={() => openProjectSettingsTab()}
             class="h-7 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center shrink-0"
           >
-            <Text class="text-[11px] text-secondary-foreground">Project ↗</Text>
+            <Text class="text-[11px] text-secondary-foreground">{tr("项目", "Project")} ↗</Text>
           </Button>
           <Each of={parentAncestors()} key={(a) => a.relPath ?? ""}>
             {(anc) => (
@@ -977,10 +984,10 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
                 name: e.value,
               }))
             }
-            class="w-44 h-8 px-2.5 rounded-md border border-input bg-card text-foreground text-sm font-semibold"
+            class="w-40 h-8 px-2.5 rounded-md border border-input bg-card text-foreground text-sm font-semibold"
           />
-          <View class="px-2 py-0.5 rounded bg-muted border border-border shrink-0">
-            <Text class="text-[11px] font-mono text-muted-foreground">
+          <View class="flex-1 min-w-20 max-w-56 px-2 py-0.5 rounded bg-muted border border-border overflow-hidden">
+            <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>
               {folderPath()}/_folder.yaml
             </Text>
           </View>
@@ -1024,39 +1031,13 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
             <Text class="text-xs text-secondary-foreground">{tr("导入", "Import")}</Text>
           </Button>
           <If when={canDeleteFolder()}>
-            <If
-              when={confirmDelete()}
-              else={
-                <Button
-                  testID="folder-delete-btn"
-                  onPress={() => confirmDelete.set(true)}
-                  class="h-8 px-2.5 rounded-md bg-secondary hover:bg-destructive/15 border border-border items-center justify-center"
-                >
-                  <Text class="text-xs text-destructive">{tr("删除目录", "Delete")}</Text>
-                </Button>
-              }
+            <Button
+              testID="folder-delete-btn"
+              onPress={() => requestFolderDeletion([folderPath()])}
+              class="h-8 px-2.5 rounded-md bg-secondary hover:bg-destructive/15 border border-border items-center justify-center"
             >
-              <View class="flex-row items-center gap-1">
-                <Button
-                  testID="folder-delete-confirm-btn"
-                  onPress={() => {
-                    confirmDelete.set(false);
-                    void deleteFolderFromProject(folderPath());
-                  }}
-                  class="h-8 px-2.5 rounded-md bg-destructive items-center justify-center"
-                >
-                  <Text class="text-xs font-semibold text-white">
-                    {tr("确认删除", "Confirm Delete")}
-                  </Text>
-                </Button>
-                <Button
-                  onPress={() => confirmDelete.set(false)}
-                  class="h-8 px-2 rounded-md bg-secondary border border-border items-center justify-center"
-                >
-                  <Text class="text-xs text-secondary-foreground">{tr("取消", "Cancel")}</Text>
-                </Button>
-              </View>
-            </If>
+              <Text class="text-xs text-destructive">{tr("删除目录", "Delete")}</Text>
+            </Button>
           </If>
           <Button
             testID="folder-settings-yaml-toggle"
