@@ -285,6 +285,16 @@ pub fn start_aisse_session(opts: ExecuteRequestOptions) -> StreamSession {
                             }
                             let final_tel = state.snapshot();
                             emitter.emit_ai_telemetry(final_tel.clone()).await;
+                            let req_snap = serde_json::json!({
+                                "body": body_text,
+                                "endpoint": crate::engine::http::sanitize_endpoint_for_history(&opts.endpoint),
+                            })
+                            .to_string();
+                            let resp_snap = serde_json::json!({
+                                "body": final_tel.content_text,
+                                "telemetry": final_tel,
+                            })
+                            .to_string();
                             let _ = storage::with_storage(|db| {
                                 db.record_history(&HistoryEntry {
                                     id: uuid::Uuid::new_v4().to_string(),
@@ -298,8 +308,8 @@ pub fn start_aisse_session(opts: ExecuteRequestOptions) -> StreamSession {
                                     status_text: "SSE OK".to_owned(),
                                     duration_ms: final_tel.elapsed_ms as i64,
                                     ttft_ms: final_tel.ttft_ms as i64,
-                                    request_json: body_text.clone(),
-                                    response_json: final_tel.content_text.clone(),
+                                    request_json: req_snap,
+                                    response_json: resp_snap,
                                     created_at: storage::now_ms(),
                                 })
                             });

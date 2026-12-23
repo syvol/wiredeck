@@ -23,9 +23,9 @@ use crate::{
     model::{
         CollectionRunOptions, CollectionRunReport, EndpointDoc, EnvironmentDoc,
         ExecuteRequestOptions, FolderDoc, GlobalSettings, GrpcServiceInfo, HistoryEntry,
-        ImportCommitRequest, ImportHistoryEntry, ImportPreviewReport, KvParam, ProjectData,
-        ProjectSettingsDoc, ProtocolKind, RecentProject, SavedCase, SchemaDiagnostic, SchemaDoc,
-        SpecDiffPreview, UnaryResult,
+        HistoryReplayData, ImportCommitRequest, ImportHistoryEntry, ImportPreviewReport, KvParam,
+        ProjectData, ProjectSettingsDoc, ProtocolKind, RecentProject, SavedCase, SchemaDiagnostic,
+        SchemaDoc, SpecDiffPreview, UnaryResult,
     },
 };
 
@@ -66,6 +66,105 @@ impl nsh_core::fake::Fake for FolderPickerFake {
     }
 }
 
+struct TestSupportFake;
+
+impl nsh_core::fake::Fake for TestSupportFake {
+    fn install(&self) {}
+
+    fn call(&self, method: &str, args: &[nsh_core::JsonValue]) -> Result<nsh_core::JsonValue, String> {
+        match method {
+            "startEchoHttpServer" => {
+                let std_listener =
+                    std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+                std_listener
+                    .set_nonblocking(true)
+                    .map_err(|e| e.to_string())?;
+                let port = std_listener.local_addr().map_err(|e| e.to_string())?.port();
+                engine::runtime_handle().spawn(async move {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
+                        return;
+                    };
+                    loop {
+                        let Ok((mut sock, _)) = listener.accept().await else {
+                            break;
+                        };
+                        tokio::spawn(async move {
+                            let mut buf = Vec::with_capacity(4096);
+                            let mut tmp = [0u8; 4096];
+                            let mut header_end = None;
+                            let mut content_len = 0usize;
+                            while buf.len() < 262_144 {
+                                let Ok(n) = sock.read(&mut tmp).await else {
+                                    break;
+                                };
+                                if n == 0 {
+                                    break;
+                                }
+                                buf.extend_from_slice(&tmp[..n]);
+                                if header_end.is_none() {
+                                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                        let end = pos + 4;
+                                        header_end = Some(end);
+                                        let hdr_str = String::from_utf8_lossy(&buf[..pos]);
+                                        for line in hdr_str.lines().skip(1) {
+                                            if let Some((k, v)) = line.split_once(':') {
+                                                if k.trim().eq_ignore_ascii_case("content-length") {
+                                                    content_len = v.trim().parse().unwrap_or(0);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some(end) = header_end {
+                                    if buf.len() >= end + content_len {
+                                        break;
+                                    }
+                                }
+                            }
+                            let end = header_end.unwrap_or(buf.len());
+                            let head_str = String::from_utf8_lossy(&buf[..end]);
+                            let first_line = head_str.lines().next().unwrap_or("");
+                            let target = first_line.split_whitespace().nth(1).unwrap_or("/");
+                            let body_bytes = if end < buf.len() {
+                                &buf[end..buf.len().min(end + content_len)]
+                            } else {
+                                &[]
+                            };
+                            let echo_body = String::from_utf8_lossy(body_bytes).into_owned();
+                            let resp_json = serde_json::json!({
+                                "ok": true,
+                                "echoUrl": target,
+                                "echoBody": echo_body,
+                            })
+                            .to_string();
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Echo-Server: wiredeck-test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                resp_json.len(),
+                                resp_json
+                            );
+                            let _ = sock.write_all(resp.as_bytes()).await;
+                            let _ = sock.shutdown().await;
+                        });
+                    }
+                });
+                Ok(nsh_core::JsonValue::String(format!("http://127.0.0.1:{port}")))
+            }
+            "seedHistory" => {
+                let raw = args
+                    .first()
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "seedHistory expects a JSON string".to_owned())?;
+                let entry: HistoryEntry =
+                    serde_json::from_str(raw).map_err(|e| format!("invalid HistoryEntry: {e}"))?;
+                storage::with_storage(|db| db.record_history(&entry))?;
+                Ok(nsh_core::JsonValue::Null)
+            }
+            _ => Err(format!("Unknown test-support fake method: {method}")),
+        }
+    }
+}
+
 /// Native module entry point imported as `wiredeck-native` in TSX.
 #[native_module("wiredeck-native")]
 fn native(registry: &mut Registry) {
@@ -74,7 +173,8 @@ fn native(registry: &mut Registry) {
         .module::<EngineApi>()
         .module::<InteropApi>()
         .class::<StreamSession>()
-        .fake("wiredeck-native/folder-picker", std::sync::Arc::new(FolderPickerFake));
+        .fake("wiredeck-native/folder-picker", std::sync::Arc::new(FolderPickerFake))
+        .fake("wiredeck-native/test-support", std::sync::Arc::new(TestSupportFake));
 }
 
 fn spawn_io<T: JsValue + Send + 'static>(
@@ -506,6 +606,23 @@ impl WorkspaceApi {
     /// Lists execution history records from SQLite.
     pub fn list_history(project_id: String, limit: u32) -> Result<Vec<HistoryEntry>, JsError> {
         storage::with_storage(|db| db.list_history(&project_id, limit)).map_err(JsError::Error)
+    }
+
+    /// Reconstructs full request parameters and response state for replaying a `HistoryEntry`.
+    pub fn reconstruct_history_replay(
+        root_path: String,
+        env_id: String,
+        entry: HistoryEntry,
+    ) -> Result<HistoryReplayData, JsError> {
+        let project = if root_path.is_empty() {
+            std::sync::Arc::new(ProjectData::default())
+        } else {
+            workspace::get_cached_or_load_project(Path::new(&root_path), Some(&env_id))
+                .unwrap_or_else(|_| std::sync::Arc::new(ProjectData::default()))
+        };
+        Ok(engine::http::reconstruct_history_replay(
+            &project, &env_id, &entry,
+        ))
     }
 
     /// Clears execution history in SQLite.
@@ -3282,6 +3399,225 @@ paths:
             assert!(html.contains("Wiredeck API 文档"));
             assert!(html.contains("搜索接口名称、路径、协议..."));
         });
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn history_replay_restores_request_params_and_response_for_new_and_legacy_records() {
+        let root = temp_dir("history_replay");
+        workspace::seed_demo_project(&root).unwrap();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let addr = rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                if let Ok((stream, _)) = listener.accept().await {
+                    let io = TokioIo::new(stream);
+                    let svc = service_fn(|req: http::Request<hyper::body::Incoming>| async move {
+                        let uri = req.uri().to_string();
+                        let trace = req
+                            .headers()
+                            .get("x-trace")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned();
+                        let body_bytes = req.into_body().collect().await.unwrap().to_bytes();
+                        let req_body = String::from_utf8_lossy(&body_bytes).into_owned();
+                        let payload = serde_json::json!({
+                            "ok": true,
+                            "uri": uri,
+                            "trace": trace,
+                            "reqBody": req_body,
+                        })
+                        .to_string();
+                        Ok::<_, std::convert::Infallible>(
+                            Response::builder()
+                                .status(StatusCode::OK)
+                                .header("content-type", "application/json")
+                                .header("x-replay-check", "yes")
+                                .body(Full::new(Bytes::from(payload)))
+                                .unwrap(),
+                        )
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(io, svc)
+                        .await;
+                }
+            });
+            addr
+        });
+
+        let mut proj = workspace::load_project(&root, Some("local")).unwrap();
+        let mut custom_ep = proj
+            .endpoints
+            .iter()
+            .find(|e| e.kind == ProtocolKind::Http)
+            .unwrap()
+            .clone();
+        custom_ep.path = format!("http://{addr}/v1/orders/{{id}}");
+        custom_ep.path_params = vec![KvParam::simple("id", "ORD_777")];
+        custom_ep.query = vec![KvParam::simple("projectId", "42")];
+        custom_ep.headers = vec![KvParam::simple("X-Trace", "hist-1")];
+        custom_ep.body_type = "json".to_owned();
+        custom_ep.body = r#"{"sku_id":"SKU_HIST","quantity":3}"#.to_owned();
+
+        // 1. Execute HTTP request and verify recorded rich history replays request params + response
+        let res = rt
+            .block_on(engine::http::execute_http(ExecuteRequestOptions {
+                project_root: root.to_string_lossy().into_owned(),
+                project_id: proj.id.clone(),
+                env_id: "local".to_owned(),
+                endpoint: custom_ep.clone(),
+                ..ExecuteRequestOptions::default()
+            }))
+            .unwrap();
+        assert_eq!(res.status_code, 200);
+        assert!(res.body.contains("ORD_777"));
+
+        let hist_list = storage::with_storage(|db| db.list_history(&proj.id, 10)).unwrap();
+        let recorded = hist_list
+            .iter()
+            .find(|h| h.id == res.history_id)
+            .expect("recorded HTTP history entry");
+
+        let replay = engine::http::reconstruct_history_replay(&proj, "local", recorded);
+        assert_eq!(
+            replay
+                .endpoint
+                .query
+                .iter()
+                .find(|q| q.key == "projectId")
+                .map(|q| (q.value.as_str(), q.enabled)),
+            Some(("42", true))
+        );
+        assert_eq!(
+            replay
+                .endpoint
+                .path_params
+                .iter()
+                .find(|p| p.key == "id")
+                .map(|p| (p.value.as_str(), p.enabled)),
+            Some(("ORD_777", true))
+        );
+        assert_eq!(
+            replay
+                .endpoint
+                .headers
+                .iter()
+                .find(|h| h.key.eq_ignore_ascii_case("x-trace"))
+                .map(|h| h.value.as_str()),
+            Some("hist-1")
+        );
+        assert_eq!(replay.endpoint.body, r#"{"sku_id":"SKU_HIST","quantity":3}"#);
+        let unary = replay.unary_result.expect("replayed UnaryResult");
+        assert_eq!(unary.status_code, 200);
+        assert!(unary.body.contains("SKU_HIST"));
+        assert!(unary.headers.iter().any(|h| h.key.eq_ignore_ascii_case("x-replay-check")));
+        assert!(unary.timing.total_us > 0);
+
+        // 2. Verify legacy pre-upgrade history row (without embedded `endpoint`, camelCase statusCode + snake_case timing)
+        let mut legacy_ep = EndpointDoc {
+            rel_path: "collections/order/get_ai_source.http.yaml".to_owned(),
+            folder_path: "collections/order".to_owned(),
+            kind: ProtocolKind::Http,
+            name: "ai source列表".to_owned(),
+            method: "GET".to_owned(),
+            path: "/api/v1/ai/source/{id}".to_owned(),
+            path_params: vec![KvParam {
+                key: "id".to_owned(),
+                value: String::new(),
+                enabled: true,
+                required: true,
+                ..KvParam::default()
+            }],
+            query: vec![KvParam {
+                key: "projectId".to_owned(),
+                value: String::new(),
+                enabled: true,
+                param_type: "integer".to_owned(),
+                description: "项目 ID".to_owned(),
+                ..KvParam::default()
+            }],
+            ..EndpointDoc::default()
+        };
+        legacy_ep.service = "default".to_owned();
+        proj.endpoints.push(legacy_ep);
+
+        let legacy_entry = HistoryEntry {
+            id: "legacy-hist-1".to_owned(),
+            project_id: proj.id.clone(),
+            asset_rel_path: "collections/order/get_ai_source.http.yaml".to_owned(),
+            protocol: ProtocolKind::Http,
+            method_or_rpc: "GET".to_owned(),
+            target_url: "https://dashboard.example.com/api/v1/ai/source/item_88?projectId=1&extra=ok"
+                .to_owned(),
+            env_name: "local".to_owned(),
+            status_code: 200,
+            status_text: "OK".to_owned(),
+            duration_ms: 11286,
+            ttft_ms: 420,
+            request_json: serde_json::json!({
+                "method": "GET",
+                "url": "https://dashboard.example.com/api/v1/ai/source/item_88?projectId=1&extra=ok",
+                "headers": [["accept", "*/*"], ["x-trace", "legacy-1"]],
+                "body": ""
+            })
+            .to_string(),
+            response_json: serde_json::json!({
+                "statusCode": 200,
+                "statusText": "OK",
+                "timing": { "dns_us": 100, "tcp_us": 200, "tls_us": 300, "ttfb_us": 420000, "download_us": 1000, "total_us": 11286000 },
+                "headers": [{ "key": "content-type", "value": "application/json", "enabled": true }],
+                "body": r#"{"items":[1,2]}"#
+            })
+            .to_string(),
+            created_at: storage::now_ms(),
+        };
+
+        let legacy_replay = engine::http::reconstruct_history_replay(&proj, "local", &legacy_entry);
+        let proj_id_param = legacy_replay
+            .endpoint
+            .query
+            .iter()
+            .find(|q| q.key == "projectId")
+            .expect("restored projectId query param");
+        assert_eq!(proj_id_param.value, "1");
+        assert!(proj_id_param.enabled);
+        assert_eq!(proj_id_param.description, "项目 ID");
+        assert_eq!(
+            legacy_replay
+                .endpoint
+                .query
+                .iter()
+                .find(|q| q.key == "extra")
+                .map(|q| q.value.as_str()),
+            Some("ok")
+        );
+        assert_eq!(
+            legacy_replay
+                .endpoint
+                .path_params
+                .iter()
+                .find(|p| p.key == "id")
+                .map(|p| (p.value.as_str(), p.enabled)),
+            Some(("item_88", true))
+        );
+        assert_eq!(
+            legacy_replay
+                .endpoint
+                .headers
+                .iter()
+                .find(|h| h.key.eq_ignore_ascii_case("x-trace"))
+                .map(|h| h.value.as_str()),
+            Some("legacy-1")
+        );
+        let legacy_unary = legacy_replay.unary_result.expect("replayed legacy UnaryResult");
+        assert_eq!(legacy_unary.status_code, 200);
+        assert_eq!(legacy_unary.timing.total_us, 11_286_000);
+        assert!(legacy_unary.body.contains("\"items\""));
+        assert_eq!(legacy_unary.headers.len(), 1);
 
         let _ = std::fs::remove_dir_all(&root);
     }

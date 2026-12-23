@@ -469,29 +469,10 @@ pub async fn execute_grpc_unary(opts: ExecuteRequestOptions) -> Result<UnaryResu
     );
 
     let history_id = uuid::Uuid::new_v4().to_string();
-    let _ = storage::with_storage(|db| {
-        db.record_history(&HistoryEntry {
-            id: history_id.clone(),
-            project_id: opts.project_id.clone(),
-            asset_rel_path: opts.endpoint.rel_path.clone(),
-            protocol: ProtocolKind::Grpc,
-            method_or_rpc: format!("{}/{}", svc.full_name(), method.name()),
-            target_url: uri.clone(),
-            env_name: opts.env_id.clone(),
-            status_code: grpc_status,
-            status_text: grpc_status_name(grpc_status).to_owned(),
-            duration_ms: (timing.total_us / 1000) as i64,
-            ttft_ms: (timing.ttfb_us / 1000) as i64,
-            request_json: json_req.clone(),
-            response_json: body.clone(),
-            created_at: storage::now_ms(),
-        })
-    });
-
-    Ok(UnaryResult {
-        history_id,
+    let result = UnaryResult {
+        history_id: history_id.clone(),
         protocol: ProtocolKind::Grpc,
-        resolved_url: uri,
+        resolved_url: uri.clone(),
         status_code: grpc_status,
         status_text: if grpc_msg.is_empty() {
             grpc_status_name(grpc_status).to_owned()
@@ -501,15 +482,42 @@ pub async fn execute_grpc_unary(opts: ExecuteRequestOptions) -> Result<UnaryResu
         http_version: "HTTP/2 (gRPC)".to_owned(),
         remote_addr,
         tls_summary,
-        timing,
+        timing: timing.clone(),
         headers,
         trailers,
-        body,
+        body: body.clone(),
         size_bytes,
         assertions,
         extracted_vars: extracted,
         ..UnaryResult::default()
+    };
+
+    let req_snap = serde_json::json!({
+        "body": json_req,
+        "endpoint": crate::engine::http::sanitize_endpoint_for_history(&opts.endpoint),
     })
+    .to_string();
+    let resp_snap = serde_json::to_string(&result).unwrap_or_else(|_| body.clone());
+    let _ = storage::with_storage(|db| {
+        db.record_history(&HistoryEntry {
+            id: history_id,
+            project_id: opts.project_id.clone(),
+            asset_rel_path: opts.endpoint.rel_path.clone(),
+            protocol: ProtocolKind::Grpc,
+            method_or_rpc: format!("{}/{}", svc.full_name(), method.name()),
+            target_url: uri,
+            env_name: opts.env_id.clone(),
+            status_code: grpc_status,
+            status_text: grpc_status_name(grpc_status).to_owned(),
+            duration_ms: (timing.total_us / 1000) as i64,
+            ttft_ms: (timing.ttfb_us / 1000) as i64,
+            request_json: req_snap,
+            response_json: resp_snap,
+            created_at: storage::now_ms(),
+        })
+    });
+
+    Ok(result)
 }
 
 /// Starts a streaming gRPC session (Server Streaming, Client Streaming, or Bidi Streaming).

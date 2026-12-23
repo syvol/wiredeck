@@ -662,21 +662,27 @@ pub struct ProjectSettingsDoc {
 pub struct TimingWaterfall {
     /// DNS lookup microseconds.
     #[prop(default)]
+    #[serde(alias = "dnsUs")]
     pub dns_us: u64,
     /// TCP connect microseconds.
     #[prop(default)]
+    #[serde(alias = "tcpUs")]
     pub tcp_us: u64,
     /// TLS handshake microseconds.
     #[prop(default)]
+    #[serde(alias = "tlsUs")]
     pub tls_us: u64,
     /// Time to first response header byte microseconds.
     #[prop(default)]
+    #[serde(alias = "ttfbUs")]
     pub ttfb_us: u64,
     /// Response body download microseconds.
     #[prop(default)]
+    #[serde(alias = "downloadUs")]
     pub download_us: u64,
     /// End-to-end total microseconds.
     #[prop(default)]
+    #[serde(alias = "totalUs")]
     pub total_us: u64,
 }
 
@@ -1002,6 +1008,21 @@ pub struct HistoryEntry {
     /// Created Unix timestamp (ms).
     #[prop(default)]
     pub created_at: i64,
+}
+
+/// Reconstructed endpoint parameters and response state for replaying a `HistoryEntry`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(default)]
+pub struct HistoryReplayData {
+    /// Reconstructed endpoint draft with historical query/path/headers/body/auth parameters.
+    #[prop(default)]
+    pub endpoint: EndpointDoc,
+    /// Reconstructed unary HTTP or gRPC response (when applicable).
+    #[prop(default)]
+    pub unary_result: Option<UnaryResult>,
+    /// Reconstructed AI SSE streaming telemetry & output (when applicable).
+    #[prop(default)]
+    pub ai_telemetry: Option<AiTelemetry>,
 }
 
 /// Preview of a YAML spec update before writing to disk.

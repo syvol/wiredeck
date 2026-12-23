@@ -507,7 +507,8 @@ test("switches projects without resetting drafts and closes only the selected pr
   expect(app.texts().join("\n")).toContain("first-workspace-draft");
   expect(app.shows("ws-connect-btn")).toBe(false);
   expect(app.texts()).toContain("Staging 测试环境");
-  expect(app.texts()).toContain("本地执行历史 (SQLite)");
+  expect(app.texts()).toContain("本地执行历史");
+  expect(app.texts().join("\n")).not.toContain("(SQLite)");
 
   await app.press("project-hub-btn");
   await app.type("open-project-path-input", `${root}/collections/order/.`);
@@ -1355,6 +1356,126 @@ test("switches entire workbench, modals, and editors cleanly between zh-CN and e
   await app.waitUntil(() => !app.shows("settings-dialog"), { timeout: 3000 });
   await app.press("home-open-item-0");
   await app.waitUntil(() => app.texts().includes("接口集合"), { timeout: 3000 });
+});
+
+test("replays execution history with full request parameters and recorded response (including legacy records)", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+  });
+
+  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+
+  // 1. Start local loopback HTTP echo server and point Local env `default` service to it
+  const echoBaseUrl = (await app.fake(
+    "wiredeck-native/test-support",
+    "startEchoHttpServer",
+    [],
+  )) as string;
+  expect(echoBaseUrl).toContain("http://127.0.0.1:");
+
+  // Seed a legacy pre-upgrade HistoryEntry (no embedded `endpoint`, camelCase `statusCode`, snake_case `timing`)
+  await app.fake("wiredeck-native/test-support", "seedHistory", [
+    JSON.stringify({
+      id: "legacy-replay-e2e-1",
+      project_id: "",
+      asset_rel_path: "collections/order/create_order.http.yaml",
+      protocol: "http",
+      method_or_rpc: "POST",
+      target_url: `${echoBaseUrl}/anything/v1/orders?channel=legacyweb&projectId=legacy99`,
+      env_name: "local",
+      status_code: 200,
+      status_text: "OK",
+      duration_ms: 432,
+      ttft_ms: 88,
+      request_json: JSON.stringify({
+        method: "POST",
+        url: `${echoBaseUrl}/anything/v1/orders?channel=legacyweb&projectId=legacy99`,
+        headers: [["accept", "*/*"], ["x-legacy-hdr", "legacy-val"]],
+        body: '{"sku_id":"LEGACY_SKU_77","quantity":5}',
+      }),
+      response_json: JSON.stringify({
+        statusCode: 200,
+        statusText: "OK",
+        timing: { dns_us: 100, tcp_us: 200, tls_us: 0, ttfb_us: 88000, download_us: 500, total_us: 432000 },
+        headers: [{ key: "content-type", value: "application/json", enabled: true }],
+        body: '{"status":"LEGACY_RESP_OK","projectId":"legacy99"}',
+      }),
+      created_at: Date.now(),
+    }),
+  ]);
+  await app.wait(25);
+
+  // Configure Local environment service URL to point to the loopback echo server and activate it
+  await app.press("env-manager-btn");
+  await app.waitUntil(() => app.shows("env-item-local"), { timeout: 3000 });
+  await app.press("env-item-local");
+  await app.waitUntil(() => app.shows("env-service-val-0"), { timeout: 3000 });
+  await app.clear("env-service-val-0");
+  await app.type("env-service-val-0", echoBaseUrl);
+  await app.press("env-activate-btn");
+  await app.press("env-close-btn");
+  await app.waitUntil(() => !app.shows("env-manager-dialog"), { timeout: 3000 });
+
+  // 2. Open `create_order.http.yaml`, add a custom query param `projectId=replay42`, and send a live HTTP request
+  await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
+  await app.waitUntil(() => app.shows("http-query-add-btn"), { timeout: 3000 });
+  await app.press("http-query-add-btn");
+  await app.waitUntil(() => app.shows("http-query-key-2"), { timeout: 3000 });
+  await app.type("http-query-key-2", "projectId");
+  await app.type("http-query-val-2", "replay42");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("projectId=replay42"),
+    { timeout: 3000 },
+  );
+
+  await app.press("send-http-btn");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("200 OK") && app.texts().join("\n").includes("echoUrl"),
+    { timeout: 5000 },
+  );
+  expect(app.texts().join("\n")).toContain("projectId=replay42");
+
+  // 3. Reset draft and close tab so both parameters and response are completely cleared
+  await app.press("reset-draft-btn");
+  await app.waitUntil(() => !app.shows("http-query-key-2"), { timeout: 3000 });
+  await app.press("close-active-tab-btn");
+  await app.waitUntil(() => !app.shows("send-http-btn"), { timeout: 3000 });
+  expect(app.texts().join("\n")).not.toContain("echoUrl");
+
+  // 4. Open History sidebar: verify no "(SQLite)" in title and replay the live history record
+  await app.press("nav-history");
+  await app.waitUntil(() => app.shows("history-replay-btn-0"), { timeout: 3000 });
+  const histTexts = app.texts().join("\n");
+  expect(histTexts).toContain("本地执行历史");
+  expect(histTexts).not.toContain("SQLite");
+
+  await app.press("history-replay-btn-0");
+  await app.waitUntil(() => app.shows("send-http-btn"), { timeout: 3000 });
+  await app.waitUntil(
+    () =>
+      app.texts().join("\n").includes("projectId=replay42") &&
+      app.texts().join("\n").includes("200 OK") &&
+      app.texts().join("\n").includes("echoUrl"),
+    { timeout: 3000 },
+  );
+  expect(app.shows("http-query-key-2")).toBe(true);
+
+  // 5. Replay the seeded legacy pre-upgrade history record and verify params + response both populate
+  await app.press("history-replay-btn-1");
+  await app.waitUntil(
+    () =>
+      app.texts().join("\n").includes("projectId=legacy99") &&
+      app.texts().join("\n").includes("LEGACY_RESP_OK"),
+    { timeout: 3000 },
+  );
+
+  // Clean up draft & local service URL
+  if (app.shows("reset-draft-btn")) {
+    await app.press("reset-draft-btn");
+  }
+  await app.press("清空");
 });
 
 test("manages filtered endpoints in project and nested folder settings", async () => {

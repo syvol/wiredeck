@@ -18,15 +18,30 @@ use url::Url;
 use crate::{
     engine::transport::{connect_timed_with_settings, resolve_effective_network},
     env::{
-        find_env, resolve_effective_headers_and_auth, resolve_endpoint_url,
-        resolve_variables,
+        ancestor_folders, find_env, interpolate, resolve_effective_headers_and_auth,
+        resolve_endpoint_url, resolve_variables, sync_path_params_from_path,
     },
     model::{
-        EnvNetworkConfig, ExecuteRequestOptions, GlobalSettings, HistoryEntry, KvParam,
-        ProjectData, ProtocolKind, TimingWaterfall, UnaryResult,
+        AiTelemetry, EndpointDoc, EnvNetworkConfig, ExecuteRequestOptions, GlobalSettings,
+        HistoryEntry, HistoryReplayData, KvParam, ProjectData, ProtocolKind, TimingWaterfall,
+        UnaryResult,
     },
     pipeline, schema, storage, workspace,
 };
+
+/// Returns a compact clone of `ep` suitable for history snapshots (strips static spec docs
+/// and oversized binary payloads > 512 KB while preserving all request debug parameters).
+pub(crate) fn sanitize_endpoint_for_history(ep: &EndpointDoc) -> EndpointDoc {
+    let mut snap = ep.clone();
+    snap.cases.clear();
+    snap.body_schema_json.clear();
+    snap.response_schemas.clear();
+    snap.mcp_tools_snapshot.clear();
+    if snap.body.len() > 524_288 {
+        snap.body.clear();
+    }
+    snap
+}
 
 /// Executes a single HTTP/REST/GraphQL request using persisted global settings.
 pub async fn execute_http(opts: ExecuteRequestOptions) -> Result<UnaryResult, String> {
@@ -206,16 +221,23 @@ pub async fn execute_http_with_settings(
             "binary" | "form-data" | "formdata" | "msgpack" => format!("[{} · {} bytes]", opts.endpoint.body_type, body.len()),
             _ => String::from_utf8_lossy(&body).into_owned(),
         },
+        "endpoint": sanitize_endpoint_for_history(&opts.endpoint),
     })
     .to_string();
-    let resp_snap = serde_json::json!({
-        "statusCode": result.status_code,
-        "statusText": result.status_text,
-        "timing": result.timing,
-        "headers": result.headers,
-        "body": result.body.chars().take(65536).collect::<String>(),
-    })
-    .to_string();
+    let mut saved_result = result.clone();
+    if saved_result.body.chars().count() > 65536 {
+        saved_result.body = saved_result.body.chars().take(65536).collect();
+    }
+    let resp_snap = serde_json::to_string(&saved_result).unwrap_or_else(|_| {
+        serde_json::json!({
+            "statusCode": result.status_code,
+            "statusText": result.status_text,
+            "timing": result.timing,
+            "headers": result.headers,
+            "body": saved_result.body,
+        })
+        .to_string()
+    });
     let _ = storage::with_storage(|db| {
         db.record_history(&HistoryEntry {
             id: history_id,
@@ -599,4 +621,533 @@ pub fn load_or_default_project(opts: &ExecuteRequestOptions) -> ProjectData {
         runtime_vars: BTreeMap::new(),
         ..ProjectData::default()
     }
+}
+
+/// Reconstructs full request parameters and recorded response state for replaying a `HistoryEntry`
+/// (supports both rich snapshots with embedded `"endpoint"` / `UnaryResult` and legacy history rows).
+pub fn reconstruct_history_replay(
+    project: &ProjectData,
+    active_env_id: &str,
+    entry: &HistoryEntry,
+) -> HistoryReplayData {
+    let base_ep = if !entry.asset_rel_path.is_empty() {
+        project
+            .endpoints
+            .iter()
+            .find(|e| e.rel_path == entry.asset_rel_path)
+    } else {
+        None
+    };
+
+    let req_val = serde_json::from_str::<Value>(&entry.request_json).ok();
+    let endpoint = reconstruct_history_endpoint(project, active_env_id, entry, base_ep, req_val.as_ref());
+
+    let (unary_result, ai_telemetry) = match entry.protocol {
+        ProtocolKind::Http | ProtocolKind::Grpc => (
+            reconstruct_history_unary(project, entry, &endpoint),
+            None,
+        ),
+        ProtocolKind::Aisse => (None, reconstruct_history_ai_telemetry(entry)),
+        ProtocolKind::Ws | ProtocolKind::Mcp => (None, None),
+    };
+
+    HistoryReplayData {
+        endpoint,
+        unary_result,
+        ai_telemetry,
+    }
+}
+
+fn reconstruct_history_endpoint(
+    project: &ProjectData,
+    active_env_id: &str,
+    entry: &HistoryEntry,
+    base_ep: Option<&EndpointDoc>,
+    req_val: Option<&Value>,
+) -> EndpointDoc {
+    // Branch A: Rich snapshot containing an embedded `EndpointDoc`
+    if let Some(ep_val) = req_val.and_then(|v| v.get("endpoint")).filter(|v| v.is_object()) {
+        if let Ok(snap_ep) = serde_json::from_value::<EndpointDoc>(ep_val.clone()) {
+            let body_was_oversized_placeholder = snap_ep.body.is_empty()
+                && req_val
+                    .and_then(|v| v.get("body"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty());
+            if let Some(disk_ep) = base_ep {
+                let mut ep = disk_ep.clone();
+                ep.method = snap_ep.method;
+                ep.service = snap_ep.service;
+                ep.path = snap_ep.path;
+                ep.auth = snap_ep.auth;
+                ep.headers = snap_ep.headers;
+                ep.path_params = snap_ep.path_params;
+                ep.query = snap_ep.query;
+                ep.body_type = snap_ep.body_type;
+                if !body_was_oversized_placeholder {
+                    ep.body = snap_ep.body;
+                }
+                ep.pipeline = snap_ep.pipeline;
+                ep.ai_adapter = snap_ep.ai_adapter;
+                ep.ai_mcp_mounts = snap_ep.ai_mcp_mounts;
+                ep.grpc_schema_mode = snap_ep.grpc_schema_mode;
+                ep.grpc_proto_file = snap_ep.grpc_proto_file;
+                ep.grpc_service = snap_ep.grpc_service;
+                ep.grpc_method = snap_ep.grpc_method;
+                ep.grpc_call_type = snap_ep.grpc_call_type;
+                if matches!(ep.kind, ProtocolKind::Http | ProtocolKind::Ws) {
+                    sync_path_params_from_path(&ep.path, &mut ep.path_params);
+                }
+                return ep;
+            }
+            let mut ep = snap_ep;
+            ep.rel_path.clear();
+            if ep.name.trim().is_empty() {
+                ep.name = format!("{} History", entry.method_or_rpc);
+            }
+            if matches!(ep.kind, ProtocolKind::Http | ProtocolKind::Ws) {
+                sync_path_params_from_path(&ep.path, &mut ep.path_params);
+            }
+            return ep;
+        }
+    }
+
+    // Branch B: Legacy history record (reconstruct from URL, headers, body, and spec template)
+    let mut ep = base_ep.cloned().unwrap_or_else(|| EndpointDoc {
+        kind: entry.protocol,
+        name: format!("{} History", entry.method_or_rpc),
+        ..EndpointDoc::default()
+    });
+
+    match entry.protocol {
+        ProtocolKind::Http => {
+            let method = req_val
+                .and_then(|v| v.get("method"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(entry.method_or_rpc.as_str());
+            if !method.trim().is_empty() {
+                ep.method = method.trim().to_owned();
+            }
+
+            let url_str = req_val
+                .and_then(|v| v.get("url"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(entry.target_url.as_str());
+
+            let hist_env = if !entry.env_name.trim().is_empty() {
+                entry.env_name.as_str()
+            } else {
+                active_env_id
+            };
+            let (vars, _) = resolve_variables(project, hist_env, &BTreeMap::new());
+
+            if let Ok(parsed_url) = Url::parse(url_str) {
+                let sent_pairs: Vec<(String, String)> = parsed_url
+                    .query_pairs()
+                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                    .collect();
+
+                if base_ep.is_some() {
+                    // Collect unchanged inherited query params (project + ancestor folders)
+                    let mut inherited_query: Vec<(String, String)> = Vec::new();
+                    for q in &project.query {
+                        if q.enabled && !q.key.trim().is_empty() {
+                            inherited_query.push((q.key.trim().to_owned(), interpolate(&q.value, &vars)));
+                        }
+                    }
+                    let mut ancestors = ancestor_folders(&ep.folder_path, &project.folders);
+                    ancestors.reverse();
+                    for f in ancestors {
+                        for q in &f.query {
+                            if q.enabled && !q.key.trim().is_empty() {
+                                inherited_query
+                                    .push((q.key.trim().to_owned(), interpolate(&q.value, &vars)));
+                            }
+                        }
+                    }
+
+                    // Restore Query parameters into `ep.query` while keeping spec metadata
+                    let mut used = vec![false; sent_pairs.len()];
+                    for row in &mut ep.query {
+                        let key = row.key.trim();
+                        if key.is_empty() {
+                            continue;
+                        }
+                        if let Some(idx) = sent_pairs
+                            .iter()
+                            .enumerate()
+                            .position(|(i, (sk, _))| !used[i] && sk == key)
+                        {
+                            used[idx] = true;
+                            row.value = sent_pairs[idx].1.clone();
+                            row.enabled = true;
+                        } else {
+                            row.enabled = false;
+                        }
+                    }
+                    let api_key_query_name = if ep.auth.auth_type.eq_ignore_ascii_case("apikey")
+                        && ep.auth.api_key_in.eq_ignore_ascii_case("query")
+                    {
+                        Some(ep.auth.api_key_name.trim())
+                    } else {
+                        None
+                    };
+                    for (idx, (k, v)) in sent_pairs.iter().enumerate() {
+                        if used[idx] || k.trim().is_empty() {
+                            continue;
+                        }
+                        if api_key_query_name.is_some_and(|ak| !ak.is_empty() && ak == k) {
+                            continue;
+                        }
+                        if inherited_query.iter().any(|(ik, iv)| ik == k && iv == v) {
+                            continue;
+                        }
+                        ep.query.push(KvParam::simple(k.clone(), v.clone()));
+                    }
+
+                    // Restore Path parameters by matching route template segments against actual URL path
+                    sync_path_params_from_path(&ep.path, &mut ep.path_params);
+                    if !ep.path_params.is_empty() {
+                        let mut tmpl_ep = ep.clone();
+                        tmpl_ep.path_params.clear();
+                        tmpl_ep.query.clear();
+                        let resolved_tmpl = resolve_endpoint_url(&tmpl_ep, project, hist_env, &vars);
+                        let tmpl_path = Url::parse(&resolved_tmpl)
+                            .map(|u| u.path().to_owned())
+                            .unwrap_or_else(|_| {
+                                ep.path
+                                    .split(['?', '#'])
+                                    .next()
+                                    .unwrap_or("")
+                                    .to_owned()
+                            });
+                        let tmpl_segs: Vec<&str> =
+                            tmpl_path.split('/').filter(|s| !s.is_empty()).collect();
+                        let actual_segs: Vec<&str> = parsed_url
+                            .path()
+                            .split('/')
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        if !tmpl_segs.is_empty() && actual_segs.len() >= tmpl_segs.len() {
+                            let offset = actual_segs.len() - tmpl_segs.len();
+                            for (i, tseg) in tmpl_segs.iter().enumerate() {
+                                let decoded_tseg =
+                                    percent_encoding::percent_decode_str(tseg).decode_utf8_lossy();
+                                let param_key = if decoded_tseg.starts_with('{')
+                                    && decoded_tseg.ends_with('}')
+                                    && !decoded_tseg.starts_with("{{")
+                                {
+                                    Some(decoded_tseg[1..decoded_tseg.len() - 1].trim())
+                                } else {
+                                    decoded_tseg.strip_prefix(':')
+                                };
+                                if let Some(key) = param_key.filter(|k| !k.is_empty()) {
+                                    let decoded = percent_encoding::percent_decode_str(
+                                        actual_segs[offset + i],
+                                    )
+                                    .decode_utf8_lossy()
+                                    .into_owned();
+                                    if let Some(p) =
+                                        ep.path_params.iter_mut().find(|p| p.key.trim() == key)
+                                    {
+                                        p.value = decoded;
+                                        p.enabled = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Scratchpad / deleted endpoint: split query out of URL into `ep.query`
+                    ep.path = url_str
+                        .split('?')
+                        .next()
+                        .unwrap_or(url_str)
+                        .to_owned();
+                    ep.query = sent_pairs
+                        .into_iter()
+                        .map(|(k, v)| KvParam::simple(k, v))
+                        .collect();
+                    sync_path_params_from_path(&ep.path, &mut ep.path_params);
+                }
+            } else if base_ep.is_none() {
+                ep.path = url_str.to_owned();
+            }
+
+            // Restore Body
+            if let Some(raw_body) = req_val.and_then(|v| v.get("body")).and_then(Value::as_str) {
+                let is_placeholder = raw_body.starts_with('[') && raw_body.ends_with(" bytes]");
+                if !is_placeholder {
+                    if !raw_body.is_empty() {
+                        if ep.body_type.is_empty() || ep.body_type == "none" {
+                            let trimmed = raw_body.trim_start();
+                            ep.body_type = if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                                "json".to_owned()
+                            } else {
+                                "text".to_owned()
+                            };
+                        }
+                        ep.body = raw_body.to_owned();
+                    } else if base_ep.is_some()
+                        && matches!(
+                            ep.method.to_ascii_uppercase().as_str(),
+                            "POST" | "PUT" | "PATCH" | "DELETE" | "QUERY"
+                        )
+                    {
+                        ep.body.clear();
+                    }
+                }
+            }
+
+            // Restore custom Headers
+            if let Some(hdr_arr) = req_val.and_then(|v| v.get("headers")).and_then(Value::as_array)
+            {
+                let mut inherited_headers: Vec<(String, String)> = Vec::new();
+                for h in &project.headers {
+                    if h.enabled && !h.key.trim().is_empty() {
+                        inherited_headers.push((
+                            h.key.trim().to_ascii_lowercase(),
+                            interpolate(&h.value, &vars),
+                        ));
+                    }
+                }
+                let mut ancestors = ancestor_folders(&ep.folder_path, &project.folders);
+                ancestors.reverse();
+                for f in ancestors {
+                    for h in &f.headers {
+                        if h.enabled && !h.key.trim().is_empty() {
+                            inherited_headers.push((
+                                h.key.trim().to_ascii_lowercase(),
+                                interpolate(&h.value, &vars),
+                            ));
+                        }
+                    }
+                }
+
+                for item in hdr_arr {
+                    let Some(pair) = item.as_array() else { continue };
+                    let (Some(k), Some(v)) = (
+                        pair.first().and_then(Value::as_str),
+                        pair.get(1).and_then(Value::as_str),
+                    ) else {
+                        continue;
+                    };
+                    let key_trimmed = k.trim();
+                    if key_trimmed.is_empty() {
+                        continue;
+                    }
+                    let lower = key_trimmed.to_ascii_lowercase();
+                    if let Some(existing) = ep
+                        .headers
+                        .iter_mut()
+                        .find(|h| h.key.trim().eq_ignore_ascii_case(key_trimmed))
+                    {
+                        existing.value = v.to_owned();
+                        existing.enabled = true;
+                        continue;
+                    }
+                    if matches!(
+                        lower.as_str(),
+                        "host" | "content-length" | "content-type" | "authorization" | "user-agent"
+                    ) || (lower == "accept" && v.trim() == "*/*")
+                    {
+                        continue;
+                    }
+                    if inherited_headers
+                        .iter()
+                        .any(|(ik, iv)| ik == &lower && iv == v)
+                    {
+                        continue;
+                    }
+                    ep.headers.push(KvParam::simple(key_trimmed, v));
+                }
+            }
+        }
+        ProtocolKind::Grpc => {
+            if let Some((svc, method)) = entry.method_or_rpc.split_once('/') {
+                if ep.grpc_service.is_empty() {
+                    ep.grpc_service = svc.to_owned();
+                }
+                if ep.grpc_method.is_empty() {
+                    ep.grpc_method = method.to_owned();
+                }
+            }
+            if let Some(b) = req_val.and_then(|v| v.get("body")).and_then(Value::as_str) {
+                ep.body = b.to_owned();
+            } else if !entry.request_json.trim().is_empty() {
+                ep.body = entry.request_json.clone();
+            }
+        }
+        ProtocolKind::Aisse => {
+            if let Some(b) = req_val.and_then(|v| v.get("body")).and_then(Value::as_str) {
+                ep.body = b.to_owned();
+            } else if !entry.request_json.trim().is_empty() {
+                ep.body = entry.request_json.clone();
+            }
+            if base_ep.is_none() {
+                ep.path = entry.target_url.clone();
+                if !entry.method_or_rpc.trim().is_empty() {
+                    ep.method = entry.method_or_rpc.clone();
+                }
+            }
+        }
+        ProtocolKind::Ws | ProtocolKind::Mcp => {
+            if base_ep.is_none() {
+                ep.path = entry.target_url.clone();
+            }
+        }
+    }
+
+    ep
+}
+
+fn reconstruct_history_unary(
+    project: &ProjectData,
+    entry: &HistoryEntry,
+    endpoint: &EndpointDoc,
+) -> Option<UnaryResult> {
+    let parsed = serde_json::from_str::<Value>(&entry.response_json).ok();
+    let mut res = match parsed {
+        Some(Value::Object(ref map))
+            if map.contains_key("status_code")
+                || map.contains_key("statusCode")
+                || map.contains_key("timing")
+                || map.contains_key("resolved_url") =>
+        {
+            let mut u = serde_json::from_value::<UnaryResult>(Value::Object(map.clone()))
+                .unwrap_or_default();
+            if u.status_code == 0 {
+                if let Some(code) = map.get("statusCode").and_then(Value::as_i64) {
+                    u.status_code = code as i32;
+                } else {
+                    u.status_code = entry.status_code;
+                }
+            }
+            if u.status_text.is_empty() {
+                u.status_text = map
+                    .get("statusText")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| entry.status_text.clone());
+            }
+            if u.resolved_url.is_empty() {
+                u.resolved_url = map
+                    .get("resolvedUrl")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| entry.target_url.clone());
+            }
+            if u.http_version.is_empty() {
+                if let Some(hv) = map.get("httpVersion").and_then(Value::as_str) {
+                    u.http_version = hv.to_owned();
+                }
+            }
+            if u.remote_addr.is_empty() {
+                if let Some(ra) = map.get("remoteAddr").and_then(Value::as_str) {
+                    u.remote_addr = ra.to_owned();
+                }
+            }
+            if u.tls_summary.is_empty() {
+                if let Some(ts) = map.get("tlsSummary").and_then(Value::as_str) {
+                    u.tls_summary = ts.to_owned();
+                }
+            }
+            if u.size_bytes == 0 {
+                if let Some(sb) = map.get("sizeBytes").and_then(Value::as_u64) {
+                    u.size_bytes = sb;
+                }
+            }
+            u
+        }
+        _ => UnaryResult {
+            history_id: entry.id.clone(),
+            protocol: entry.protocol,
+            resolved_url: entry.target_url.clone(),
+            status_code: entry.status_code,
+            status_text: entry.status_text.clone(),
+            http_version: if entry.protocol == ProtocolKind::Grpc {
+                "HTTP/2 (gRPC)".to_owned()
+            } else {
+                "HTTP/1.1".to_owned()
+            },
+            body: entry.response_json.clone(),
+            size_bytes: entry.response_json.len() as u64,
+            ..UnaryResult::default()
+        },
+    };
+
+    if res.history_id.is_empty() {
+        res.history_id = entry.id.clone();
+    }
+    res.protocol = entry.protocol;
+    if res.resolved_url.is_empty() {
+        res.resolved_url = entry.target_url.clone();
+    }
+    if res.status_text.is_empty() {
+        res.status_text = entry.status_text.clone();
+    }
+    if res.http_version.is_empty() {
+        res.http_version = if entry.protocol == ProtocolKind::Grpc {
+            "HTTP/2 (gRPC)".to_owned()
+        } else {
+            "HTTP/1.1".to_owned()
+        };
+    }
+    if res.size_bytes == 0 && !res.body.is_empty() {
+        res.size_bytes = res.body.len() as u64;
+    }
+    if res.timing.total_us == 0 && entry.duration_ms > 0 {
+        res.timing.total_us = (entry.duration_ms as u64) * 1000;
+    }
+    if res.timing.ttfb_us == 0 && entry.ttft_ms > 0 {
+        res.timing.ttfb_us = (entry.ttft_ms as u64) * 1000;
+    }
+
+    if entry.protocol == ProtocolKind::Http && res.inferred_schema_json.is_empty() {
+        if let Ok(json_val) = serde_json::from_str::<Value>(&res.body) {
+            if let Ok(pretty) = serde_json::to_string_pretty(&json_val) {
+                res.body = pretty;
+            }
+            let inferred = schema::infer_schema_from_json(&json_val);
+            res.inferred_schema_json =
+                serde_json::to_string_pretty(&inferred).unwrap_or_default();
+            let status_key = res.status_code.to_string();
+            if let Some(doc_schema) = endpoint.response_schemas.get(&status_key) {
+                res.contract_drift =
+                    schema::detect_contract_drift(&json_val, doc_schema, &project.schemas);
+                let merged = schema::merge_inferred_into_schema(doc_schema, &json_val);
+                res.merged_spec_schema_json =
+                    serde_json::to_string_pretty(&merged).unwrap_or_default();
+            } else {
+                res.merged_spec_schema_json = res.inferred_schema_json.clone();
+            }
+        }
+    }
+
+    Some(res)
+}
+
+fn reconstruct_history_ai_telemetry(entry: &HistoryEntry) -> Option<AiTelemetry> {
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&entry.response_json) {
+        if let Some(tel_val) = map.get("telemetry") {
+            if let Ok(tel) = serde_json::from_value::<AiTelemetry>(tel_val.clone()) {
+                return Some(tel);
+            }
+        }
+        if let Some(body) = map.get("body").and_then(Value::as_str) {
+            return Some(AiTelemetry {
+                ttft_ms: entry.ttft_ms.max(0) as u64,
+                elapsed_ms: entry.duration_ms.max(0) as u64,
+                content_text: body.to_owned(),
+                ..AiTelemetry::default()
+            });
+        }
+    }
+    Some(AiTelemetry {
+        ttft_ms: entry.ttft_ms.max(0) as u64,
+        elapsed_ms: entry.duration_ms.max(0) as u64,
+        content_text: entry.response_json.clone(),
+        ..AiTelemetry::default()
+    })
 }

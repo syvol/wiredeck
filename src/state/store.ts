@@ -1032,7 +1032,10 @@ export function openEndpointTab(ep: EndpointDoc, caseId = "", owner = current())
   }
 }
 
-export function createScratchpadTab(kind: ProtocolKind = "http", initialDoc?: EndpointDoc) {
+export function createScratchpadTab(
+  kind: ProtocolKind = "http",
+  initialDoc?: EndpointDoc,
+): string {
   if (isHome()) showScratchpads();
   const id = `scratch:${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   const ep: EndpointDoc = initialDoc
@@ -1103,6 +1106,7 @@ export function createScratchpadTab(kind: ProtocolKind = "http", initialDoc?: En
     workbenchTabs.update((prev) => [...prev, tab]);
     activeTabId.set(id);
   });
+  return id;
 }
 
 export function closeTab(tabId: string, owner = current()) {
@@ -1204,6 +1208,18 @@ export async function saveAndCloseRequestTab() {
 function removeTab(tabId: string, owner: Workspace) {
   const { openTabs, activeTabId, splitRightTabId } = owner;
   stopStream(tabId, owner);
+  owner.unaryResults.update((prev) => {
+    if (!(tabId in prev)) return prev;
+    const next = { ...prev };
+    delete next[tabId];
+    return next;
+  });
+  owner.streamStates.update((prev) => {
+    if (!(tabId in prev)) return prev;
+    const next = { ...prev };
+    delete next[tabId];
+    return next;
+  });
   openTabs.update((prev) => {
     const next = prev.filter((t) => t.id !== tabId);
     if (activeTabId() === tabId) {
@@ -3383,6 +3399,187 @@ export async function importPostmanOrApifoxJson(
     );
     return false;
   }
+}
+
+function serializeEndpointDraft(ep: EndpointDoc): string {
+  return JSON.stringify({
+    method: ep.method,
+    service: ep.service,
+    path: ep.path,
+    pathParams: ep.pathParams,
+    headers: ep.headers,
+    query: ep.query,
+    bodyType: ep.bodyType,
+    body: ep.body,
+    auth: ep.auth,
+    aiAdapter: ep.aiAdapter,
+    aiMcpMounts: ep.aiMcpMounts,
+    mcpTransportType: ep.mcpTransportType,
+    mcpCommand: ep.mcpCommand,
+    mcpArgs: ep.mcpArgs,
+    mcpUrl: ep.mcpUrl,
+    grpcService: ep.grpcService,
+    grpcMethod: ep.grpcMethod,
+    grpcCallType: ep.grpcCallType,
+    grpcSchemaMode: ep.grpcSchemaMode,
+    grpcProtoFile: ep.grpcProtoFile,
+    pipeline: ep.pipeline,
+  });
+}
+
+export function replayHistoryEntry(
+  h: HistoryEntry,
+  owner = current(),
+  mode: "restore" | "preview" | "resend" = "restore",
+) {
+  const p = owner.project();
+  const replay = WorkspaceApi.reconstructHistoryReplay(
+    p?.rootPath ?? "",
+    owner.activeEnvId(),
+    h,
+  );
+  const match = (p?.endpoints ?? []).find(
+    (e) => Boolean(e.relPath) && e.relPath === h.assetRelPath,
+  );
+
+  if (match && mode === "restore") {
+    const tabId = `tab:${match.relPath}`;
+    stopStream(tabId, owner);
+
+    const nextEp: EndpointDoc = deepClone(replay.endpoint ?? match);
+    if ((nextEp.kind ?? "http") === "http" || nextEp.kind === "ws") {
+      nextEp.pathParams = ensurePathParams(nextEp.path ?? "", nextEp.pathParams);
+    }
+    const baseEp = deepClone(match);
+    if ((baseEp.kind ?? "http") === "http" || baseEp.kind === "ws") {
+      baseEp.pathParams = ensurePathParams(baseEp.path ?? "", baseEp.pathParams);
+    }
+
+    const nextDraftPayload = serializeEndpointDraft(nextEp);
+    const baseDraftPayload = serializeEndpointDraft(baseEp);
+    const hasDraft = nextDraftPayload !== baseDraftPayload;
+    if (p?.id && match.relPath) {
+      try {
+        if (hasDraft) {
+          WorkspaceApi.saveWorkingDraft(p.id, match.relPath, "", nextDraftPayload);
+        } else {
+          WorkspaceApi.deleteWorkingDraft(p.id, match.relPath, "");
+        }
+      } catch {
+        // ignore draft persistence error during replay
+      }
+    }
+
+    const rawMode = globalSettings().defaultWorkbenchMode;
+    const initialMode: WorkbenchMode =
+      rawMode === "split" || rawMode === "debug" ? rawMode : "blended";
+    const resolvedUrl = computeResolvedUrl(nextEp, owner);
+    const diagnostics = computeBodyDiagnostics(nextEp, owner);
+
+    batch(() => {
+      const existing = requestByPath(owner, match.relPath ?? "");
+      if (existing) {
+        owner.openTabs.update((tabs) =>
+          tabs.map((t) =>
+            isRequest(t) && t.id === existing.id
+              ? {
+                  ...t,
+                  activeCaseId: "",
+                  bodyDrafts: undefined,
+                  hasDraft,
+                  loading: false,
+                  error: "",
+                  mode: t.mode === "doc" ? "blended" : t.mode,
+                  endpoint: nextEp,
+                  resolvedUrl,
+                  diagnostics,
+                }
+              : t,
+          ),
+        );
+      } else {
+        const tab: OpenTab = {
+          id: tabId,
+          relPath: match.relPath ?? "",
+          isScratchpad: false,
+          mode: initialMode,
+          activeCaseId: "",
+          hasDraft,
+          hasSpecEdits: false,
+          endpoint: nextEp,
+          loading: false,
+          error: "",
+          resolvedUrl,
+          diagnostics,
+          grpcServices: [],
+        };
+        owner.openTabs.update((prev) => [...prev, tab]);
+      }
+
+      if (owner === current()) activateTab(tabId);
+      else owner.activeTabId.set(tabId);
+
+      if (replay.unaryResult) {
+        owner.unaryResults.update((prev) => ({
+          ...prev,
+          [tabId]: replay.unaryResult!,
+        }));
+      } else {
+        owner.unaryResults.update((prev) => {
+          if (!(tabId in prev)) return prev;
+          const next = { ...prev };
+          delete next[tabId];
+          return next;
+        });
+      }
+
+      if (replay.aiTelemetry) {
+        owner.streamStates.update((prev) => ({
+          ...prev,
+          [tabId]: {
+            ...defaultStreamState(),
+            status: "closed",
+            aiTelemetry: replay.aiTelemetry!,
+          },
+        }));
+      }
+    });
+
+    if (nextEp.kind === "grpc") {
+      void discoverGrpcForTab(tabId, owner);
+    }
+    return tabId;
+  }
+
+  const scratchEp: EndpointDoc = deepClone(
+    replay.endpoint ?? {
+      kind: h.protocol ?? "http",
+      name: `${h.methodOrRpc} History`,
+      method: h.methodOrRpc ?? "GET",
+      path: h.targetUrl ?? "",
+    },
+  );
+  const scratchId = createScratchpadTab(scratchEp.kind ?? h.protocol ?? "http", scratchEp);
+  // A fresh send must never display the previous response if the new request fails.
+  if (mode === "resend") return scratchId;
+  const targetOwner = current();
+  if (replay.unaryResult) {
+    targetOwner.unaryResults.update((prev) => ({
+      ...prev,
+      [scratchId]: replay.unaryResult!,
+    }));
+  }
+  if (replay.aiTelemetry) {
+    targetOwner.streamStates.update((prev) => ({
+      ...prev,
+      [scratchId]: {
+        ...defaultStreamState(),
+        status: "closed",
+        aiTelemetry: replay.aiTelemetry!,
+      },
+    }));
+  }
+  return scratchId;
 }
 
 export function openResponseDiffWithHistory(targetHistory?: HistoryEntry) {

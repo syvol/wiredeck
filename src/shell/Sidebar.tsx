@@ -33,6 +33,7 @@ import {
   openResponseDiffWithHistory,
   project,
   projectHubOpen,
+  replayHistoryEntry,
   runCollectionAdvancedSuite,
   runnerBusy,
   runnerReport,
@@ -894,7 +895,7 @@ export function AppSidebar() {
           <View class="flex-1 flex-col p-2 gap-2 overflow-hidden">
             <View class="flex-row items-center justify-between">
               <Text class="text-xs font-semibold text-foreground">
-                {tr("本地执行历史 (SQLite)", "Local History (SQLite)")}
+                {tr("本地执行历史", "Local History")}
               </Text>
               <Button
                 onPress={clearProjectHistory}
@@ -922,7 +923,7 @@ export function AppSidebar() {
               >
                 <View class="gap-1.5">
                   <Each of={filteredHistory()} key={(h) => h.id ?? ""}>
-                    {(h) => (
+                    {(h, idx) => (
                       <View class="p-2 rounded bg-card border border-border hover:border-primary/50 gap-1">
                         <View class="w-full flex-row items-center justify-between gap-1">
                           <Text class="text-[10px] font-bold font-mono text-primary">
@@ -938,6 +939,7 @@ export function AppSidebar() {
                         </Text>
                         <View class="flex-row items-center justify-end gap-1.5 pt-0.5">
                           <Button
+                            testID={`history-diff-btn-${idx()}`}
                             onPress={() => openResponseDiffWithHistory(h())}
                             class="px-1.5 py-0.5 rounded bg-secondary border border-border"
                           >
@@ -946,21 +948,8 @@ export function AppSidebar() {
                             </Text>
                           </Button>
                           <Button
-                            onPress={() => {
-                              const match = (project()?.endpoints ?? []).find(
-                                (e) => e.relPath === h().assetRelPath,
-                              );
-                              if (match) {
-                                openEndpointTab(match);
-                              } else {
-                                createScratchpadTab(h().protocol ?? "http", {
-                                  kind: h().protocol ?? "http",
-                                  name: `${h().methodOrRpc} History`,
-                                  method: h().methodOrRpc ?? "GET",
-                                  path: h().targetUrl ?? "",
-                                });
-                              }
-                            }}
+                            testID={`history-replay-btn-${idx()}`}
+                            onPress={() => replayHistoryEntry(h())}
                             class="px-1.5 py-0.5 rounded bg-primary/15 border border-primary/40"
                           >
                             <Text class="text-[10px] font-medium text-primary">
