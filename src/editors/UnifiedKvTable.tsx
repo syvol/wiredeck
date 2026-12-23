@@ -122,87 +122,99 @@ export function UnifiedKvTable(props: UnifiedKvTableProps) {
   };
 
   const addButtonLabel = () => props.addLabel ?? tr("+ 添加参数", "+ Add Param");
+  const showDocColumns = () => props.showDocMeta() && !bulkMode();
+  const compactHeader = signal(false);
+  const actionWidth = signal(0);
 
   return (
     <View class="flex-1 flex-col bg-card border border-border rounded-md overflow-hidden">
       {/* Header Row with Always-Visible Bulk Edit + Add Custom Parameter Actions */}
-      <View class="flex-row items-center bg-muted/60 border-b border-border px-2 py-1 gap-2">
+      <View
+        onLayout={(e) => compactHeader.set(e.bounds.size.width < 800)}
+        class="flex-row items-center bg-muted/60 border-b border-border px-2 py-1 gap-2"
+      >
         <View class="w-6 items-center shrink-0">
           <Text class="text-[11px] font-semibold text-muted-foreground">✓</Text>
         </View>
-        <View class="flex-1 min-w-28">
-          <Text class="text-[11px] font-semibold text-muted-foreground">
+        <View class="flex-1 min-w-0">
+          <Text class="text-[11px] font-semibold text-muted-foreground line-clamp-1">
             {tr("参数名 (Key)", "Key")}
           </Text>
         </View>
-        <View class="flex-1 min-w-36">
-          <Text class="text-[11px] font-semibold text-muted-foreground">
-            {tr("调试值 (Value)", "Value")}
-          </Text>
-        </View>
-        <If when={props.showDocMeta() && !bulkMode()}>
+        <If when={showDocColumns()}>
+          <View class="flex-1 min-w-0">
+            <Text class="text-[11px] font-semibold text-muted-foreground line-clamp-1">
+              {tr("调试值 (Value)", "Value")}
+            </Text>
+          </View>
           <View class="w-28 shrink-0">
-            <Text class="text-[11px] font-semibold text-muted-foreground">
+            <Text class="text-[11px] font-semibold text-muted-foreground line-clamp-1">
               {tr("类型 / 必填", "Type / Req")}
             </Text>
           </View>
-          <View class="flex-1 min-w-32">
-            <Text class="text-[11px] font-semibold text-muted-foreground">
-              {tr("文档说明与枚举", "Description & Enum")}
-            </Text>
-          </View>
         </If>
-        <View class="flex-row items-center gap-1 shrink-0">
-          <If when={(props.inheritedRows?.() ?? []).length > 0}>
+        {/* Last heading shares the row's remove gutter (w-7 + gap-2) with the actions. */}
+        <View class="flex-row items-center gap-1" style={{ flex: "1 1 36px", minWidth: actionWidth() + 40 }}>
+          <Text class="flex-1 min-w-0 text-[11px] font-semibold text-muted-foreground line-clamp-1">
+            {showDocColumns()
+              ? compactHeader() ? tr("说明", "Docs") : tr("文档说明与枚举", "Description & Enum")
+              : compactHeader() ? tr("值", "Value") : tr("调试值 (Value)", "Value")}
+          </Text>
+          <View class="flex-row items-center gap-1 shrink-0" onLayout={(e) => actionWidth.set(e.bounds.size.width)}>
+            <If when={(props.inheritedRows?.() ?? []).length > 0}>
+              <Button
+                testID={props.testIDPrefix ? `${props.testIDPrefix}-toggle-inherited-btn` : undefined}
+                onPress={() => showInherited.update((v) => !v)}
+                class={
+                  showInherited()
+                    ? "px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/40 items-center justify-center"
+                    : "px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+                }
+              >
+                <Text
+                  class={
+                    showInherited()
+                      ? "text-[10px] font-medium text-sky-600 dark:text-sky-400"
+                      : "text-[10px] text-muted-foreground"
+                  }
+                >
+                  {tr(
+                    `继承 (${(props.inheritedRows?.() ?? []).length})`,
+                    `Inherited (${(props.inheritedRows?.() ?? []).length})`,
+                  )}
+                </Text>
+              </Button>
+            </If>
             <Button
-              testID={props.testIDPrefix ? `${props.testIDPrefix}-toggle-inherited-btn` : undefined}
-              onPress={() => showInherited.update((v) => !v)}
+              testID={props.testIDPrefix ? `${props.testIDPrefix}-bulk-btn` : undefined}
+              onPress={() => (bulkMode() ? applyBulkEditor() : openBulkEditor())}
               class={
-                showInherited()
-                  ? "px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/40 items-center justify-center"
+                bulkMode()
+                  ? "px-2 py-0.5 rounded bg-primary items-center justify-center"
                   : "px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
               }
             >
               <Text
                 class={
-                  showInherited()
-                    ? "text-[10px] font-medium text-sky-600 dark:text-sky-400"
-                    : "text-[10px] text-muted-foreground"
+                  bulkMode()
+                    ? "text-[10px] font-semibold text-primary-foreground"
+                    : "text-[10px] text-secondary-foreground"
                 }
               >
-                {tr(
-                  `继承 (${(props.inheritedRows?.() ?? []).length})`,
-                  `Inherited (${(props.inheritedRows?.() ?? []).length})`,
-                )}
+                {bulkMode() ? tr("应用表格", "Apply") : tr("批量编辑", "Bulk Edit")}
               </Text>
             </Button>
-          </If>
-          <Button
-            testID={props.testIDPrefix ? `${props.testIDPrefix}-bulk-btn` : undefined}
-            onPress={() => (bulkMode() ? applyBulkEditor() : openBulkEditor())}
-            class={
-              bulkMode()
-                ? "px-2 py-0.5 rounded bg-primary items-center justify-center"
-                : "px-2 py-0.5 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
-            }
-          >
-            <Text
-              class={
-                bulkMode()
-                  ? "text-[10px] font-semibold text-primary-foreground"
-                  : "text-[10px] text-secondary-foreground"
-              }
+            <Button
+              testID={props.testIDPrefix ? `${props.testIDPrefix}-add-btn` : undefined}
+              accessibilityLabel={addButtonLabel()}
+              onPress={addRow}
+              class="px-2 py-0.5 rounded bg-primary/15 hover:bg-primary/25 border border-primary/40 items-center justify-center"
             >
-              {bulkMode() ? tr("应用表格", "Apply") : tr("批量编辑", "Bulk Edit")}
-            </Text>
-          </Button>
-          <Button
-            testID={props.testIDPrefix ? `${props.testIDPrefix}-add-btn` : undefined}
-            onPress={addRow}
-            class="px-2 py-0.5 rounded bg-primary/15 hover:bg-primary/25 border border-primary/40 items-center justify-center"
-          >
-            <Text class="text-[10px] font-semibold text-primary">{addButtonLabel()}</Text>
-          </Button>
+              <Text class="text-[10px] font-semibold text-primary">
+                {compactHeader() ? tr("+ 添加", "+ Add") : addButtonLabel()}
+              </Text>
+            </Button>
+          </View>
         </View>
       </View>
 
