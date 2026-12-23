@@ -2,6 +2,12 @@ import { Buffer } from "buffer";
 import { unlink } from "fs/promises";
 import { type App, expect, open, test } from "nsh/test";
 
+async function waitForDemoProject(app: App) {
+  // The home screen can already list the project while the workspace is loading.
+  await app.waitFor("workbench-tab-bar", { timeout: 5000 });
+  expect(app.texts()).toContain("Payment Platform API");
+}
+
 async function openSidebarImport(app: App) {
   await app.press("sidebar-create-menu-btn");
   await app.waitUntil(() => app.shows("sidebar-import-btn"), { timeout: 3000 });
@@ -23,7 +29,7 @@ test("loads multi-protocol YAML project and switches all 4 workbench modes", asy
     height: 800,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
   await app.waitUntil(() => app.shows("endpoint-summary-name"), { timeout: 3000 });
   // HTTP endpoints open on the Query sub-tab by default
@@ -84,7 +90,7 @@ test("switches multi-service environment and updates resolved URL", async () => 
     height: 800,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
   await app.waitUntil(() => app.shows("endpoint-summary-name"), { timeout: 3000 });
   expect(app.texts()).toContain("创建主订单");
@@ -180,7 +186,7 @@ test("imports streaming AI SSE cURL command into Scratchpad tab", async () => {
     height: 800,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
 
   await openSidebarImport(app);
   await app.waitUntil(() => app.shows("import-submit-btn"), { timeout: 3000 });
@@ -238,7 +244,7 @@ test("exports OpenAPI 3.1 / interactive HTML docs and opens Project Hub", async 
     height: 800,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
 
   await openSidebarExport(app);
   expect(app.shows("import-dialog")).toBe(false);
@@ -272,7 +278,7 @@ test("centers modal dialogs and anchors toast overlay away from window origin", 
     height: 800,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
 
   // 1. ProjectHubModal must be centered horizontally & vertically (never at 0,0 over traffic lights)
   await app.press("project-hub-btn");
@@ -380,7 +386,7 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
     height: 800,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
 
   // 1. Scratchpad protocol picker offers all 5 protocols and creates chosen protocol tab (WS, then HTTP)
   await app.press("sidebar-create-menu-btn");
@@ -497,7 +503,7 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
 
 test("the title bar keeps project tabs and right-aligned search visible across workspaces", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1360, height: 860 });
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   expect(app.shows("home-btn")).toBe(true);
   expect(app.shows("settings-btn")).toBe(false);
   expect(app.shows("theme-toggle-btn")).toBe(false);
@@ -580,7 +586,7 @@ for (const platform of ["windows", "linux"] as const) {
 
 test("switches projects without resetting drafts and closes only the selected project", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   await app.press("sidebar-create-menu-btn");
   await app.waitUntil(() => app.shows("new-scratchpad-btn"), { timeout: 3000 });
   await app.press("new-scratchpad-btn");
@@ -723,7 +729,7 @@ test("renders the Home dashboard with quick protocols, scratchpads, and project 
     height: 800,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   await app.press("project-switcher");
   await app.press("switch-home");
   await app.waitUntil(() => app.shows("home-container"), { timeout: 3000 });
@@ -825,7 +831,7 @@ test("renders the Home dashboard with quick protocols, scratchpads, and project 
 
 test("Home sends URLs and pasted cURL and replays history and scratchpad tabs", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 860 });
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   const base = await app.fake("wiredeck-native/test-support", "startEchoHttpServer", []) as string;
   const goHome = async () => {
     await app.press("project-switcher");
@@ -869,7 +875,7 @@ test("Home sends URLs and pasted cURL and replays history and scratchpad tabs", 
 
 test("Home restores project history separately when the environment changed", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 860 });
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   const base = await app.fake("wiredeck-native/test-support", "startEchoHttpServer", []) as string;
   await app.press("env-switcher");
   await app.press("switch-env-staging");
@@ -900,7 +906,7 @@ test("Home restores project history separately when the environment changed", as
 
 test("Home opens project folders by drop and routes import cards to the selected format", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 900 });
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   await app.press("project-switcher");
   const root = app.texts().find((line) => line.endsWith("demo-project"))!;
   await app.press("switch-home");
@@ -940,7 +946,7 @@ test("Home opens project folders by drop and routes import cards to the selected
 
 test("HTTP body editors keep independent drafts and support multipart and binary files", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   await app.press("sidebar-create-menu-btn");
   await app.waitUntil(() => app.shows("new-scratchpad-btn"), { timeout: 3000 });
   await app.press("new-scratchpad-btn");
@@ -1066,7 +1072,7 @@ test("HTTP body form bulk editing preserves repeated fields and fits the split p
 
 test("shared models open once per tab, preserve edits and guard unsaved changes", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   await app.press("nav-schemas");
   await app.waitUntil(() => app.shows("schema-filter-input"), { timeout: 3000 });
 
@@ -1173,7 +1179,7 @@ test("guards unsaved endpoint tabs, selects environment proxy via dropdown, and 
     height: 800,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   const orderTabId = "id:workbench-tab-tab:collections/order/create_order.http.yaml";
   await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
   await app.waitUntil(() => app.shows("http-path-input"), { timeout: 3000 });
@@ -1304,7 +1310,7 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
     height: 860,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
 
   // Verify Option B Sidebar Header: action icons fit strictly inside header bounds & search box sits on its own row below
   const headerBox = app.layout("sidebar-collections-header")!;
@@ -1598,7 +1604,7 @@ test("switches entire workbench, modals, and editors cleanly between zh-CN and e
     height: 800,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
 
   // 1. Switch global language to en-US via Global Settings
   await app.keyboard.press("mod+,");
@@ -1728,7 +1734,7 @@ test("replays execution history with full request parameters and recorded respon
     height: 800,
   });
 
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
 
   // 1. Start local loopback HTTP echo server and point Local env `default` service to it
   const echoBaseUrl = (await app.fake(
@@ -1843,7 +1849,7 @@ test("replays execution history with full request parameters and recorded respon
 
 test("manages filtered endpoints in project and nested folder settings", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
   const slug = `batch_${Date.now()}`;
   const folder = `collections/${slug}`;
   const first = `${folder}/bulk_first.http.yaml`;
@@ -1940,7 +1946,9 @@ test("manages filtered endpoints in project and nested folder settings", async (
     await app.waitUntil(() => app.texts().includes("已更新 2 个接口的状态"), { timeout: 4000 });
     await app.press("project-switcher");
     await app.press("reload-project-btn");
-    await app.waitUntil(() => app.texts().filter((t) => t === "已废弃").length === 2, { timeout: 4000 });
+    // The old list already shows the new status. Reloading clears its selection.
+    await app.waitFor("text:已重新扫描磁盘 YAML 项目资产", { timeout: 4000 });
+    expect(app.texts().filter((t) => t === "已废弃").length).toBe(2);
 
     await app.press("endpoint-select-all");
     await app.press("endpoint-batch-open");
@@ -2045,7 +2053,7 @@ test("keeps the selected project and request visible when both tab rows overflow
 
 test("opens folder detail page on folder click and only expands or collapses on left chevron click", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
-  await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
+  await waitForDemoProject(app);
 
   const folderItem = "id:tree-item-folder:collections/order";
   const folderToggle = "id:folder-toggle-btn-collections/order";
