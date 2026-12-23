@@ -418,8 +418,8 @@ function GeneralRequestPane() {
           <If when={req().sendUserAgent !== false}>
             <Input
               testID="settings-ua-input"
-              value={req().defaultUserAgent ?? "Wiredeck/0.1.0"}
-              placeholder="Wiredeck/0.1.0"
+              value={req().defaultUserAgent ?? "Wiredeck/0.1.1"}
+              placeholder="Wiredeck/0.1.1"
               onChange={(e) =>
                 updateGlobalSettings((s) => ({
                   ...s,
