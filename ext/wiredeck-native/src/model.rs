@@ -1229,7 +1229,7 @@ impl Default for GeneralRequestConfig {
             max_redirects: 5,
             verify_ssl: true,
             send_user_agent: true,
-            default_user_agent: "Wiredeck/0.1.1".to_owned(),
+            default_user_agent: "Wiredeck/0.1.2".to_owned(),
             send_no_cache: false,
             history_limit: 80,
         }
