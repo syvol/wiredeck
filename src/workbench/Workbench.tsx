@@ -1,7 +1,7 @@
 //! Main Multi-Tab Workbench Container implementing:
 //! - Multi-tab strip with a SQLite draft indicator and side-by-side split tabs
 //! - 3-layer State Isolation Controls (`Working Draft` -> `Save Case ⌘S` -> `Sync Spec ⌘⇧S`)
-//! - 4-Mode View Switcher (`🔀 融合` / `◫ 分屏` / `⚡ 纯调试` / `📖 纯文档`)
+//! - View modes: blended, split, debug and docs
 
 import { computed, Scroll, signal, Text, token, View } from "nsh";
 import {
@@ -13,6 +13,7 @@ import {
   TextView,
   Toggle,
   ToggleGroup,
+  Tooltip,
 } from "nsh/base";
 import { AppSelect } from "../editors/AppSelect";
 import { tr } from "../i18n";
@@ -21,7 +22,10 @@ import { GrpcPanel } from "../protocols/GrpcPanel";
 import { HttpPanel } from "../protocols/HttpPanel";
 import { McpPanel } from "../protocols/McpPanel";
 import { WsPanel } from "../protocols/WsPanel";
-import { protocolBadgeStyle } from "../shell/Sidebar";
+import { EnvironmentSwitcher } from "../shell/EnvironmentSwitcher";
+import { ProtocolBadge, protocolBadgeStyle } from "../shell/Sidebar";
+import { createTabStrip } from "../shell/tabStrip";
+import { TitleIcon, type TitleIconName } from "../shell/TitleIcon";
 import {
   activateTab,
   activeWorkbenchTab,
@@ -51,11 +55,11 @@ import { ProjectSettingsEditor } from "./ProjectSettingsEditor";
 import { SchemaEditor } from "./SchemaEditor";
 import { DocStudioView } from "./DocStudioView";
 
-const WORKBENCH_MODES: { id: WorkbenchMode; zh: string; en: string; testId: string }[] = [
-  { id: "blended", zh: "🔀 融合", en: "🔀 Blended", testId: "mode-blended" },
-  { id: "split", zh: "◫ 分屏", en: "◫ Split", testId: "mode-split" },
-  { id: "debug", zh: "⚡ 纯调试", en: "⚡ Debug", testId: "mode-debug" },
-  { id: "doc", zh: "📖 纯文档", en: "📖 Docs", testId: "mode-doc" },
+const WORKBENCH_MODES: { id: WorkbenchMode; icon: TitleIconName; zh: string; en: string }[] = [
+  { id: "blended", icon: "layers", zh: "融合", en: "Blended" },
+  { id: "split", icon: "split", zh: "分屏", en: "Split" },
+  { id: "debug", icon: "quick", zh: "纯调试", en: "Debug" },
+  { id: "doc", icon: "bookOpen", zh: "纯文档", en: "Docs" },
 ];
 
 function ProtocolBody(props: { tab: () => OpenTab; showDocMeta: () => boolean }) {
@@ -81,7 +85,10 @@ function ProtocolBody(props: { tab: () => OpenTab; showDocMeta: () => boolean })
 }
 
 function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
-  const compact = signal(false);
+  const toolbarWidth = signal(1000);
+  const compact = computed(() => toolbarWidth() < 650);
+  const shortLabels = computed(() => toolbarWidth() < 850);
+  const mode = computed(() => WORKBENCH_MODES.find((m) => m.id === props.tab().mode) ?? WORKBENCH_MODES[0]);
   const docBannerOpen = signal(false);
   const saveAsOpen = signal(false);
   const newCaseName = signal("");
@@ -90,8 +97,8 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
     const desc = (props.tab().endpoint.description ?? "").trim();
     if (!desc) {
       return tr(
-        "暂无简要说明（可在「📖 纯文档」或「◫ 分屏」中编写完整 Markdown 文档）",
-        'No summary yet (author full Markdown docs in "📖 Docs" or "◫ Split" mode)',
+        "暂无简要说明（可在「纯文档」或「分屏」中编写完整 Markdown 文档）",
+        'No summary yet (author full Markdown docs in "Docs" or "Split" mode)',
       );
     }
     return desc.split("\n")[0].replace(/^#+\s*/, "");
@@ -102,12 +109,12 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
       {/* Top Workbench Header: Saved Cases (Horizontal Scroll) + 3-Layer Actions + 4-Mode Switcher */}
       <View
         class="flex-row items-center justify-between gap-2 min-w-0"
-        onLayout={(e) => compact.set(e.bounds.size.width < 650)}
+        onLayout={(e) => toolbarWidth.set(e.bounds.size.width)}
       >
         {/* Left: Saved Cases Selector */}
         <View class="flex-1 min-w-0 flex-row items-center gap-1.5 overflow-hidden">
-          <Text class="text-[11px] font-semibold text-muted-foreground shrink-0">
-            {tr("用例:", "Cases:")}
+          <Text class="text-xs font-medium text-muted-foreground shrink-0">
+            {tr("用例", "Cases")}
           </Text>
           <Scroll horizontal={true} scrollbar={false} class="shrink min-w-0">
             <View class="flex-row items-center gap-1">
@@ -115,8 +122,8 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
                 onPress={() => selectTabCase(props.tab().id, "")}
                 class={
                   props.tab().activeCaseId === ""
-                    ? "px-2 py-0.5 rounded bg-primary/15 border border-primary/50 shrink-0"
-                    : "px-2 py-0.5 rounded bg-card border border-border hover:bg-accent shrink-0"
+                    ? "h-6 px-2 justify-center rounded-md bg-accent border border-primary/25 shrink-0"
+                    : "h-6 px-2 justify-center rounded-md bg-card border border-border/70 hover:bg-accent shrink-0"
                 }
               >
                 <Text
@@ -136,8 +143,8 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
                     onPress={() => selectTabCase(props.tab().id, c().id ?? "")}
                     class={
                       props.tab().activeCaseId === c().id
-                        ? "px-2 py-0.5 rounded bg-primary/15 border border-primary/50 shrink-0"
-                        : "px-2 py-0.5 rounded bg-card border border-border hover:bg-accent shrink-0"
+                        ? "h-6 px-2 justify-center rounded-md bg-accent border border-primary/25 shrink-0"
+                        : "h-6 px-2 justify-center rounded-md bg-card border border-border/70 hover:bg-accent shrink-0"
                     }
                   >
                     <Text
@@ -158,25 +165,26 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
           <If when={!props.tab().isScratchpad}>
             <Button
               onPress={() => saveAsOpen.update((v) => !v)}
-              class="px-1.5 py-0.5 rounded bg-secondary hover:bg-accent border border-border shrink-0"
+              class="h-6 px-1 flex-row items-center gap-0.5 rounded-md hover:bg-accent shrink-0"
             >
-              <Text class="text-[11px] text-secondary-foreground">
-                {compact() ? tr("+ 另存", "+ Save As") : tr("+ 另存用例", "+ Save Case")}
+              <TitleIcon name="plus" size={13} />
+              <Text class="text-[11px] text-muted-foreground">
+                {shortLabels() ? tr("另存", "Save As") : tr("另存用例", "Save Case")}
               </Text>
             </Button>
           </If>
         </View>
 
-        {/* Right: 3-Layer Save Controls + 4-Mode View Switcher (`🔀 融合` | `◫ 分屏` | `⚡ 纯调试` | `📖 纯文档`) */}
+        {/* Draft, case and document actions + view switcher */}
         <View class="flex-row items-center gap-1.5 shrink-0">
           <If when={props.tab().hasDraft && !props.tab().isScratchpad}>
             <Button
               testID="reset-draft-btn"
               onPress={() => resetTabDraft(props.tab().id)}
-              class="px-2 py-1 rounded bg-muted hover:bg-accent border border-border shrink-0"
+              class="h-[26px] px-2 justify-center rounded-md hover:bg-accent shrink-0"
             >
               <Text class="text-[11px] font-medium text-muted-foreground">
-                {compact() ? tr("重置", "Reset") : tr("重置草稿", "Reset Draft")}
+                {shortLabels() ? tr("重置", "Reset") : tr("重置草稿", "Reset Draft")}
               </Text>
             </Button>
           </If>
@@ -184,12 +192,12 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
           <Button
             testID="save-case-btn"
             onPress={() => void saveCurrentCase(props.tab().id)}
-            class="px-2 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
+            class="h-[26px] px-2 justify-center rounded-md bg-card hover:bg-accent border border-border/80 shrink-0"
           >
             <Text class="text-[11px] font-medium text-secondary-foreground">
               {props.tab().isScratchpad
                 ? tr("归档至项目", "Archive to Project")
-                : compact()
+                : shortLabels()
                   ? tr("保存", "Save")
                   : tr("保存用例 ⌘S", "Save Case ⌘S")}
             </Text>
@@ -201,8 +209,8 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
               onPress={() => openSpecSyncPreview(props.tab().id)}
               class={
                 props.tab().hasSpecEdits
-                  ? "px-2 py-1 rounded bg-amber-500/20 border border-amber-500/60 shrink-0"
-                  : "px-2 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
+                  ? "h-[26px] px-2 justify-center rounded-md bg-amber-500/15 border border-amber-500/50 shrink-0"
+                  : "h-[26px] px-2 justify-center rounded-md bg-card hover:bg-accent border border-border/80 shrink-0"
               }
             >
               <Text
@@ -212,7 +220,7 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
                     : "text-[11px] font-medium text-secondary-foreground"
                 }
               >
-                {compact() ? tr("同步", "Sync") : tr("同步至文档 ⌘⇧S", "Sync to Spec ⌘⇧S")}
+                {shortLabels() ? tr("同步", "Sync") : tr("同步至文档 ⌘⇧S", "Sync to Spec ⌘⇧S")}
               </Text>
             </Button>
           </If>
@@ -222,24 +230,31 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
           <If when={compact()} else={
             <ToggleGroup
               axis="horizontal"
-              class="flex-row items-center bg-muted p-0.5 rounded-lg border border-border gap-0.5 shrink-0"
+              class="flex-row items-center bg-muted p-0.5 rounded-lg border border-border/70 gap-0.5 shrink-0"
             >
               {WORKBENCH_MODES.map((m) => (
                 <Toggle
-                  testID={m.testId}
+                  testID={`mode-${m.id}`}
+                  accessibilityLabel={tr(m.zh, m.en)}
+                  tooltip={shortLabels() ? (
+                    <Tooltip placement="bottom" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
+                      <Text class="text-xs text-popover-foreground">{tr(m.zh, m.en)}</Text>
+                    </Tooltip>
+                  ) : undefined}
                   pressed={props.tab().mode === m.id}
                   onChange={() => setTabMode(props.tab().id, m.id)}
-                  class="px-2.5 py-1 rounded-md hover:bg-accent/60 aria-pressed:bg-card aria-pressed:border aria-pressed:border-primary/40"
+                  class="h-6 px-2 flex-row gap-1 items-center rounded-md border border-transparent hover:bg-accent/60 aria-pressed:bg-card aria-pressed:border-primary/25"
                 >
-                  <Text
-                    class={
-                      props.tab().mode === m.id
+                  <TitleIcon name={m.icon} size={14} color={props.tab().mode === m.id ? token("primary") : undefined} />
+                  <If when={!shortLabels()}>
+                    <Text
+                      class={props.tab().mode === m.id
                         ? "text-[11px] font-semibold text-primary"
-                        : "text-[11px] text-muted-foreground"
-                    }
-                  >
-                    {tr(m.zh, m.en)}
-                  </Text>
+                        : "text-[11px] text-muted-foreground"}
+                    >
+                      {tr(m.zh, m.en)}
+                    </Text>
+                  </If>
                 </Toggle>
               ))}
             </ToggleGroup>
@@ -255,14 +270,10 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
                 if (mode) setTabMode(props.tab().id, mode.id);
               }}
               trigger={
-                <View class="h-6 px-2 rounded bg-secondary border border-border justify-center">
-                  <Text class="text-[11px] font-medium text-foreground">
-                    {(() => {
-                      const cur = WORKBENCH_MODES.find((m) => m.id === props.tab().mode);
-                      return cur ? tr(cur.zh, cur.en) : "";
-                    })()}{" "}
-                    ▾
-                  </Text>
+                <View class="h-[26px] px-2 gap-1 flex-row items-center rounded-md bg-card border border-border/80">
+                  <TitleIcon name={mode().icon} size={14} color={token("primary")} />
+                  <Text class="text-[11px] font-medium text-primary">{tr(mode().zh, mode().en)}</Text>
+                  <TitleIcon name="chevron" size={12} />
                 </View>
               }
             />
@@ -320,11 +331,12 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
           >
             <View class="flex-row items-center justify-between gap-2 min-w-0">
               <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                <Text class="text-xs font-semibold text-foreground shrink-0">
-                  📝 {props.tab().endpoint.name}
+                <TitleIcon name="fileText" size={14} />
+                <Text testID="endpoint-summary-name" class="text-xs font-semibold text-foreground max-w-[200px] line-clamp-1">
+                  {props.tab().endpoint.name}
                 </Text>
-                <View class="px-1.5 py-0.5 rounded bg-secondary border border-border shrink-0">
-                  <Text class="text-[10px] font-mono text-secondary-foreground">
+                <View class="px-1.5 py-0.5 rounded bg-muted shrink-0">
+                  <Text class="text-[10px] font-mono text-muted-foreground">
                     {props.tab().endpoint.status || "developing"}
                   </Text>
                 </View>
@@ -334,13 +346,14 @@ function EndpointWorkbenchPane(props: { tab: () => OpenTab }) {
               </View>
               <Button
                 onPress={() => docBannerOpen.update((v) => !v)}
-                class="px-2 py-0.5 rounded bg-muted hover:bg-accent border border-border shrink-0"
+                class="px-1.5 py-0.5 flex-row items-center gap-1 rounded hover:bg-accent shrink-0"
               >
-                <Text class="text-[10px] text-muted-foreground">
+                <Text class="text-[11px] text-muted-foreground">
                   {docBannerOpen()
-                    ? tr("收起完整说明 ▴", "Hide Full Docs ▴")
-                    : tr("展开完整说明 ▾", "Show Full Docs ▾")}
+                    ? tr("收起完整说明", "Hide Full Docs")
+                    : tr("展开完整说明", "Show Full Docs")}
                 </Text>
+                <TitleIcon name={docBannerOpen() ? "chevronUp" : "chevron"} size={12} />
               </Button>
             </View>
           </Collapsible>
@@ -429,14 +442,25 @@ function WorkbenchPane(props: { tab: () => WorkbenchTab }) {
 }
 
 export function MainWorkbench() {
+  const strip = createTabStrip(activeTabId);
   return (
     <View class="flex-1 flex-col bg-background overflow-hidden">
       {/* Multi-Tab Bar */}
-      <View class="h-9 flex-row items-center bg-sidebar border-b border-border px-1.5">
-        <Scroll horizontal={true} scrollbar={false} class="flex-1">
+      <View
+        testID="workbench-tab-bar"
+        class="flex-row items-center bg-sidebar border-b border-border/70 pl-2.5 pr-3 gap-2 shrink-0 h-[42px]"
+      >
+        <Scroll
+          testID="workbench-tabs"
+          horizontal={true}
+          scrollbar={false}
+          onLayout={(e) => strip.width.set(e.bounds.size.width)}
+          class="flex-1 min-w-0 h-9"
+        >
           <View class="flex-row items-center gap-1 h-9">
             <Each of={workbenchTabs()} key={(t) => t.id}>
               {(tab) => {
+                const tabRef = strip.track(tab().id);
                 const badge = () => {
                   const item = tab();
                   if (isSchemaTab(item)) return { label: tr("模型", "MODEL"), color: "#8b5cf6" };
@@ -457,28 +481,27 @@ export function MainWorkbench() {
                 };
                 return (
                   <View
+                    ref={tabRef}
+                    testID={activeTabId() === tab().id ? "active-workbench-tab" : undefined}
                     class={
                       activeTabId() === tab().id
-                        ? "h-7 px-2 flex-row items-center gap-1.5 rounded bg-background border border-border"
-                        : "h-7 px-2 flex-row items-center gap-1.5 rounded hover:bg-accent"
+                        ? "h-[30px] pl-1.5 pr-1 flex-row items-center gap-1 rounded-md bg-card border border-border/80"
+                        : "h-[30px] pl-1.5 pr-1 flex-row items-center gap-1 rounded-md hover:bg-accent border border-transparent"
                     }
                   >
                     <Button
                       testID={`workbench-tab-${tab().id}`}
+                      accessibilityLabel={title() || "Untitled"}
                       onPress={() => activateTab(tab().id)}
-                      class="flex-row items-center gap-1.5"
+                      class="h-7 flex-row items-center gap-1.5"
                     >
+                      <ProtocolBadge color={badge().color} label={badge().label} />
                       <Text
-                        style={{ color: badge().color }}
-                        class="text-[10px] font-bold font-mono"
-                      >
-                        {badge().label}
-                      </Text>
-                      <Text
+                        style={{ maxWidth: Math.min(240, Math.max(80, strip.width() - 124)) }}
                         class={
                           activeTabId() === tab().id
-                            ? "text-xs font-medium text-foreground"
-                            : "text-xs text-muted-foreground"
+                            ? "text-xs font-medium text-foreground line-clamp-1"
+                            : "text-xs font-medium text-muted-foreground line-clamp-1"
                         }
                       >
                         {title() || "Untitled"}
@@ -489,15 +512,16 @@ export function MainWorkbench() {
                           ("hasSpecEdits" in tab() && (tab() as OpenTab).hasSpecEdits)
                         }
                       >
-                        <Text class="text-[10px] text-primary">●</Text>
+                        <View class="size-1.5 rounded-full bg-primary" />
                       </If>
                     </Button>
                     <Button
                       testID={activeTabId() === tab().id ? "close-active-tab-btn" : `close-tab-${tab().id}`}
+                      accessibilityLabel={tr(`关闭标签「${title()}」`, `Close tab "${title()}"`)}
                       onPress={() => closeTab(tab().id)}
-                      class="size-4 rounded hover:bg-destructive/20 items-center justify-center"
+                      class="size-5 rounded hover:bg-muted focus-visible:bg-muted items-center justify-center"
                     >
-                      <Text class="text-[11px] text-muted-foreground">×</Text>
+                      <TitleIcon name="close" size={13} />
                     </Button>
                   </View>
                 );
@@ -505,6 +529,7 @@ export function MainWorkbench() {
             </Each>
           </View>
         </Scroll>
+        <If when={project()}><EnvironmentSwitcher /></If>
       </View>
 
       {/* Active Tab (or Side-by-Side Split Tabs) */}

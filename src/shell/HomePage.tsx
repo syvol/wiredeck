@@ -35,7 +35,7 @@ import {
 } from "../state/store";
 import { HomeActivity, compactScratchTarget, relativeTime } from "./HomeActivity";
 import { HomeQuickStart } from "./HomeQuickStart";
-import { StatusDot } from "./TitleBar";
+import { StatusDot } from "./EnvironmentSwitcher";
 import { TitleIcon, type TitleIconName } from "./TitleIcon";
 
 const PROTOCOL_DOT: Record<ProtocolKind, string> = {

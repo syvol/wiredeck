@@ -1,7 +1,7 @@
 //! Left Activity Bar + Multi-Protocol Asset Explorer (`<Tree>`),
 //! Shared Schemas (`schemas/*.schema.yaml`), Collection Runner (M7), and SQLite History (M8).
 
-import { Clipboard, computed, List, Scroll, signal, Text, token, View } from "nsh";
+import { Clipboard, colorScheme, computed, List, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Checkbox, Input, Popover, Tooltip, Tree, type TreeEntry, type TreeItem } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { InteropApi, type EndpointDoc, type ProtocolKind } from "wiredeck-native";
@@ -67,7 +67,46 @@ export function protocolBadgeStyle(kind?: ProtocolKind, method?: string): {
   return { label: m.slice(0, 6), color: "#ec4899" };
 }
 
+export function ProtocolBadge(props: { label: string; color: string }) {
+  return (
+    <View class="h-[18px] min-w-9 px-1 rounded items-center justify-center shrink-0">
+      <View class="absolute inset-0 rounded opacity-[0.12]" style={{ backgroundColor: props.color }} />
+      <Text
+        class="text-[10px] font-bold font-mono"
+        style={{ color: props.color, filter: colorScheme() === "dark" ? "brightness(1.25)" : "brightness(0.7)" }}
+      >
+        {props.label}
+      </Text>
+    </View>
+  );
+}
+
+function CollectionAction(props: {
+  id: string;
+  icon: TitleIconName;
+  label: string;
+  onPress: () => void;
+}) {
+  return (
+    <Button
+      testID={props.id}
+      accessibilityLabel={props.label}
+      tooltip={
+        <Tooltip placement="bottom" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
+          <Text class="text-xs text-popover-foreground">{props.label}</Text>
+        </Tooltip>
+      }
+      onPress={props.onPress}
+      class="size-[26px] rounded-md hover:bg-accent focus-visible:bg-accent items-center justify-center shrink-0"
+    >
+      <TitleIcon name={props.icon} size={16} />
+    </Button>
+  );
+}
+
 export function AppSidebar() {
+  const headerWidth = signal(0);
+  const importLabel = computed(() => project() ? tr("导入导出", "Import / Export") : tr("导入 cURL", "Import cURL"));
   const activeSchemaPath = computed(() => {
     const tab = activeWorkbenchTab();
     return tab && "schema" in tab ? tab.schema.relPath : undefined;
@@ -228,20 +267,20 @@ export function AppSidebar() {
               onPress={() => sidebarSection.set(item().id)}
               class={
                 sidebarSection() === item().id
-                  ? "w-10 py-1.5 rounded-md bg-primary/15 border border-primary/40 items-center justify-center gap-1"
-                  : "w-10 py-1.5 rounded-md hover:bg-accent items-center justify-center gap-1"
+                  ? "w-10 h-11 rounded-md bg-accent border border-primary/25 items-center justify-center gap-1"
+                  : "w-10 h-11 rounded-md hover:bg-accent items-center justify-center gap-1"
               }
             >
               <TitleIcon
                 name={item().icon}
-                size={15}
+                size={17}
                 color={sidebarSection() === item().id ? token("primary") : undefined}
               />
               <Text
                 class={
                   sidebarSection() === item().id
-                    ? "text-[9px] font-semibold text-primary"
-                    : "text-[9px] text-muted-foreground"
+                    ? "text-[10px] font-semibold text-primary"
+                    : "text-[10px] text-muted-foreground"
                 }
               >
                 {tr(item().zh, item().en)}
@@ -256,29 +295,29 @@ export function AppSidebar() {
         {/* Collections Section */}
         <If when={sidebarSection() === "collections"}>
           <View class="flex-1 flex-col min-h-0 overflow-hidden">
-            <View testID="sidebar-collections-header" class="p-2 border-b border-border gap-1.5">
-              {/* Row 1: Section Title + Compact Project Settings Icon & Unified `+ ▾` Create Menu */}
-              <View class="flex-row items-center justify-between gap-1.5 min-w-0">
-                <Text class="text-xs font-semibold text-foreground flex-1 min-w-0 line-clamp-1">
+            <View
+              testID="sidebar-collections-header"
+              onLayout={(e) => headerWidth.set(e.bounds.size.width)}
+              class="p-2 border-b border-border/70 gap-2"
+            >
+              <View class="flex-row items-center justify-between gap-1 min-w-0">
+                <Text testID="collections-heading" class="text-[13px] font-semibold text-foreground flex-1 min-w-0 line-clamp-1">
                   {tr("接口集合", "Collections")}
                 </Text>
-                <View class="flex-row items-center gap-1 shrink-0">
+                <View class="flex-row items-center gap-0.5 shrink-0">
+                  <CollectionAction
+                    id="import-btn"
+                    icon="transfer"
+                    label={importLabel()}
+                    onPress={() => openImportModal("collections", "curl")}
+                  />
                   <If when={Boolean(project())}>
-                    <Button
-                      testID="sidebar-project-settings-btn"
-                      accessibilityLabel={tr("项目设置", "Project Settings")}
-                      tooltip={
-                        <Tooltip placement="bottom" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
-                          <Text class="text-xs text-popover-foreground">
-                            {tr("项目设置", "Project Settings")}
-                          </Text>
-                        </Tooltip>
-                      }
+                    <CollectionAction
+                      id="sidebar-project-settings-btn"
+                      icon="sliders"
+                      label={tr("项目设置", "Project Settings")}
                       onPress={() => openProjectSettingsTab()}
-                      class="size-[26px] rounded-md bg-card hover:bg-accent border border-border items-center justify-center shrink-0"
-                    >
-                      <TitleIcon name="sliders" size={14} />
-                    </Button>
+                    />
                   </If>
                   <Popover
                     open={createMenuOpen()}
@@ -294,7 +333,9 @@ export function AppSidebar() {
                         class="h-[26px] px-1.5 rounded-md bg-primary hover:bg-primary/90 flex-row items-center justify-center gap-0.5 shrink-0"
                       >
                         <TitleIcon name="plus" size={14} color={token("primary-foreground")} />
-                        <TitleIcon name="chevron" size={11} color={token("primary-foreground")} />
+                        <If when={headerWidth() >= 190}>
+                          <TitleIcon name="chevron" size={11} color={token("primary-foreground")} />
+                        </If>
                       </View>
                     }
                   >
@@ -364,8 +405,8 @@ export function AppSidebar() {
               </View>
 
               {/* Row 2: Dedicated Full-Width Search Input */}
-              <View class="h-7 px-2 rounded-md bg-background border border-border focus-within:border-primary/60 flex-row items-center gap-1.5 min-w-0">
-                <TitleIcon name="search" size={13} />
+              <View class="h-[30px] px-2 rounded-md bg-card border border-border/80 focus-within:border-primary/60 flex-row items-center gap-1.5 min-w-0">
+                <TitleIcon name="search" size={14} />
                 <Input
                   testID="sidebar-filter-input"
                   value={sidebarFilter()}
@@ -432,7 +473,7 @@ export function AppSidebar() {
               selected={selectedTreeId()}
               onSelectedChange={(e) => handleTreeSelect(e.selected, false)}
               onAction={(e) => handleTreeSelect(e.id, true)}
-              itemClass="rounded px-1.5 py-1 hover:bg-accent selected:bg-primary/15"
+              itemClass="rounded-md px-1.5 py-1.5 hover:bg-accent selected:bg-primary/10"
               renderItem={(entry: TreeEntry) => {
                 const meta = treeModel().metaMap.get(entry.id);
                 return (
@@ -554,30 +595,17 @@ export function AppSidebar() {
                       when={entry.folder}
                       else={
                         <If when={meta?.type === "endpoint"}>
-                          <View class="w-2.5 shrink-0" />
+                          <View class="w-3 shrink-0" />
                         </If>
                       }
                     >
-                      <Text class="w-2.5 text-[10px] text-muted-foreground shrink-0">
-                        {(userExpandedIds() ?? defaultExpandedIds()).includes(entry.id) ? "▾" : "▸"}
-                      </Text>
+                      <TitleIcon
+                        name={(userExpandedIds() ?? defaultExpandedIds()).includes(entry.id) ? "chevron" : "chevronRight"}
+                        size={12}
+                      />
                     </If>
                     <If when={meta?.type === "endpoint" && Boolean(meta.badge)}>
-                      <View
-                        style={{
-                          backgroundColor: `${meta?.badge?.color ?? "#3b82f6"}22`,
-                          borderColor: `${meta?.badge?.color ?? "#3b82f6"}66`,
-                          borderWidth: 1,
-                        }}
-                        class="px-1 py-0.5 rounded min-w-9 items-center shrink-0"
-                      >
-                        <Text
-                          style={{ color: meta?.badge?.color ?? "#3b82f6" }}
-                          class="text-[9px] font-bold font-mono"
-                        >
-                          {meta?.badge?.label}
-                        </Text>
-                      </View>
+                      <ProtocolBadge label={meta?.badge?.label ?? ""} color={meta?.badge?.color ?? "#3b82f6"} />
                     </If>
                     <If when={meta?.type === "case"}>
                       <Text class="text-[10px] text-muted-foreground shrink-0">↳</Text>

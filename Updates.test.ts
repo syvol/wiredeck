@@ -16,7 +16,8 @@ function mockApi() {
 test("shows developer status, persists the startup toggle and opens the release page", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
   expect(app.shows("home-btn")).toBe(true);
-  await app.press("settings-btn");
+  expect(app.shows("settings-btn")).toBe(false);
+  await app.keyboard.press("mod+,");
   await app.press("settings-nav-updates");
   expect(app.shows("updates-brand-icon")).toBe(true);
   expect(app.texts().join(" ")).toContain("开发模式下不检查更新");
@@ -24,7 +25,7 @@ test("shows developer status, persists the startup toggle and opens the release 
   await app.press("settings-update-startup");
   expect(app.accessibility("settings-update-startup")?.checked).toBe("false");
   await app.press("settings-close-btn");
-  await app.press("settings-btn");
+  await app.keyboard.press("mod+,");
   await app.press("settings-nav-updates");
   expect(app.accessibility("settings-update-startup")?.checked).toBe("false");
   await app.press("update-release-page");

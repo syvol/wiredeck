@@ -11,7 +11,7 @@ test("loads multi-protocol YAML project and switches all 4 workbench modes", asy
 
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
   await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
-  await app.waitUntil(() => app.texts().join("\n").includes("📝 创建主订单"), { timeout: 3000 });
+  await app.waitUntil(() => app.shows("endpoint-summary-name"), { timeout: 3000 });
   // HTTP endpoints open on the Query sub-tab by default
   expect(app.shows("http-query-key-0")).toBe(true);
   const allTexts = app.texts().join("\n");
@@ -21,7 +21,7 @@ test("loads multi-protocol YAML project and switches all 4 workbench modes", asy
   expect(allTexts).toContain("监听订单状态流");
   expect(allTexts).toContain("Order Tools MCP");
 
-  // Switch to Pure Doc Studio mode (📖 纯文档)
+  // Switch to Pure Doc Studio mode
   await app.press("mode-doc");
   await app.waitUntil(() => app.texts().join("\n").includes("客户端调用代码生成 (Codegen)"), {
     timeout: 3000,
@@ -30,20 +30,37 @@ test("loads multi-protocol YAML project and switches all 4 workbench modes", asy
   expect(app.shows("schema-doc-tree")).toBe(true);
   expect(app.texts().join("\n")).not.toContain('"properties":');
 
-  // Switch to Split mode (◫ 分屏): both Doc Studio & Send button visible side-by-side
+  // Split mode shows both Doc Studio and the Send button
   await app.press("mode-split");
   await app.waitUntil(() => app.texts().join("\n").includes("Send ⌘↩"), { timeout: 3000 });
   expect(app.texts().join("\n")).toContain("客户端调用代码生成 (Codegen)");
 
-  // Switch to Zen Debug mode (⚡ 纯调试): doc summary banner & codegen hidden
+  // Debug mode hides the doc summary banner and codegen
   await app.press("mode-debug");
   await app.wait(50);
   expect(app.texts().join("\n")).not.toContain("客户端调用代码生成 (Codegen)");
+  expect(app.shows("endpoint-summary-name")).toBe(false);
   expect(app.texts().join("\n")).toContain("Send ⌘↩");
 
-  // Switch back to Blended mode (🔀 融合)
+  // Switch back to Blended mode
   await app.press("mode-blended");
-  await app.waitUntil(() => app.texts().join("\n").includes("📝 创建主订单"), { timeout: 3000 });
+  await app.waitUntil(() => app.shows("endpoint-summary-name"), { timeout: 3000 });
+  expect(app.texts()).toContain("创建主订单");
+});
+
+test("keeps workbench controls visible at the narrow desktop width", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 960, height: 720 });
+  await app.waitUntil(() => app.shows("http-query-add-btn"), { timeout: 5000 });
+  for (const mode of ["blended", "split", "debug", "doc"]) {
+    expect(app.layout(`mode-${mode}`)!.clipped).toBe(false);
+  }
+  expect(app.layout("http-query-add-btn")!.clipped).toBe(false);
+  await app.press("http-subtab-headers");
+  await app.waitUntil(() => app.shows("http-header-add-btn"));
+  expect(app.layout("http-header-toggle-inherited-btn")!.clipped).toBe(false);
+  expect(app.layout("http-header-bulk-btn")!.clipped).toBe(false);
+  expect(app.layout("http-header-add-btn")!.clipped).toBe(false);
+  await app.press("http-subtab-query");
 });
 
 test("switches multi-service environment and updates resolved URL", async () => {
@@ -55,7 +72,8 @@ test("switches multi-service environment and updates resolved URL", async () => 
 
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
   await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
-  await app.waitUntil(() => app.texts().join("\n").includes("📝 创建主订单"), { timeout: 3000 });
+  await app.waitUntil(() => app.shows("endpoint-summary-name"), { timeout: 3000 });
+  expect(app.texts()).toContain("创建主订单");
   // HTTP endpoints open on the Query sub-tab by default
   expect(app.shows("http-query-key-0")).toBe(true);
 
@@ -130,7 +148,7 @@ test("switches multi-service environment and updates resolved URL", async () => 
     { timeout: 5000 },
   );
 
-  // Restore Staging environment via TitleBar switcher so repeated test runs remain deterministic
+  // Restore Staging via the workbench switcher so repeated test runs remain deterministic
   await app.press("env-switcher");
   await app.waitUntil(() => app.shows("switch-env-staging"), { timeout: 3000 });
   await app.press("switch-env-staging");
@@ -242,24 +260,27 @@ test("centers modal dialogs and anchors toast overlay away from window origin", 
   expect(Math.abs(cmdBox!.x + cmdBox!.width / 2 - 640)).toBeLessThan(12);
   await app.back();
 
-  // 4. TitleBar flush popovers must sit directly below the 44px TitleBar (never shifted down by +44px)
+  // 4. The two popovers follow their respective triggers on different rows.
   await app.press("project-switcher");
   await app.waitUntil(() => app.shows("project-switcher-popover"), { timeout: 3000 });
   const projPopBox = app.layout("project-switcher-popover");
   expect(projPopBox).not.toBeNull();
   expect(projPopBox!.y).toBeGreaterThanOrEqual(36);
   expect(projPopBox!.y).toBeLessThanOrEqual(52);
-  expect(Math.abs(projPopBox!.x - app.layout("project-hub-btn")!.x)).toBeLessThanOrEqual(8);
-  await app.back();
+  expect(Math.abs(projPopBox!.x - app.layout("project-switcher")!.x)).toBeLessThanOrEqual(2);
+  await app.keyboard.press("Escape");
+  expect(app.shows("project-switcher-popover")).toBe(false);
 
   await app.press("env-switcher");
   await app.waitUntil(() => app.shows("env-switcher-popover"), { timeout: 3000 });
   const envPopBox = app.layout("env-switcher-popover");
   expect(envPopBox).not.toBeNull();
-  expect(envPopBox!.y).toBeGreaterThanOrEqual(36);
-  expect(envPopBox!.y).toBeLessThanOrEqual(52);
-  expect(envPopBox!.x).toBeGreaterThan(700);
-  await app.back();
+  const envButton = app.layout("env-switcher")!;
+  expect(envPopBox!.y).toBeGreaterThanOrEqual(envButton.y + envButton.height);
+  expect(envPopBox!.y).toBeLessThanOrEqual(envButton.y + envButton.height + 10);
+  expect(Math.abs(envPopBox!.x + envPopBox!.width - envButton.x - envButton.width)).toBeLessThanOrEqual(2);
+  await app.keyboard.press("Escape");
+  expect(app.shows("env-switcher-popover")).toBe(false);
 
   // 5. DiffModal must be centered and keep its close button inside the dialog header (no overflow clip)
   await app.press("id:tree-item-ep:collections/order/create_order.http.yaml");
@@ -297,6 +318,7 @@ test("centers modal dialogs and anchors toast overlay away from window origin", 
   await app.waitUntil(() => !app.shows("text:https://api.openai.com"), { timeout: 3000 });
 
   // 7. Floating Toast overlay must render in the bottom-right quadrant, never at (0,0)
+  await app.press("project-switcher");
   await app.press("reload-project-btn");
   await app.waitUntil(() => app.shows("toast-stack-box"), { timeout: 3000 });
   const toastBox = app.layout("toast-stack-box");
@@ -414,7 +436,8 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
   expect(app.texts().join("\n")).toContain("确认关闭项目？");
   await app.press("close-confirm-project-btn");
   await app.waitUntil(() => app.shows("home-page"), { timeout: 3000 });
-  expect(app.texts()).toContain("首页");
+  expect(app.accessibility("home-btn")?.label).toBe("首页");
+  expect(app.shows("project-tab-0")).toBe(false);
   expect(app.shows("toggle-drawer-btn")).toBe(false);
   expect(app.shows("new-scratchpad-btn")).toBe(false);
 
@@ -426,26 +449,40 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
   await app.waitUntil(() => !app.shows("close-confirm-dialog"), { timeout: 3000 });
 });
 
-test("the title bar Home button returns from projects and scratchpads while keeping search centered", async () => {
+test("the title bar keeps project tabs and right-aligned search visible across workspaces", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1360, height: 860 });
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
   expect(app.shows("home-btn")).toBe(true);
+  expect(app.shows("settings-btn")).toBe(false);
+  expect(app.shows("theme-toggle-btn")).toBe(false);
   for (const width of [1360, 960]) {
     await app.setViewport(width, 740);
     const search = app.layout("command-palette-trigger")!;
-    expect(Math.abs(search.x + search.width / 2 - width / 2)).toBeLessThan(1);
+    expect(width - search.x - search.width).toBe(12);
     const homeButton = app.layout("home-btn")!;
-    const folder = app.layout("project-hub-btn")!;
+    const tab = app.layout("project-tab-0")!;
+    const add = app.layout("project-hub-btn")!;
     const projects = app.layout("project-switcher")!;
-    const reload = app.layout("reload-project-btn")!;
+    const tabs = app.layout("workbench-tabs")!;
+    const activeTab = app.layout("active-workbench-tab")!;
+    const switcher = app.layout("workbench-environment")!;
     const key = app.layout("env-manager-btn")!;
     const environments = app.layout("env-switcher")!;
-    expect(homeButton.x + homeButton.width).toBeLessThan(folder.x);
-    expect(folder.x + folder.width).toBeLessThanOrEqual(projects.x);
-    expect(projects.x + projects.width).toBeLessThanOrEqual(reload.x);
-    expect(reload.x + reload.width).toBeLessThan(search.x);
-    expect(search.x + search.width).toBeLessThan(key.x);
-    expect(key.x + key.width).toBeLessThanOrEqual(environments.x);
+    const chevron = app.layout("env-chevron")!;
+    expect(homeButton.x + homeButton.width).toBeLessThan(tab.x);
+    expect(tab.x + tab.width).toBeLessThan(projects.x);
+    expect(projects.x + projects.width).toBeLessThan(add.x);
+    expect(add.x + add.width).toBeLessThan(search.x);
+    expect(tab.y + tab.height / 2).toBe(search.y + search.height / 2);
+    expect(tabs.y + tabs.height / 2).toBe(switcher.y + switcher.height / 2);
+    expect(activeTab.y).toBe(switcher.y);
+    expect(activeTab.height).toBe(switcher.height);
+    expect(tabs.x + tabs.width).toBeLessThan(switcher.x);
+    expect(switcher.x + switcher.width).toBe(search.x + search.width);
+    expect(chevron.x + chevron.width).toBeLessThan(key.x);
+    expect(key.x + key.width).toBeLessThan(environments.x + environments.width);
+    expect(key.y).toBeGreaterThan(environments.y);
+    expect(key.y + key.height / 2).toBe(environments.y + environments.height / 2);
   }
 
   await app.press("mode-doc");
@@ -454,6 +491,7 @@ test("the title bar Home button returns from projects and scratchpads while keep
   expect(app.layout("home-page")!.y).toBe(44);
   expect(app.layout("home-page")!.height).toBe(696);
   expect(app.shows("project-hub-btn")).toBe(true);
+  expect(app.shows("project-tab-0")).toBe(true);
   expect(app.shows("env-manager-btn")).toBe(false);
   expect(app.shows("env-switcher")).toBe(false);
   expect(app.shows("new-scratchpad-btn")).toBe(false);
@@ -468,6 +506,7 @@ test("the title bar Home button returns from projects and scratchpads while keep
   await app.press("quick-request-btn");
   await app.press("scratchpad-pick-ws");
   expect(app.shows("ws-connect-btn")).toBe(true);
+  expect(app.shows("env-switcher")).toBe(false);
   await app.press("home-btn");
   expect(app.shows("home-page")).toBe(true);
   await app.press("project-switcher");
@@ -477,6 +516,21 @@ test("the title bar Home button returns from projects and scratchpads while keep
   await app.press("discard-request-btn");
   expect(app.shows("home-page")).toBe(true);
 });
+
+for (const platform of ["windows", "linux"] as const) {
+  test(`${platform} keeps settings to the left of search without a theme button`, async () => {
+    const app = await open("./App.tsx", { platform, width: 960, height: 740 });
+    await app.waitUntil(() => app.shows("project-tab-0"), { timeout: 5000 });
+    expect(app.shows("theme-toggle-btn")).toBe(false);
+    const settings = app.layout("settings-btn")!;
+    const search = app.layout("command-palette-trigger")!;
+    expect(settings.x + settings.width).toBeLessThan(search.x);
+    expect(search.x + search.width).toBeLessThan(960);
+    expect(app.layout("env-switcher")!.y).toBeGreaterThan(search.y + search.height);
+    await app.press("settings-btn");
+    await app.waitUntil(() => app.shows("settings-dialog"), { timeout: 3000 });
+  });
+}
 
 test("switches projects without resetting drafts and closes only the selected project", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
@@ -504,6 +558,24 @@ test("switches projects without resetting drafts and closes only the selected pr
   await app.waitUntil(() => app.shows("new-scratchpad-btn"), { timeout: 3000 });
   await app.press("new-scratchpad-btn");
   await app.press("scratchpad-pick-ws");
+  const first = app.layout("project-tab-0")!;
+  const second = app.layout("project-tab-1")!;
+  expect(first.x + first.width).toBeLessThan(second.x);
+  expect(first.y).toBe(second.y);
+  await app.press("project-tab-0");
+  expect(app.texts().join("\n")).toContain("first-workspace-draft");
+  expect(app.layout("project-tab-0")!.width).toBe(first.width);
+  expect(app.layout("project-tab-1")!.x).toBe(second.x);
+  await app.hover("project-tab-1");
+  await app.press("close-project-tab-1");
+  expect(app.texts().join("\n")).toContain("关闭「order」");
+  await app.press("close-confirm-cancel-btn");
+  expect(app.texts().join("\n")).toContain("first-workspace-draft");
+  await app.press("project-tab-1");
+  expect(app.shows("ws-connect-btn")).toBe(true);
+  await app.press("close-active-project");
+  expect(app.texts().join("\n")).toContain("关闭「order」");
+  await app.press("close-confirm-cancel-btn");
   await app.press("project-switcher");
   expect(app.texts().join("\n")).toContain("已打开 (2)");
   await app.press("switch-project-0");
@@ -1092,10 +1164,19 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
 
   // Verify Option B Sidebar Header: action icons fit strictly inside header bounds & search box sits on its own row below
   const headerBox = app.layout("sidebar-collections-header")!;
+  const heading = app.layout("collections-heading")!;
+  const importBtnBox = app.layout("import-btn")!;
   const settingsBtnBox = app.layout("sidebar-project-settings-btn")!;
   const createBtnBox = app.layout("sidebar-create-menu-btn")!;
   const filterBox = app.layout("sidebar-filter-input")!;
   expect(headerBox).not.toBeNull();
+  expect(heading.x + heading.width).toBeLessThanOrEqual(importBtnBox.x);
+  expect(importBtnBox.y).toBe(settingsBtnBox.y);
+  expect(importBtnBox.width).toBe(settingsBtnBox.width);
+  expect(importBtnBox.height).toBe(settingsBtnBox.height);
+  expect(importBtnBox.height).toBe(createBtnBox.height);
+  expect(importBtnBox.clipped).toBe(false);
+  expect(importBtnBox.x + importBtnBox.width).toBeLessThanOrEqual(settingsBtnBox.x);
   expect(settingsBtnBox.x + settingsBtnBox.width).toBeLessThanOrEqual(createBtnBox.x);
   expect(createBtnBox.x + createBtnBox.width).toBeLessThanOrEqual(headerBox.x + headerBox.width);
   expect(filterBox.y).toBeGreaterThanOrEqual(createBtnBox.y + createBtnBox.height);
@@ -1380,7 +1461,7 @@ test("switches entire workbench, modals, and editors cleanly between zh-CN and e
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
 
   // 1. Switch global language to en-US via Global Settings
-  await app.press("settings-btn");
+  await app.keyboard.press("mod+,");
   await app.waitUntil(() => app.shows("settings-dialog"), { timeout: 3000 });
   await app.press("settings-nav-i18n");
   await app.waitUntil(() => app.shows("settings-lang-en-US"), { timeout: 3000 });
@@ -1412,10 +1493,10 @@ test("switches entire workbench, modals, and editors cleanly between zh-CN and e
   const wbTexts = app.texts().join("\n");
   expect(wbTexts).toContain("Save Case ⌘S");
   expect(wbTexts).toContain("Sync to Spec ⌘⇧S");
-  expect(wbTexts).toContain("🔀 Blended");
-  expect(wbTexts).toContain("◫ Split");
-  expect(wbTexts).toContain("⚡ Debug");
-  expect(wbTexts).toContain("📖 Docs");
+  expect(app.texts()).toContain("Blended");
+  expect(app.texts()).toContain("Split");
+  expect(app.texts()).toContain("Debug");
+  expect(app.texts()).toContain("Docs");
   expect(wbTexts).toContain("Bulk Edit");
   expect(wbTexts).toContain("Extract & Assert");
   expect(wbTexts).toContain("Pre/Post Scripts");
@@ -1480,7 +1561,7 @@ test("switches entire workbench, modals, and editors cleanly between zh-CN and e
   expect(app.texts()).toContain("Recent Activity");
 
   // 10. Switch back to zh-CN and reset settings cleanly so persisted SQLite stays deterministic
-  await app.press("settings-btn");
+  await app.keyboard.press("mod+,");
   await app.waitUntil(() => app.shows("settings-dialog"), { timeout: 3000 });
   await app.press("settings-nav-i18n");
   await app.waitUntil(() => app.shows("settings-lang-zh-CN"), { timeout: 3000 });
@@ -1710,6 +1791,7 @@ test("manages filtered endpoints in project and nested folder settings", async (
     await app.press("text:已废弃");
     await app.press("endpoint-batch-confirm");
     await app.waitUntil(() => app.texts().includes("已更新 2 个接口的状态"), { timeout: 4000 });
+    await app.press("project-switcher");
     await app.press("reload-project-btn");
     await app.waitUntil(() => app.texts().filter((t) => t === "已废弃").length === 2, { timeout: 4000 });
 
@@ -1775,4 +1857,41 @@ test("manages filtered endpoints in project and nested folder settings", async (
       await app.waitUntil(() => !app.shows(folderButton), { timeout: 4000 });
     }
   }
+});
+
+test("keeps the selected project and request visible when both tab rows overflow", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1536, height: 860 });
+  await app.waitUntil(() => app.shows("env-switcher"), { timeout: 5000 });
+  await app.press("project-switcher");
+  const root = app.texts().find((line) => line.endsWith("demo-project"));
+  expect(Boolean(root)).toBe(true);
+  await app.keyboard.press("Escape");
+
+  // Reuse existing folders without writing any project files.
+  const folders = ["collections", "collections/order", "collections/ai", "environments", "schemas", "protos", "protos/order", "protos/order/v1", "mcp"];
+  for (const folder of folders) {
+    await app.press("project-hub-btn");
+    await app.type("open-project-path-input", `${root}/${folder}`);
+    await app.press("open-project-submit-btn");
+    await app.waitUntil(() => !app.shows("project-hub-dialog"));
+  }
+  await app.setViewport(960, 720);
+  const strip = app.layout("project-tabs")!;
+  const last = app.layout(`project-tab-${folders.length}`)!;
+  expect(last.x).toBeGreaterThanOrEqual(strip.x);
+  expect(app.layout("close-active-project")!.clipped).toBe(false);
+  expect(app.layout("project-tab-0")!.clipped).toBe(true);
+  await app.press("project-switcher");
+  await app.press("switch-project-0");
+  expect(app.layout("project-tab-0")!.clipped).toBe(false);
+
+  const environment = app.layout("workbench-environment")!;
+  for (let i = 0; i < 4; i++) {
+    await app.keyboard.press("mod+n");
+    await app.press("scratchpad-pick-http");
+  }
+  const close = app.layout("close-active-tab-btn")!;
+  expect(close.clipped).toBe(false);
+  expect(close.x + close.width).toBeLessThan(environment.x);
+  expect(app.layout("workbench-environment")!.x).toBe(environment.x);
 });
