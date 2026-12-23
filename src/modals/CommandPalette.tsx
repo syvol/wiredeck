@@ -17,6 +17,7 @@ import {
   isHome,
   importCurlCommand,
   openEndpointTab,
+  openExportModal,
   openFolderSettingsTab,
   openGlobalSettings,
   openImportModal,
@@ -191,9 +192,7 @@ export function CommandPalette() {
     if (id === "action:open-import") {
       openImportModal("collections", "curl");
     }
-    if (id === "action:open-export") {
-      openImportModal("collections", "export");
-    }
+    if (id === "action:open-export") openExportModal();
     if (id === "action:open-diff") openResponseDiffWithHistory();
     if (id === "action:theme") toggleTheme();
   };

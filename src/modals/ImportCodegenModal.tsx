@@ -1,10 +1,8 @@
-//! Import / Export Modal (cURL, OpenAPI 3.0/3.1 non-destructive sync, Postman v2.1 / Apifox JSON,
-//! Claude/Cursor `mcpServers` JSON, and Markdown / OpenAPI 3.1 / Offline Interactive HTML Export)
-//! + New Endpoint Creator Dialog.
+//! Import cURL, OpenAPI, Postman / Apifox and MCP configurations, with diff previews and history.
 
 import { Buffer } from "buffer";
 import { readFile } from "fs/promises";
-import { Clipboard, computed, linkedSignal, List, Picker, signal, Text, token, View } from "nsh";
+import { computed, linkedSignal, List, Picker, signal, Text, token, View } from "nsh";
 import { Button, Checkbox, Dialog, DiffView, Input, Tab, Tabs } from "nsh/base";
 import {
   InteropApi,
@@ -34,7 +32,6 @@ import {
   newEndpointModalOpen,
   newFolderModalOpen,
   newFolderParentPath,
-  notify,
   project,
   scratchpadModalOpen,
 } from "../state/store";
@@ -147,9 +144,8 @@ interface PendingImportMeta {
   rawPayload: string;
 }
 
-export function ImportExportModal() {
+export function ImportModal() {
   const inputText = signal("");
-  const exportFormat = signal<"markdown" | "openapi" | "html">("markdown");
   const sourceMode = signal<ImportSourceMode>("text");
   const pickedFileName = signal("");
   const pickedFileSize = signal(0);
@@ -175,9 +171,6 @@ export function ImportExportModal() {
   const diffFilter = signal<DiffFilterKind>("changed");
   const diffLayout = signal<"split" | "unified">("split");
 
-  const isExportTab = computed(
-    () => importModalTab() === "export" || importModalTab() === "markdown",
-  );
   const isHistoryTab = computed(() => importModalTab() === "history");
   const inPreviewStage = computed(() => Boolean(previewReport()));
 
@@ -291,33 +284,6 @@ export function ImportExportModal() {
     const val = effectiveImportFolder();
     const match = importFolderOptions().find((o) => o.value === val);
     return match ? match.title : val;
-  });
-
-  const exportedContent = computed(() => {
-    const p = project();
-    if (!p?.rootPath || !isExportTab()) return "";
-    const fmt = exportFormat();
-    try {
-      if (fmt === "openapi") return InteropApi.exportOpenapi(p.rootPath);
-      if (fmt === "html") return InteropApi.exportHtml(p.rootPath);
-      return InteropApi.exportMarkdown(p.rootPath);
-    } catch (err) {
-      return `Export failed: ${String(err)}`;
-    }
-  });
-
-  const exportLanguage = computed(() => {
-    const fmt = exportFormat();
-    if (fmt === "openapi") return "yaml";
-    if (fmt === "html") return "html";
-    return "markdown";
-  });
-
-  const exportFileName = computed(() => {
-    const fmt = exportFormat();
-    if (fmt === "openapi") return "exports/openapi-3.1.yaml";
-    if (fmt === "html") return "exports/api-docs.html";
-    return "exports/API.md";
   });
 
   const applyAutoDetectedFormat = (content: string) => {
@@ -685,21 +651,6 @@ export function ImportExportModal() {
     }
   };
 
-  const handleExportToDisk = async () => {
-    const p = project();
-    if (!p?.rootPath) return;
-    try {
-      const written = await InteropApi.writeExportFile(
-        p.rootPath,
-        exportFileName(),
-        exportedContent(),
-      );
-      notify(tr(`已导出文档至 ${written}`, `Exported documentation to ${written}`), "success");
-    } catch (err) {
-      notify(tr(`导出文件失败: ${String(err)}`, `Failed to export file: ${String(err)}`), "error");
-    }
-  };
-
   return (
     <Dialog
       open={importModalOpen()}
@@ -712,19 +663,23 @@ export function ImportExportModal() {
       style={{ pointerEvents: "box-none" }}
     >
       <View
-        testID="import-export-dialog"
+        testID="import-dialog"
         style={{ pointerEvents: "auto" }}
         class="w-[960px] max-w-[94%] h-[620px] max-h-[88%] bg-card border border-border rounded-xl shadow-2xl flex-col overflow-hidden"
       >
       <View class="px-4 py-2.5 border-b border-border bg-sidebar flex-row items-center justify-between">
         <View class="flex-row items-center gap-2 min-w-0 flex-1">
+          <TitleIcon name="import" color={token("primary")} />
           <Text class="text-sm font-bold text-foreground line-clamp-1">
             {inPreviewStage()
               ? tr(`导入变更对比预览 · ${pendingMeta()?.sourceLabel || ""}`, `Import Diff Preview · ${pendingMeta()?.sourceLabel || ""}`)
               : project()
-                ? tr("导入协议资产 & 导出项目文档", "Import Protocol Assets & Export Docs")
+                ? tr("导入接口", "Import APIs")
                 : tr("导入 cURL", "Import cURL")}
           </Text>
+          <If when={!inPreviewStage() && project()}>
+            <Text class="flex-1 min-w-0 text-xs text-muted-foreground line-clamp-1">{project()?.name}</Text>
+          </If>
           <If when={inPreviewStage()}>
             <View class="px-2 py-0.5 rounded bg-primary/12 border border-primary/30 shrink-0">
               <Text class="text-[10px] font-mono font-semibold text-primary">
@@ -757,26 +712,21 @@ export function ImportExportModal() {
                     : tr("导入历史", "History"),
                   "import-tab-history",
                 ],
-                ["export", tr("导出文档 (MD/OAS/HTML)", "Export Docs (MD/OAS/HTML)"), "import-tab-export"],
               ] as const
             ).filter(([id]) => project() || id === "curl").map(([id, label, tid]) => (
               <Tab
                 testID={tid}
-                selected={
-                  id === "export"
-                    ? isExportTab()
-                    : importModalTab() === id
-                }
+                selected={importModalTab() === id}
                 onPress={() => {
                   importModalTab.set(id);
                   importError.set("");
                   autoDetectedHint.set("");
                 }}
-                class="px-3 py-1 rounded-md hover:bg-accent/60 selected:bg-primary/15 selected:border selected:border-primary/40"
+                class="px-3 py-1 rounded-md hover:bg-accent/60 border border-transparent selected:bg-primary/15 selected:border-primary/40"
               >
                 <Text
                   class={
-                    (id === "export" ? isExportTab() : importModalTab() === id)
+                    importModalTab() === id
                       ? "text-xs font-semibold text-primary"
                       : "text-xs font-medium text-muted-foreground"
                   }
@@ -1059,9 +1009,8 @@ export function ImportExportModal() {
           </View>
         </If>
 
-        {/* Stage A: Normal Tabs (Input / Import History / Export) */}
-        <If when={!inPreviewStage()}>
-        <If when={isHistoryTab()}>
+        {/* Stage A: Import history or source input */}
+        <If when={!inPreviewStage() && isHistoryTab()}>
           <View testID="import-history-pane" class="flex-1 min-h-0 flex-col gap-2.5 overflow-hidden">
             <View class="flex-row items-center justify-between gap-2 shrink-0">
               <Text class="text-xs text-muted-foreground">
@@ -1198,10 +1147,7 @@ export function ImportExportModal() {
           </View>
         </If>
 
-        <If when={!isHistoryTab()}>
-        <If
-          when={isExportTab()}
-          else={
+        <If when={!inPreviewStage() && !isHistoryTab()}>
             <View class="flex-1 flex-col gap-2.5 overflow-hidden">
               <View class="flex-row items-center justify-between gap-3 flex-wrap px-2.5 py-2 rounded-lg bg-muted/35 border border-border">
                 <View class="flex-row items-center gap-0.5 p-0.5 rounded-md bg-background border border-border shrink-0">
@@ -1555,68 +1501,6 @@ export function ImportExportModal() {
                 </Button>
               </View>
             </View>
-          }
-        >
-          <View class="flex-1 flex-col gap-2 overflow-hidden">
-            <View class="flex-row items-center justify-between gap-2 flex-wrap">
-              <View class="flex-row items-center gap-1.5">
-                {(
-                  [
-                    ["markdown", "Markdown", "export-format-markdown"],
-                    ["openapi", "OpenAPI 3.1 (YAML)", "export-format-openapi"],
-                    ["html", tr("离线单文件 HTML", "Offline Single-File HTML"), "export-format-html"],
-                  ] as const
-                ).map(([fmt, label, tid]) => (
-                  <Button
-                    testID={tid}
-                    onPress={() => exportFormat.set(fmt)}
-                    class={
-                      exportFormat() === fmt
-                        ? "px-2.5 py-1 rounded bg-primary/15 border border-primary/50"
-                        : "px-2.5 py-1 rounded bg-secondary border border-border"
-                    }
-                  >
-                    <Text class="text-xs font-medium text-foreground">{label}</Text>
-                  </Button>
-                ))}
-              </View>
-
-              <View class="flex-row items-center gap-1.5">
-                <Button
-                  testID="export-save-file-btn"
-                  onPress={() => void handleExportToDisk()}
-                  class="h-7 px-2.5 rounded bg-secondary border border-border items-center justify-center"
-                >
-                  <Text class="text-xs text-secondary-foreground">
-                    {tr("写入", "Write")} {exportFileName()}
-                  </Text>
-                </Button>
-                <Button
-                  onPress={async () => {
-                    await Clipboard.writeText(exportedContent());
-                    notify(
-                      tr(
-                        `已复制 ${exportFormat().toUpperCase()} 文档至剪贴板`,
-                        `Copied ${exportFormat().toUpperCase()} documentation to clipboard`,
-                      ),
-                      "success",
-                    );
-                  }}
-                  class="h-7 px-3 rounded bg-primary items-center justify-center"
-                >
-                  <Text class="text-xs font-semibold text-primary-foreground">{tr("复制全部内容", "Copy All")}</Text>
-                </Button>
-              </View>
-            </View>
-            <SmartCodeEditor
-              value={exportedContent}
-              language={exportLanguage}
-              readOnly={true}
-              showToolbar={false}
-            />
-          </View>
-        </If>
-        </If>
         </If>
       </View>
       </View>

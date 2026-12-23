@@ -27,6 +27,7 @@ import {
   newEndpointModalOpen,
   notify,
   openEndpointTab,
+  openExportModal,
   openFolderSettingsTab,
   openImportModal,
   openNewFolderModal,
@@ -100,7 +101,7 @@ function CollectionAction(props: {
         </Tooltip>
       }
       onPress={props.onPress}
-      class="size-[26px] rounded-md hover:bg-accent focus-visible:bg-accent items-center justify-center shrink-0"
+      class="w-5 h-[26px] rounded-md hover:bg-accent focus-visible:bg-accent items-center justify-center shrink-0"
     >
       <TitleIcon name={props.icon} size={16} />
     </Button>
@@ -109,7 +110,6 @@ function CollectionAction(props: {
 
 export function AppSidebar() {
   const headerWidth = signal(0);
-  const importLabel = computed(() => project() ? tr("导入导出", "Import / Export") : tr("导入 cURL", "Import cURL"));
   const activeSchemaPath = computed(() => {
     const tab = activeWorkbenchTab();
     return tab && "schema" in tab ? tab.schema.relPath : undefined;
@@ -211,13 +211,8 @@ export function AppSidebar() {
                 <Text testID="collections-heading" class="text-[13px] font-semibold text-foreground flex-1 min-w-0 line-clamp-1">
                   {tr("接口集合", "Collections")}
                 </Text>
-                <View class="flex-row items-center gap-0.5 shrink-0">
-                  <CollectionAction
-                    id="import-btn"
-                    icon="transfer"
-                    label={importLabel()}
-                    onPress={() => openImportModal("collections", "curl")}
-                  />
+                {/* The settings icon's 4px inset plus this gap leave 9px before the filled button. */}
+                <View class="flex-row items-center gap-[5px] shrink-0">
                   <If when={Boolean(project())}>
                     <CollectionAction
                       id="sidebar-project-settings-btn"
@@ -236,7 +231,7 @@ export function AppSidebar() {
                     trigger={
                       <View
                         testID="sidebar-create-menu-btn"
-                        accessibilityLabel={tr("新建接口、目录或速调", "Create Endpoint, Folder, or Scratchpad")}
+                        accessibilityLabel={project() ? tr("新建、导入或导出", "Create, Import or Export") : tr("新建或导入 cURL", "Create or Import cURL")}
                         class="h-[26px] px-1.5 rounded-md bg-primary hover:bg-primary/90 flex-row items-center justify-center gap-0.5 shrink-0"
                       >
                         <TitleIcon name="plus" size={14} color={token("primary-foreground")} />
@@ -275,6 +270,7 @@ export function AppSidebar() {
                         </Text>
                       </Button>
                     </If>
+                    <View class="h-px bg-border/70 my-0.5 mx-1" />
                     <Button
                       testID="sidebar-import-btn"
                       onPress={() => {
@@ -288,6 +284,21 @@ export function AppSidebar() {
                         {project() ? tr("导入接口…", "Import APIs…") : tr("导入 cURL…", "Import cURL…")}
                       </Text>
                     </Button>
+                    <If when={Boolean(project())}>
+                      <Button
+                        testID="sidebar-export-btn"
+                        onPress={() => {
+                          createMenuOpen.set(false);
+                          openExportModal();
+                        }}
+                        class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2"
+                      >
+                        <TitleIcon name="export" size={14} />
+                        <Text class="text-xs font-medium text-popover-foreground flex-1">
+                          {tr("导出文档…", "Export Docs…")}
+                        </Text>
+                      </Button>
+                    </If>
                     <View class="h-px bg-border/70 my-0.5 mx-1" />
                     <Button
                       testID="new-scratchpad-btn"

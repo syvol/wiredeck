@@ -312,9 +312,8 @@ export const archiveModalTabId = signal<string | null>(null);
 export const pendingCloseAfterArchiveTabId = signal<string | null>(null);
 export const knownProjectProtocols = signal<Record<string, ProtocolKind[]>>({});
 export const importModalOpen = signal<boolean>(false);
-export const importModalTab = signal<
-  "curl" | "openapi" | "postman" | "mcp" | "history" | "export" | "markdown" | "codegen"
->("curl");
+export const exportModalOpen = signal(false);
+export const importModalTab = signal<HomeImportFormat | "history">("curl");
 export const importTargetFolder = signal<string>("collections");
 export const newEndpointModalOpen = signal<boolean>(false);
 export const newFolderModalOpen = signal<boolean>(false);
@@ -698,6 +697,7 @@ function selectWorkspace(next: Workspace) {
     envModalOpen.set(false);
     settingsModalOpen.set(false);
     importModalOpen.set(false);
+    exportModalOpen.set(false);
     importTargetFolder.set("collections");
     newEndpointModalOpen.set(false);
     newFolderModalOpen.set(false);
@@ -3323,12 +3323,19 @@ export async function runCollectionAdvancedSuite(opts: {
 
 export function openImportModal(
   targetFolder = "collections",
-  tab: "curl" | "openapi" | "postman" | "mcp" | "history" | "export" = "curl",
+  tab: HomeImportFormat | "history" = "curl",
 ) {
   const clean = targetFolder.trim().replace(/^\/+|\/+$/g, "") || "collections";
+  exportModalOpen.set(false);
   importTargetFolder.set(clean);
   importModalTab.set(tab);
   importModalOpen.set(true);
+}
+
+export function openExportModal() {
+  if (!project()?.rootPath) return;
+  importModalOpen.set(false);
+  exportModalOpen.set(true);
 }
 
 export function refreshImportHistory(owner = current()) {

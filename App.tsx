@@ -9,8 +9,9 @@ import { FolderDeleteModal } from "./src/modals/FolderDeleteModal";
 import { CommandPalette } from "./src/modals/CommandPalette";
 import { DiffModal } from "./src/modals/DiffModal";
 import { EnvManagerModal } from "./src/modals/EnvManagerModal";
+import { ExportModal } from "./src/modals/ExportModal";
 import {
-  ImportExportModal,
+  ImportModal,
   NewEndpointModal,
   NewFolderModal,
   NewScratchpadModal,
@@ -34,6 +35,7 @@ import {
   commandOpen,
   envModalOpen,
   executeActiveAction,
+  exportModalOpen,
   folderDeletion,
   globalSettings,
   handleProgressiveClose,
@@ -44,6 +46,7 @@ import {
   isSchemaTab,
   newEndpointModalOpen,
   newFolderModalOpen,
+  openExportModal,
   openGlobalSettings,
   openImportModal,
   openNewFolderModal,
@@ -73,6 +76,7 @@ function WorkspaceDialogs() {
   const hub = onceOpened(projectHubOpen);
   const environments = onceOpened(envModalOpen);
   const imports = onceOpened(importModalOpen);
+  const exportDocs = onceOpened(exportModalOpen);
   const endpoint = onceOpened(newEndpointModalOpen);
   const folder = onceOpened(newFolderModalOpen);
   return (
@@ -80,7 +84,8 @@ function WorkspaceDialogs() {
       <If when={command()}><CommandPalette /></If>
       <If when={hub()}><ProjectHubModal /></If>
       <If when={environments()}><EnvManagerModal /></If>
-      <If when={imports()}><ImportExportModal /></If>
+      <If when={imports()}><ImportModal /></If>
+      <If when={exportDocs()}><ExportModal /></If>
       <If when={endpoint()}><NewEndpointModal /></If>
       <If when={folder()}><NewFolderModal /></If>
       <If when={folderDeletion()}><FolderDeleteModal /></If>
@@ -230,7 +235,7 @@ function WiredeckApp() {
           {
             label: tr("导出文档 (Markdown / OpenAPI 3.1 / HTML)", "Export Docs (Markdown / OpenAPI 3.1 / HTML)"),
             disabled: !project(),
-            onSelect: () => openImportModal("collections", "export"),
+            onSelect: openExportModal,
           },
         ],
       },

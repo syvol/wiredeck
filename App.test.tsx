@@ -1,6 +1,20 @@
 import { Buffer } from "buffer";
 import { unlink } from "fs/promises";
-import { expect, open, test } from "nsh/test";
+import { type App, expect, open, test } from "nsh/test";
+
+async function openSidebarImport(app: App) {
+  await app.press("sidebar-create-menu-btn");
+  await app.waitUntil(() => app.shows("sidebar-import-btn"), { timeout: 3000 });
+  await app.press("sidebar-import-btn");
+  await app.waitFor("import-dialog");
+}
+
+async function openSidebarExport(app: App) {
+  await app.press("sidebar-create-menu-btn");
+  await app.waitFor("sidebar-export-btn");
+  await app.press("sidebar-export-btn");
+  await app.waitFor("export-dialog");
+}
 
 test("loads multi-protocol YAML project and switches all 4 workbench modes", async () => {
   const app = await open("./App.tsx", {
@@ -168,7 +182,7 @@ test("imports streaming AI SSE cURL command into Scratchpad tab", async () => {
 
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
 
-  await app.press("import-btn");
+  await openSidebarImport(app);
   await app.waitUntil(() => app.shows("import-submit-btn"), { timeout: 3000 });
   // Folder picker defaults to root folder (`根目录 (collections/)`) when a project is open
   expect(app.shows("import-folder-select")).toBe(true);
@@ -187,6 +201,36 @@ test("imports streaming AI SSE cURL command into Scratchpad tab", async () => {
   expect(app.texts().join("\n")).toContain("Stream ⌘↩");
 });
 
+test("import and export stay separate and only projects can export", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 960, height: 720 });
+  await app.waitFor("sidebar-create-menu-btn");
+  await openSidebarImport(app);
+  expect(app.shows("import-tab-history")).toBe(true);
+  expect(app.shows("import-tab-export")).toBe(false);
+  expect(app.shows("export-save-file-btn")).toBe(false);
+  await app.type("import-text-input", "curl https://example.com/unsent");
+  await app.press("关闭");
+
+  await openSidebarExport(app);
+  expect(app.shows("import-text-input")).toBe(false);
+  expect(app.shows("export-save-file-btn")).toBe(true);
+  await app.press("export-close-btn");
+  await openSidebarImport(app);
+  expect(app.value("import-text-input")).toBe("curl https://example.com/unsent");
+  await app.press("关闭");
+
+  await app.press("home-btn");
+  await app.press("quick-request-btn");
+  await app.press("scratchpad-pick-http");
+  await app.press("sidebar-create-menu-btn");
+  await app.waitFor("sidebar-import-btn");
+  expect(app.shows("sidebar-export-btn")).toBe(false);
+  await app.press("sidebar-import-btn");
+  await app.waitFor("import-dialog");
+  expect(app.shows("import-tab-curl")).toBe(true);
+  expect(app.shows("import-tab-openapi")).toBe(false);
+});
+
 test("exports OpenAPI 3.1 / interactive HTML docs and opens Project Hub", async () => {
   const app = await open("./App.tsx", {
     platform: "macos",
@@ -196,10 +240,12 @@ test("exports OpenAPI 3.1 / interactive HTML docs and opens Project Hub", async 
 
   await app.waitUntil(() => app.texts().includes("Payment Platform API"), { timeout: 5000 });
 
-  // Open Import / Export modal and test Export formats (OpenAPI 3.1 YAML + Single-file HTML)
-  await app.press("import-btn");
-  await app.waitUntil(() => app.shows("import-tab-export"), { timeout: 3000 });
-  await app.press("import-tab-export");
+  await openSidebarExport(app);
+  expect(app.shows("import-dialog")).toBe(false);
+  expect(app.shows("import-tab-curl")).toBe(false);
+  expect(app.shows("import-tab-history")).toBe(false);
+  expect(app.shows("export-format-markdown")).toBe(true);
+  expect(app.texts()).toContain("exports/API.md");
 
   await app.waitUntil(() => app.shows("export-format-openapi"), { timeout: 3000 });
   await app.press("export-format-openapi");
@@ -1219,19 +1265,17 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   // Verify Option B Sidebar Header: action icons fit strictly inside header bounds & search box sits on its own row below
   const headerBox = app.layout("sidebar-collections-header")!;
   const heading = app.layout("collections-heading")!;
-  const importBtnBox = app.layout("import-btn")!;
+  expect(app.shows("import-btn")).toBe(false);
   const settingsBtnBox = app.layout("sidebar-project-settings-btn")!;
   const createBtnBox = app.layout("sidebar-create-menu-btn")!;
   const filterBox = app.layout("sidebar-filter-input")!;
   expect(headerBox).not.toBeNull();
-  expect(heading.x + heading.width).toBeLessThanOrEqual(importBtnBox.x);
-  expect(importBtnBox.y).toBe(settingsBtnBox.y);
-  expect(importBtnBox.width).toBe(settingsBtnBox.width);
-  expect(importBtnBox.height).toBe(settingsBtnBox.height);
-  expect(importBtnBox.height).toBe(createBtnBox.height);
-  expect(importBtnBox.clipped).toBe(false);
-  expect(importBtnBox.x + importBtnBox.width).toBeLessThanOrEqual(settingsBtnBox.x);
-  expect(settingsBtnBox.x + settingsBtnBox.width).toBeLessThanOrEqual(createBtnBox.x);
+  expect(heading.x + heading.width).toBeLessThanOrEqual(settingsBtnBox.x);
+  expect(settingsBtnBox.y).toBe(createBtnBox.y);
+  expect(settingsBtnBox.height).toBe(createBtnBox.height);
+  expect(settingsBtnBox.clipped).toBe(false);
+  const iconInset = (settingsBtnBox.width - 12) / 2;
+  expect(createBtnBox.x - settingsBtnBox.x - settingsBtnBox.width + iconInset).toBe(9);
   expect(createBtnBox.x + createBtnBox.width).toBeLessThanOrEqual(headerBox.x + headerBox.width);
   expect(filterBox.y).toBeGreaterThanOrEqual(createBtnBox.y + createBtnBox.height);
 
@@ -1341,13 +1385,11 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   expect(app.shows("id:workbench-tab-folder:collections/order")).toBe(true);
 
   // 7. Verify Import inside `+ ▾` menu defaults to root folder, and importing into a target folder places endpoints under that folder
-  await app.press("sidebar-create-menu-btn");
-  await app.waitUntil(() => app.shows("sidebar-import-btn"), { timeout: 3000 });
-  await app.press("sidebar-import-btn");
+  await openSidebarImport(app);
   await app.waitUntil(() => app.shows("import-folder-select"), { timeout: 3000 });
   expect(app.texts().join("\n")).toContain("根目录 (collections/)");
   await app.press("关闭");
-  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 3000 });
+  await app.waitUntil(() => !app.shows("import-dialog"), { timeout: 3000 });
 
   await app.press(tmpFolderTabId);
   await app.waitUntil(() => app.shows("folder-import-btn"), { timeout: 3000 });
@@ -1362,7 +1404,7 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   await app.waitUntil(() => app.shows("import-diff-preview"), { timeout: 4000 });
   expect(app.texts().join("\n")).toContain("新增 +1");
   await app.press("import-confirm-btn");
-  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 4000 });
+  await app.waitUntil(() => !app.shows("import-dialog"), { timeout: 4000 });
   await app.waitUntil(
     () => app.shows(`id:tree-item-ep:${tmpFolderPath}/post_post.http.yaml`),
     { timeout: 4000 },
@@ -1424,7 +1466,7 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   expect(app.texts().join("\n")).toContain("数据模型 (2)");
   expect(app.texts().join("\n")).toContain("新增 +");
   await app.press("import-confirm-btn");
-  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 4000 });
+  await app.waitUntil(() => !app.shows("import-dialog"), { timeout: 4000 });
   await app.waitUntil(
     () => app.shows(`id:tree-item-ep:${tmpFolderPath}/get_v2_refund_status.http.yaml`),
     { timeout: 4000 },
@@ -1472,7 +1514,7 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   await app.waitUntil(() => app.shows("import-error-banner"), { timeout: 4000 });
   expect(app.texts().join("\n")).toContain("http://");
   await app.press("关闭");
-  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 3000 });
+  await app.waitUntil(() => !app.shows("import-dialog"), { timeout: 3000 });
 
   // 7d. Verify Import History persists prior imports and opens Diff Preview for one-click re-import
   await app.press(tmpFolderTabId);
@@ -1486,7 +1528,7 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   await app.waitUntil(() => app.shows("import-diff-preview"), { timeout: 4000 });
   expect(app.texts().join("\n")).toContain("未变更");
   await app.press("关闭");
-  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 3000 });
+  await app.waitUntil(() => !app.shows("import-dialog"), { timeout: 3000 });
 
   // 8. Clean up temporary subfolder & temporary imported schema so demo-project stays spotless on disk
   await app.press("project-switcher");
@@ -1537,6 +1579,8 @@ test("switches entire workbench, modals, and editors cleanly between zh-CN and e
   await app.press("sidebar-create-menu-btn");
   await app.waitUntil(() => app.texts().includes("New Endpoint"), { timeout: 3000 });
   expect(app.texts()).toContain("New Folder");
+  expect(app.texts()).toContain("Import APIs…");
+  expect(app.texts()).toContain("Export Docs…");
   expect(app.texts()).toContain("New Scratchpad");
   await app.keyboard.press("Escape");
   await app.waitUntil(() => !app.shows("new-scratchpad-btn"), { timeout: 3000 });
@@ -1577,17 +1621,22 @@ test("switches entire workbench, modals, and editors cleanly between zh-CN and e
   await app.press("env-close-btn");
   await app.waitUntil(() => !app.shows("env-manager-dialog"), { timeout: 3000 });
 
-  // 6. Verify Import/Export Modal in English
-  await app.press("import-btn");
-  await app.waitUntil(() => app.shows("import-export-dialog"), { timeout: 3000 });
+  // 6. Verify separate import and export dialogs in English
+  await openSidebarImport(app);
   const importTexts = app.texts().join("\n");
-  expect(importTexts).toContain("Import Protocol Assets & Export Docs");
+  expect(importTexts).toContain("Import APIs");
   expect(importTexts).toContain("Paste Text");
   expect(importTexts).toContain("Upload File");
   expect(importTexts).toContain("Import URL");
   expect(importTexts).toContain("Next: Diff & Import");
   await app.press("Close");
-  await app.waitUntil(() => !app.shows("import-export-dialog"), { timeout: 3000 });
+  await app.waitUntil(() => !app.shows("import-dialog"), { timeout: 3000 });
+
+  await openSidebarExport(app);
+  expect(app.texts()).toContain("Export Project Docs");
+  expect(app.texts()).toContain("Export File");
+  await app.press("export-close-btn");
+  await app.waitUntil(() => !app.shows("export-dialog"));
 
   // 7. Verify Command Palette in English
   await app.press("command-palette-trigger");
