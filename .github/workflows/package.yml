@@ -4,6 +4,14 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS ARM64 运行器（xcode-27 对应 macOS 27）
+        type: choice
+        default: xcode-27
+        options:
+          - xcode-27
+          - macos-26
 
 permissions:
   contents: read
@@ -45,7 +53,7 @@ jobs:
       matrix:
         include:
           - target: macos-arm64
-            runner: macos-15
+            runner: ${{ inputs.macos_runner == 'macos-26' && 'macos-26' || 'xcode-27' }}
           - target: windows-amd64
             runner: windows-2022
           - target: linux-amd64

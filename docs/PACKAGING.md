@@ -4,6 +4,8 @@
 
 进入 **Actions → Package → Run workflow**，选择分支后运行。在这次运行的 **Artifacts** 中按平台下载。
 
+macOS 默认使用 `xcode-27`（macOS 27）。若排队超时，可重新打开 **Run workflow** 并选择 `macos-26`。两者都构建 ARM64 安装包。正式版标签使用 `xcode-27`。
+
 | Artifact | 运行环境 | 安装包 |
 | --- | --- | --- |
 | `wiredeck-macos-arm64` | Apple 芯片 Mac | `.dmg`，打开后将 Wiredeck 拖到「应用程序」 |
