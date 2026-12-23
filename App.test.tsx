@@ -327,7 +327,8 @@ test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Que
   await app.press("scratchpad-pick-ws");
   await app.waitUntil(() => app.shows("ws-connect-btn"), { timeout: 3000 });
 
-  await app.press("tabbar-scratchpad-btn");
+  expect(app.shows("tabbar-scratchpad-btn")).toBe(false);
+  await app.keyboard.press("mod+n");
   await app.waitUntil(() => app.shows("scratchpad-pick-http"), { timeout: 3000 });
   await app.press("scratchpad-pick-http");
   await app.waitUntil(() => app.shows("http-method-select"), { timeout: 3000 });
@@ -749,12 +750,13 @@ test("shared models open once per tab, preserve edits and guard unsaved changes"
   await app.press("schema-item-schemas/ApiError.schema.yaml");
   await app.waitUntil(() => app.shows("schema-visual-editor"), { timeout: 3000 });
 
-  await app.press("text:◫ 双页对比");
+  expect(app.shows("text:◫ 双页对比")).toBe(false);
+  await app.keyboard.press("mod+\\");
   expect(app.shows("schema-visual-editor")).toBe(true);
   expect(app.shows("schema-json-editor")).toBe(false);
   expect(app.shows("compact-mode-picker")).toBe(true);
   expect(app.shows("send-http-btn")).toBe(true);
-  await app.press("text:◫ 双页对比");
+  await app.keyboard.press("mod+\\");
   await app.type("schema-name-input", "Draft");
   await app.press("schema-item-schemas/CreateOrderReq.schema.yaml");
   expect(app.shows("id:workbench-tab-schema:schemas/ApiError.schema.yaml")).toBe(true);

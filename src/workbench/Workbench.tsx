@@ -44,8 +44,6 @@ import {
   selectTabCase,
   setTabMode,
   splitRightTab,
-  splitRightTabId,
-  toggleSplitRightTab,
   type WorkbenchMode,
 } from "../state/store";
 import { FolderSettingsEditor } from "./FolderSettingsEditor";
@@ -434,7 +432,7 @@ export function MainWorkbench() {
   return (
     <View class="flex-1 flex-col bg-background overflow-hidden">
       {/* Multi-Tab Bar */}
-      <View class="h-9 flex-row items-center bg-sidebar border-b border-border px-1.5 gap-1">
+      <View class="h-9 flex-row items-center bg-sidebar border-b border-border px-1.5">
         <Scroll horizontal={true} scrollbar={false} class="flex-1">
           <View class="flex-row items-center gap-1 h-9">
             <Each of={workbenchTabs()} key={(t) => t.id}>
@@ -507,25 +505,6 @@ export function MainWorkbench() {
             </Each>
           </View>
         </Scroll>
-
-        <Button
-          testID="tabbar-scratchpad-btn"
-          onPress={() => scratchpadModalOpen.set(true)}
-          class="h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
-        >
-          <Text class="text-[11px] text-secondary-foreground">{tr("+ 速调", "+ Quick")}</Text>
-        </Button>
-
-        <Button
-          onPress={toggleSplitRightTab}
-          class={
-            splitRightTabId()
-              ? "h-6 px-2 rounded bg-primary/15 border border-primary/50 items-center justify-center"
-              : "h-6 px-2 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
-          }
-        >
-          <Text class="text-[11px] text-foreground">{tr("◫ 双页对比", "◫ Split Tabs")}</Text>
-        </Button>
       </View>
 
       {/* Active Tab (or Side-by-Side Split Tabs) */}
