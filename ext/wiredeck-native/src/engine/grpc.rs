@@ -3,6 +3,8 @@
 //! dynamic JSON <-> Protobuf encoding/decoding, and all 4 gRPC call modes
 //! (Unary, Server Streaming, Client Streaming, Bidirectional Streaming).
 
+mod sample;
+
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
@@ -79,9 +81,7 @@ pub fn compile_proto_pool(
             .map_err(|e| format!("Failed to compile project .proto files: {e}"))?;
     }
 
-    let pool = compiler.descriptor_pool();
-    let services = extract_services_from_pool(&pool);
-    Ok((pool, services))
+    describe_pool(compiler.descriptor_pool())
 }
 
 fn proto_roots(root: &Path, proto_dirs: &[String]) -> Vec<PathBuf> {
@@ -174,8 +174,7 @@ async fn run_reflection_path(
         let frames = send_grpc_raw_frames(target, refl_path, &[], requests, network).await?;
         requests = files.add_batch(&frames)?;
         if requests.is_empty() {
-            let pool = files.into_pool()?;
-            let mut services = extract_services_from_pool(&pool);
+            let (pool, mut services) = describe_pool(files.into_pool()?)?;
             let advertised: HashSet<_> = service_names.into_iter().collect();
             services.retain(|s| advertised.contains(&s.full_name));
             if services.is_empty() {
@@ -277,7 +276,8 @@ fn retain_known_imports(file: &mut FileDescriptorProto, known: &HashSet<String>)
     }
 }
 
-fn extract_services_from_pool(pool: &DescriptorPool) -> Vec<GrpcServiceInfo> {
+fn describe_pool(mut pool: DescriptorPool) -> Result<(DescriptorPool, Vec<GrpcServiceInfo>), String> {
+    sample::register_any_payload(&mut pool)?;
     // Map (file_name, path) -> leading_comments for source docs
     let mut comment_map: HashMap<(String, Vec<i32>), String> = HashMap::new();
     for f in pool.file_descriptor_protos() {
@@ -315,7 +315,7 @@ fn extract_services_from_pool(pool: &DescriptorPool) -> Vec<GrpcServiceInfo> {
                     .cloned()
                     .unwrap_or_default();
                 let input_desc = m.input();
-                let sample_json = build_sample_json(&input_desc);
+                let sample_json = sample::request_json(&input_desc);
                 let input_fields = extract_message_fields(&input_desc);
 
                 methods.push(GrpcMethodInfo {
@@ -336,22 +336,7 @@ fn extract_services_from_pool(pool: &DescriptorPool) -> Vec<GrpcServiceInfo> {
             });
         }
     }
-    services
-}
-
-fn build_sample_json(desc: &MessageDescriptor) -> String {
-    let msg = DynamicMessage::new(desc.clone());
-    let mut buf = Vec::new();
-    let mut serializer = serde_json::Serializer::pretty(&mut buf);
-    let opts = SerializeOptions::new()
-        .skip_default_fields(false)
-        .stringify_64_bit_integers(false);
-    if msg.serialize_with_options(&mut serializer, &opts).is_ok() {
-        if let Ok(s) = String::from_utf8(buf) {
-            return s;
-        }
-    }
-    "{}".to_owned()
+    Ok((pool, services))
 }
 
 fn extract_message_fields(desc: &MessageDescriptor) -> Vec<KvParam> {
@@ -945,6 +930,10 @@ pub fn encode_json_to_proto(desc: &MessageDescriptor, json_str: &str) -> Result<
 pub fn decode_proto_to_json(desc: &MessageDescriptor, bytes: &[u8]) -> Result<String, String> {
     let msg = DynamicMessage::decode(desc.clone(), bytes)
         .map_err(|e| format!("Protobuf decode error for `{}`: {e}", desc.full_name()))?;
+    message_to_json(&msg)
+}
+
+fn message_to_json(msg: &DynamicMessage) -> Result<String, String> {
     let mut out = Vec::new();
     let mut ser = serde_json::Serializer::pretty(&mut out);
     let opts = SerializeOptions::new()
@@ -1200,6 +1189,90 @@ mod tests {
         let mut frame = vec![(4 << 3) | 2];
         FileDescriptorSet { file: files }.encode_length_delimited(&mut frame).unwrap();
         frame
+    }
+
+    fn request_example(source: &str) -> serde_json::Value {
+        let source = format!("{source}\nservice Example {{ rpc Get(Request) returns (Request); }}");
+        let file = protox::file::File::from_source("request.proto", &source).unwrap();
+        let frame = reflection_frame(vec![file.file_descriptor_proto().clone()]);
+        let mut files = ReflectedFiles::default();
+        assert!(files.add_batch(&[frame]).unwrap().is_empty());
+        let (pool, services) = describe_pool(files.into_pool().unwrap()).unwrap();
+        let input = pool.get_message_by_name("Request").unwrap();
+        let sample = &services[0].methods[0].sample_json;
+        encode_json_to_proto(&input, sample).unwrap();
+        serde_json::from_str(sample).unwrap()
+    }
+
+    #[test]
+    fn grpc_example_expands_messages_maps_lists_and_presence_fields() {
+        let sample = request_example(r#"
+            syntax = "proto3";
+            enum State { UNKNOWN = 0; READY = 1; }
+            message Item { optional string item_id = 1; repeated State states = 2; }
+            message Request {
+                Item primary = 1;
+                repeated Item items = 2;
+                map<string, Item> index = 3;
+                map<bool, int64> counts = 4;
+                map<int32, string> labels = 5;
+                optional bool include_details = 6;
+                oneof filter { string search_term = 7; int32 offset = 8; }
+                optional int32 page_size = 9 [json_name = "limit"];
+                repeated bytes payloads = 10;
+            }
+        "#);
+        let item = serde_json::json!({"itemId": "", "states": ["UNKNOWN"]});
+        assert_eq!(sample, serde_json::json!({
+            "primary": item, "items": [item], "index": {"key": item},
+            "counts": {"false": 0}, "labels": {"0": ""},
+            "includeDetails": false, "searchTerm": "", "limit": 0, "payloads": [""]
+        }));
+    }
+
+    #[test]
+    fn grpc_example_uses_protojson_for_well_known_types() {
+        let sample = request_example(r#"
+            syntax = "proto3";
+            import "google/protobuf/any.proto";
+            import "google/protobuf/duration.proto";
+            import "google/protobuf/field_mask.proto";
+            import "google/protobuf/struct.proto";
+            import "google/protobuf/timestamp.proto";
+            import "google/protobuf/wrappers.proto";
+            message Request {
+                google.protobuf.Timestamp created_at = 1;
+                google.protobuf.Duration timeout = 2;
+                google.protobuf.BoolValue enabled = 3;
+                google.protobuf.FieldMask mask = 4;
+                google.protobuf.Struct metadata = 5;
+                google.protobuf.ListValue values = 6;
+                google.protobuf.Any payload = 7;
+            }
+        "#);
+        assert_eq!(sample, serde_json::json!({
+            "createdAt": "1970-01-01T00:00:00Z", "timeout": "0s", "enabled": false,
+            "mask": "", "metadata": {"key": "value"}, "values": ["value"],
+            "payload": {"@type": "type.googleapis.com/google.protobuf.Empty", "value": {}}
+        }));
+    }
+
+    #[test]
+    fn grpc_example_respects_proto2_defaults_and_stops_recursive_messages() {
+        let sample = request_example(r#"
+            syntax = "proto2";
+            message Request {
+                required int32 limit = 1 [default = 20];
+                optional string name = 2 [default = "untitled"];
+                optional Request parent = 3;
+                repeated Request children = 4;
+            }
+        "#);
+        assert_eq!(sample["limit"], 20);
+        assert_eq!(sample["name"], "untitled");
+        let leaf = serde_json::json!({"limit": 20, "name": "untitled", "children": []});
+        assert_eq!(sample["parent"], leaf);
+        assert_eq!(sample["children"], serde_json::json!([leaf]));
     }
 
     fn service_file() -> FileDescriptorProto {

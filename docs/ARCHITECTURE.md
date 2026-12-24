@@ -390,6 +390,7 @@ sequenceDiagram
 - **单行请求栏**。选择来源和目标服务后，在一个选择框里按服务、方法、消息类型或注释搜索 RPC。选中方法会同步调用模式、请求示例和字段提示，已有的自定义请求内容会保留。
   1. **服务端反射**。使用当前环境的服务地址或直接输入服务器地址，无需填写文件路径。通过 `grpc.reflection.v1` 发现服务，必要时使用 `v1alpha`。方法列表和实际调用都会按文件名向服务端分批补取依赖，标准 Protobuf 类型可由内置定义补齐。如果服务端未发布注解文件，仅在其余类型引用都能解析时继续。遇到缺失的消息类型时，可在方法下拉框中查看错误并重试。
   2. **本地 Proto 文件**。方法选择框内可以浏览本机文件、搜索 `project.yaml` 中 `protos.include_dirs` 目录下的定义，或一次加载全部项目文件。选择框按服务分组显示方法签名、调用类型及注释，支持手动刷新。
+- **生成示例**。两种来源都按 RPC 的输入类型生成请求 JSON。展开嵌套消息和可选字段，为每个列表和 Map 填入一个示例项。每组 `oneof` 只填第一个分支，`Any` 使用 `google.protobuf.Empty` 占位。遇到循环引用时停止继续嵌套，并为过深或过大的消息限制展开范围。
 - **四流模式全覆盖**：
   - **Unary**：复用单次问答视图，支持 JSON 动态转码为 Protobuf Wire 字节流发送，返回自动解码回 JSON，并展示 Initial Metadata、Trailing Metadata 与标准 `grpc-status`（`0 OK` ~ `16 UNAUTHENTICATED`）。
   - **Server / Client / Bidirectional Streaming**：复用统一的 `StreamSession` 与 `WireFrame` 时间线，支持像 WebSocket 一样反复发送多条 JSON 消息并主动点击 `Half-Close (结束发送流)`。
