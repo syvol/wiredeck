@@ -793,7 +793,7 @@ export function defaultGlobalSettings(): GlobalSettings {
       maxRedirects: 5,
       verifySsl: true,
       sendUserAgent: true,
-      defaultUserAgent: "Wiredeck/0.1.3",
+      defaultUserAgent: "Wiredeck/0.1.4",
       sendNoCache: false,
       historyLimit: 80,
     },
