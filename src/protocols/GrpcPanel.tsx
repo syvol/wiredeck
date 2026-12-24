@@ -3,7 +3,7 @@
 //! - Extracts `.proto` doc comments, field completions, and sample JSON via `prost-reflect`
 //! - Executes Unary (`UnaryResult`) and Server / Client / Bidirectional Streaming (`StreamSession`)
 
-import { computed, signal, Text, View } from "nsh";
+import { computed, Scroll, signal, Text, View } from "nsh";
 import {
   Button,
   Input,
@@ -42,6 +42,7 @@ export interface GrpcPanelProps {
 
 export function GrpcPanel(props: GrpcPanelProps) {
   const reqTab = signal<"message" | "metadata">("message");
+  const respSubTab = signal<"body" | "headers" | "trailers" | "waterfall" | "assertions">("body");
   const st = computed(() => streamStates()[props.tab().id]);
   const unaryRes = computed(() => unaryResults()[props.tab().id] ?? null);
   const width = signal(900);
@@ -296,12 +297,135 @@ export function GrpcPanel(props: GrpcPanelProps) {
                       {((res().timing?.totalUs ?? 0) / 1000).toFixed(1)}ms · {res().remoteAddr}
                     </Text>
                   </View>
+                  <Tabs orientation="horizontal" class="flex-row items-center gap-1">
+                    {(
+                      [
+                        ["body", tr("响应 Body", "Response Body")],
+                        ["headers", `Headers (${(res().headers ?? []).length})`],
+                        ["trailers", `Trailers (${(res().trailers ?? []).length})`],
+                        ["waterfall", tr("耗时分析 & TLS", "Timing & TLS")],
+                        [
+                          "assertions",
+                          tr(
+                            `断言 (${(res().assertions ?? []).filter((a) => a.passed).length}/${(res().assertions ?? []).length})`,
+                            `Assertions (${(res().assertions ?? []).filter((a) => a.passed).length}/${(res().assertions ?? []).length})`,
+                          ),
+                        ],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <Tab
+                        selected={respSubTab() === id}
+                        onPress={() => respSubTab.set(id)}
+                        class="px-2 py-0.5 rounded selected:bg-primary/15"
+                      >
+                        <Text
+                          class={
+                            respSubTab() === id
+                              ? "text-[11px] font-semibold text-primary"
+                              : "text-[11px] text-muted-foreground"
+                          }
+                        >
+                          {label}
+                        </Text>
+                      </Tab>
+                    ))}
+                  </Tabs>
+                  <If when={respSubTab() === "body"}>
                   <SmartCodeEditor
                     value={() => res().body ?? "{}"}
                     language={() => "json"}
                     readOnly={true}
                     toolbarLabel={`gRPC Response (${selectedMethod()?.outputType || "Protobuf -> JSON"})`}
                   />
+                  </If>
+                  <If when={respSubTab() === "headers" || respSubTab() === "trailers"}>
+                    <Scroll class="flex-1 bg-card border border-border rounded-md p-2">
+                      <View class="gap-1">
+                        <Each
+                          of={respSubTab() === "headers" ? res().headers ?? [] : res().trailers ?? []}
+                          key="index"
+                        >
+                          {(header) => (
+                            <View class="flex-row gap-2 py-0.5 border-b border-border/50">
+                              <Text class="w-48 text-xs font-mono font-semibold text-foreground">
+                                {header().key}
+                              </Text>
+                              <Text class="flex-1 text-xs font-mono text-muted-foreground">
+                                {header().value}
+                              </Text>
+                            </View>
+                          )}
+                        </Each>
+                        <If
+                          when={
+                            (respSubTab() === "headers"
+                              ? res().headers ?? []
+                              : res().trailers ?? []).length === 0
+                          }
+                        >
+                          <Text class="text-xs text-muted-foreground">
+                            {respSubTab() === "headers"
+                              ? tr("没有 Initial Metadata", "No initial metadata")
+                              : tr("没有 Trailing Metadata", "No trailing metadata")}
+                          </Text>
+                        </If>
+                      </View>
+                    </Scroll>
+                  </If>
+                  <If when={respSubTab() === "waterfall"}>
+                    <View class="flex-1 bg-card border border-border rounded-md p-3 gap-2">
+                      <Text class="text-xs font-semibold text-foreground">
+                        {tr("请求阶段耗时", "Request Timing Breakdown")} · {res().remoteAddr} · {res().tlsSummary || res().httpVersion}
+                      </Text>
+                      {(
+                        [
+                          [tr("DNS 解析", "DNS Lookup"), res().timing?.dnsUs ?? 0, "#38bdf8"],
+                          [tr("TCP 握手", "TCP Handshake"), res().timing?.tcpUs ?? 0, "#22c55e"],
+                          [tr("TLS 握手", "TLS Handshake"), res().timing?.tlsUs ?? 0, "#a855f7"],
+                          [tr("TTFB 首包", "TTFB"), res().timing?.ttfbUs ?? 0, "#f59e0b"],
+                          [tr("正文下载", "Download"), res().timing?.downloadUs ?? 0, "#3b82f6"],
+                        ] as const
+                      ).map(([label, us, color]) => {
+                        const total = Math.max(res().timing?.totalUs ?? 1, 1);
+                        const pct = Math.max(2, Math.min(100, Math.round((us / total) * 100)));
+                        return (
+                          <View class="flex-row items-center gap-2">
+                            <Text class="w-20 text-xs text-muted-foreground">{label}</Text>
+                            <View class="flex-1 h-3 rounded bg-muted overflow-hidden">
+                              <View style={{ width: `${pct}%`, height: "100%", backgroundColor: color }} />
+                            </View>
+                            <Text class="w-20 text-right text-xs font-mono text-foreground">
+                              {(us / 1000).toFixed(2)} ms
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </If>
+                  <If when={respSubTab() === "assertions"}>
+                    <Scroll class="flex-1 bg-card border border-border rounded-md p-2.5">
+                      <View class="gap-1.5">
+                        <Each of={res().assertions ?? []} key="index">
+                          {(assertion) => (
+                            <View class="p-2 rounded bg-background border border-border flex-row items-center justify-between">
+                              <Text class="text-xs font-medium text-foreground">
+                                {assertion().passed ? "✅ " : "❌ "}
+                                {assertion().name} ({assertion().expr})
+                              </Text>
+                              <Text class="text-[11px] font-mono text-muted-foreground">
+                                {assertion().message}
+                              </Text>
+                            </View>
+                          )}
+                        </Each>
+                        <If when={(res().assertions ?? []).length === 0}>
+                          <Text class="text-xs text-muted-foreground">
+                            {tr("没有执行响应断言", "No response assertions")}
+                          </Text>
+                        </If>
+                      </View>
+                    </Scroll>
+                  </If>
                 </View>
               )}
             </If>
