@@ -840,6 +840,7 @@ function CollectionTree(props: { source: TreeSource }) {
     return { items, metaMap, expanded };
   });
 
+  const menuOpenId = signal<string | null>(null);
   const expandedIds = computed(() => source.expanded() ?? treeModel().expanded);
   const expandedSet = computed(() => new Set(expandedIds()));
   const toggleFolderExpanded = (id: string) => {
@@ -889,114 +890,112 @@ function CollectionTree(props: { source: TreeSource }) {
         itemClass="rounded-md hover:bg-accent selected:bg-primary/10"
         renderItem={(entry: TreeEntry) => {
           const meta = treeModel().metaMap.get(entry.id);
-          const handleContextMenu = (ev: { pagePosition: Parameters<typeof Menu.popup>[1] }) => {
-            if (!active() || !meta) return;
-            if (meta.type === "folder" && meta.folderPath) {
-              const fp = meta.folderPath;
+          const openContextMenu = (at?: Parameters<typeof Menu.popup>[1]) => {
+            const currentMeta = treeModel().metaMap.get(entry.id) ?? meta;
+            if (!active() || !currentMeta) return;
+            let items: Parameters<typeof Menu.popup>[0] | null = null;
+            if (currentMeta.type === "folder" && currentMeta.folderPath) {
+              const fp = currentMeta.folderPath;
               const canSub = fp === "collections" || fp.startsWith("collections/");
               const canDel = fp.startsWith("collections/");
-              Menu.popup(
-                [
-                  {
-                    label: tr("目录设置", "Folder Settings"),
-                    onSelect: () => openFolderSettingsTab(fp),
+              items = [
+                {
+                  label: tr("目录设置", "Folder Settings"),
+                  onSelect: () => openFolderSettingsTab(fp),
+                },
+                { type: "separator" },
+                {
+                  label: tr("在此目录新建接口...", "New Endpoint Here..."),
+                  onSelect: () => {
+                    newEndpointDefaultFolder.set(fp);
+                    newEndpointModalOpen.set(true);
                   },
-                  { type: "separator" },
-                  {
-                    label: tr("在此目录新建接口...", "New Endpoint Here..."),
-                    onSelect: () => {
-                      newEndpointDefaultFolder.set(fp);
-                      newEndpointModalOpen.set(true);
-                    },
+                },
+                ...(canSub
+                  ? [
+                      {
+                        label: tr("新建子目录...", "New Subfolder..."),
+                        onSelect: () => openNewFolderModal(fp),
+                      },
+                    ]
+                  : []),
+                {
+                  label: tr("导入到此目录...", "Import into Folder..."),
+                  onSelect: () => openImportModal(fp),
+                },
+                {
+                  label: tr("导出此目录...", "Export Folder..."),
+                  onSelect: () => openExportModal(fp),
+                },
+                {
+                  label: tr("▶ 运行此目录集合测试", "▶ Run Folder Collection"),
+                  onSelect: () => {
+                    sidebarSection.set("runner");
+                    runnerFolder.set(fp);
+                    void runCollectionAdvancedSuite({
+                      folderFilter: fp,
+                      concurrency: runnerConcurrency(),
+                      datasetText: runnerDatasetText(),
+                      runSavedCases: runnerIncludeCases(),
+                    });
                   },
-                  ...(canSub
-                    ? [
-                        {
-                          label: tr("新建子目录...", "New Subfolder..."),
-                          onSelect: () => openNewFolderModal(fp),
-                        },
-                      ]
-                    : []),
-                  {
-                    label: tr("导入到此目录...", "Import into Folder..."),
-                    onSelect: () => openImportModal(fp),
+                },
+                ...(canDel
+                  ? [
+                      { type: "separator" as const },
+                      {
+                        label: tr("删除此目录", "Delete Folder"),
+                        onSelect: () => requestFolderDeletion([fp]),
+                      },
+                    ]
+                  : []),
+              ];
+            } else if (currentMeta.type === "endpoint" && currentMeta.endpoint) {
+              const ep = currentMeta.endpoint;
+              items = [
+                {
+                  label: tr("打开接口工作台", "Open Endpoint"),
+                  onSelect: () => openEndpointTab(ep),
+                },
+                {
+                  label: tr("复制 cURL / grpcurl 命令", "Copy cURL / grpcurl"),
+                  onSelect: async () => {
+                    const code = InteropApi.generateCode(
+                      project()?.rootPath ?? "",
+                      activeEnvId(),
+                      ep,
+                      ep.kind === "grpc" ? "grpcurl" : "curl",
+                    );
+                    await Clipboard.writeText(code);
+                    notify(
+                      tr(`已复制 ${ep.name} 的调用命令`, `Copied command for ${ep.name}`),
+                      "success",
+                    );
                   },
-                  {
-                    label: tr("导出此目录...", "Export Folder..."),
-                    onSelect: () => openExportModal(fp),
+                },
+                { type: "separator" },
+                {
+                  label: tr("删除此接口", "Delete Endpoint"),
+                  onSelect: () => {
+                    if (ep.relPath) void deleteEndpointFromProject(ep.relPath);
                   },
-                  {
-                    label: tr("▶ 运行此目录集合测试", "▶ Run Folder Collection"),
-                    onSelect: () => {
-                      sidebarSection.set("runner");
-                      runnerFolder.set(fp);
-                      void runCollectionAdvancedSuite({
-                        folderFilter: fp,
-                        concurrency: runnerConcurrency(),
-                        datasetText: runnerDatasetText(),
-                        runSavedCases: runnerIncludeCases(),
-                      });
-                    },
-                  },
-                  ...(canDel
-                    ? [
-                        { type: "separator" as const },
-                        {
-                          label: tr("删除此目录", "Delete Folder"),
-                          onSelect: () => requestFolderDeletion([fp]),
-                        },
-                      ]
-                    : []),
-                ],
-                ev.pagePosition,
-              );
-            } else if (meta.type === "endpoint" && meta.endpoint) {
-              const ep = meta.endpoint;
-              Menu.popup(
-                [
-                  {
-                    label: tr("打开接口工作台", "Open Endpoint"),
-                    onSelect: () => openEndpointTab(ep),
-                  },
-                  {
-                    label: tr("复制 cURL / grpcurl 命令", "Copy cURL / grpcurl"),
-                    onSelect: async () => {
-                      const code = InteropApi.generateCode(
-                        project()?.rootPath ?? "",
-                        activeEnvId(),
-                        ep,
-                        ep.kind === "grpc" ? "grpcurl" : "curl",
-                      );
-                      await Clipboard.writeText(code);
-                      notify(
-                        tr(`已复制 ${ep.name} 的调用命令`, `Copied command for ${ep.name}`),
-                        "success",
-                      );
-                    },
-                  },
-                  { type: "separator" },
-                  {
-                    label: tr("删除此接口", "Delete Endpoint"),
-                    onSelect: () => {
-                      if (ep.relPath) void deleteEndpointFromProject(ep.relPath);
-                    },
-                  },
-                ],
-                ev.pagePosition,
-              );
-            } else if (meta.type === "case" && meta.endpoint) {
-              const ep = meta.endpoint;
-              const cid = meta.caseId ?? "";
-              Menu.popup(
-                [
-                  {
-                    label: tr("打开此调试用例", "Open Saved Case"),
-                    onSelect: () => openEndpointTab(ep, cid),
-                  },
-                ],
-                ev.pagePosition,
-              );
+                },
+              ];
+            } else if (currentMeta.type === "case" && currentMeta.endpoint) {
+              const ep = currentMeta.endpoint;
+              const cid = currentMeta.caseId ?? "";
+              items = [
+                {
+                  label: tr("打开此调试用例", "Open Saved Case"),
+                  onSelect: () => openEndpointTab(ep, cid),
+                },
+              ];
             }
+            if (!items) return;
+            menuOpenId.set(entry.id);
+            void Menu.popup(items, at).finally(() => {
+              if (menuOpenId() === entry.id) menuOpenId.set(null);
+            });
           };
 
           if (meta?.type === "folder" && meta.folderPath) {
@@ -1006,12 +1005,12 @@ function CollectionTree(props: { source: TreeSource }) {
               <View
                 testID={`tree-item-${entry.id}`}
                 style={{ paddingLeft: entry.depth * 12 }}
-                class="flex-row items-center w-full min-w-0"
+                class="group flex-row items-center w-full min-w-0 pr-1.5"
                 focusable={false}
                 onPress={() => {
                   if (active()) openFolderSettingsTab(fp);
                 }}
-                onContextMenu={handleContextMenu}
+                onContextMenu={(ev) => openContextMenu(ev.pagePosition)}
               >
                 <Button
                   testID={`folder-toggle-btn-${fp}`}
@@ -1023,9 +1022,9 @@ function CollectionTree(props: { source: TreeSource }) {
                       : tr(`展开 ${entry.label}`, `Expand ${entry.label}`)
                   }
                   onPress={() => toggleFolderExpanded(entry.id)}
-                  class="w-6 py-1.5 items-center justify-center shrink-0 group"
+                  class="w-6 py-1.5 items-center justify-center shrink-0"
                 >
-                  <View class="size-5 rounded group-hover:bg-primary/15 items-center justify-center">
+                  <View class="size-5 rounded hover:bg-primary/15 items-center justify-center">
                     <TitleIcon
                       name={isExpanded() ? "chevron" : "chevronRight"}
                       size={12}
@@ -1039,13 +1038,26 @@ function CollectionTree(props: { source: TreeSource }) {
                   onPress={() => {
                     if (active()) openFolderSettingsTab(fp);
                   }}
-                  class="flex-1 min-w-0 py-1.5 pr-1.5 flex-row items-center"
+                  class="flex-1 min-w-0 py-1.5 pr-1 flex-row items-center"
                 >
                   <View class="min-h-5 flex-1 min-w-0 flex-row items-center">
                     <Text class="text-xs font-semibold text-foreground flex-1 min-w-0 line-clamp-1">
                       {entry.label}
                     </Text>
                   </View>
+                </Button>
+                <Button
+                  testID={`folder-more-btn-${fp}`}
+                  focusable={false}
+                  accessibilityLabel={tr(`更多操作 ${entry.label}`, `More actions for ${entry.label}`)}
+                  onPress={() => openContextMenu()}
+                  class={
+                    menuOpenId() === entry.id
+                      ? "size-5 rounded bg-primary/15 opacity-100 items-center justify-center shrink-0"
+                      : "size-5 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-primary/15 items-center justify-center shrink-0"
+                  }
+                >
+                  <TitleIcon name="more" size={14} />
                 </Button>
               </View>
             );
@@ -1055,8 +1067,8 @@ function CollectionTree(props: { source: TreeSource }) {
             <View
               testID={`tree-item-${entry.id}`}
               style={{ paddingLeft: 6 + entry.depth * 12 }}
-              class="pr-1.5 py-1.5 flex-row items-center gap-1.5 w-full min-w-0"
-              onContextMenu={handleContextMenu}
+              class="group pr-1.5 py-1.5 flex-row items-center gap-1.5 w-full min-w-0"
+              onContextMenu={(ev) => openContextMenu(ev.pagePosition)}
             >
               <If when={meta?.type === "endpoint"}>
                 <View class="w-3 shrink-0" />
@@ -1076,6 +1088,21 @@ function CollectionTree(props: { source: TreeSource }) {
               >
                 {entry.label}
               </Text>
+              <If when={meta?.type === "endpoint" && Boolean(meta.endpoint?.relPath)}>
+                <Button
+                  testID={`endpoint-more-btn-${meta?.endpoint?.relPath}`}
+                  focusable={false}
+                  accessibilityLabel={tr(`更多操作 ${entry.label}`, `More actions for ${entry.label}`)}
+                  onPress={() => openContextMenu()}
+                  class={
+                    menuOpenId() === entry.id
+                      ? "-my-0.5 size-5 rounded bg-primary/15 opacity-100 items-center justify-center shrink-0"
+                      : "-my-0.5 size-5 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-primary/15 items-center justify-center shrink-0"
+                  }
+                >
+                  <TitleIcon name="more" size={14} />
+                </Button>
+              </If>
             </View>
           );
         }}

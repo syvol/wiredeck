@@ -1,9 +1,9 @@
 //! Wiredeck Desktop Application Entry Point
 //! Ultra-fast, lightweight, local-first multi-protocol API Workbench built on `longbridge/nsh`.
 
-import { computed, effect, keymap, mount, Overlay, setColorScheme, Text, View } from "nsh";
+import { cleanup, computed, effect, keymap, mount, Overlay, setColorScheme, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import { isAvailable, Menu, Window } from "nsh/desktop";
+import { Application, isAvailable, Menu, Window } from "nsh/desktop";
 import { CloseConfirmModal } from "./src/modals/CloseConfirmModal";
 import { FolderDeleteModal } from "./src/modals/FolderDeleteModal";
 import { CommandPalette } from "./src/modals/CommandPalette";
@@ -63,6 +63,7 @@ import {
   project,
   projectHubOpen,
   registerDesktopWindowHandlers,
+  requestAppQuit,
   requestCloseCurrentWindow,
   runInWindow,
   saveActiveTab,
@@ -313,6 +314,14 @@ function WiredeckApp() {
   void bootstrapWorkspace();
   if (globalSettings().checkUpdatesOnStartup) void updates.check(appLanguage());
 
+  if (isAvailable) {
+    cleanup(
+      Application.on("quitRequest", () => {
+        requestAppQuit();
+      }),
+    );
+  }
+
   registerDesktopWindowHandlers({
     open: (win) => {
       if (!isAvailable) return;
@@ -384,7 +393,7 @@ function WiredeckApp() {
           },
           { label: tr("切换深浅主题", "Toggle Theme"), onSelect: toggleTheme },
           { type: "separator" },
-          { role: "quit" },
+          { role: "quit", label: tr("退出 Wiredeck", "Quit Wiredeck") },
         ],
       },
       {

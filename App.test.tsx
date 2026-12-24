@@ -2292,3 +2292,80 @@ test("opens and moves projects into independent desktop windows", async () => {
   expect(app.window("main").state()?.visible).toBe(true);
   expect(app.quit()).toBe(false);
 });
+
+test("prompts for confirmation before quitting via quitRequest or main window close", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await waitForDemoProject(app);
+
+  // 1. OS / Menu / Cmd+Q quitRequest opens quit confirmation dialog without exiting
+  await app.quitRequest();
+  await app.waitFor("close-confirm-quit-btn", { timeout: 3000 });
+  expect(app.quit()).toBe(false);
+  expect(app.texts().join("\n")).toContain("确认退出 Wiredeck？");
+
+  // Cancelling dismisses the dialog and cancels the pending quit request
+  await app.press("close-confirm-cancel-btn");
+  await app.waitUntil(() => !app.shows("close-confirm-dialog"), { timeout: 3000 });
+  expect(app.quit()).toBe(false);
+
+  // 2. Main window close button also prompts before quitting; Escape cancels cleanly
+  await app.window("main").pressClose();
+  await app.waitFor("close-confirm-quit-btn", { timeout: 3000 });
+  expect(app.quit()).toBe(false);
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("close-confirm-dialog"), { timeout: 3000 });
+  expect(app.quit()).toBe(false);
+
+  // 3. Repeating quitRequest and confirming actually exits the app
+  await app.quitRequest();
+  await app.waitFor("close-confirm-quit-btn", { timeout: 3000 });
+  await app.press("close-confirm-quit-btn");
+  if (!app.quit()) {
+    await app.waitUntil(() => app.quit(), { timeout: 3000 });
+  }
+  expect(app.quit()).toBe(true);
+});
+
+test("reveals trailing more button on folder and endpoint hover and opens context menu on click", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await waitForDemoProject(app);
+
+  const folderRow = "id:tree-item-folder:collections/order";
+  const folderMore = "id:folder-more-btn-collections/order";
+  const folderTab = "id:workbench-tab-folder:collections/order";
+  const childHttp = "id:tree-item-ep:collections/order/create_order.http.yaml";
+  const wsRow = "id:tree-item-ep:collections/order/order_events.ws.yaml";
+  const wsMore = "id:endpoint-more-btn-collections/order/order_events.ws.yaml";
+  const wsTab = "id:workbench-tab-tab:collections/order/order_events.ws.yaml";
+
+  // Hidden before hover
+  expect(app.viewStyle(folderMore)?.opacity).toBe(0);
+  expect(app.viewStyle(wsMore)?.opacity).toBe(0);
+
+  // Hover folder -> reveal ... button -> press opens folder context menu without opening tab or collapsing
+  await app.hover(folderRow);
+  expect(app.viewStyle(folderMore)?.opacity).toBe(1);
+  await app.press(folderMore);
+  const folderLabels = (app.menu() ?? []).map((item) => item.label);
+  expect(folderLabels).toContain("目录设置");
+  expect(folderLabels).toContain("在此目录新建接口...");
+  expect(folderLabels).toContain("删除此目录");
+  expect(app.shows(folderTab)).toBe(false);
+  expect(app.shows(childHttp)).toBe(true);
+  await app.closeMenu();
+
+  // Hover endpoint -> reveal ... button -> press opens endpoint context menu without switching tab
+  await app.hover(wsRow);
+  expect(app.viewStyle(wsMore)?.opacity).toBe(1);
+  await app.press(wsMore);
+  const epLabels = (app.menu() ?? []).map((item) => item.label);
+  expect(epLabels).toContain("打开接口工作台");
+  expect(epLabels).toContain("复制 cURL / grpcurl 命令");
+  expect(epLabels).toContain("删除此接口");
+  expect(app.shows(wsTab)).toBe(false);
+
+  // Choosing an item from the menu acts on that endpoint
+  await app.chooseMenuItem("打开接口工作台");
+  await app.waitFor("ws-connect-btn", { timeout: 3000 });
+  expect(app.shows(wsTab)).toBe(true);
+});

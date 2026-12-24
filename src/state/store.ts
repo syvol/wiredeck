@@ -16,7 +16,7 @@ import {
   type Accessor,
   type Signal,
 } from "nsh";
-import { focusedWindow, isAvailable } from "nsh/desktop";
+import { Application, focusedWindow, isAvailable } from "nsh/desktop";
 import { setLocale } from "nsh/i18n";
 import {
   EngineApi,
@@ -667,6 +667,12 @@ export const hasWorkInProgress = computed(() =>
   ),
 );
 
+export const hasAnyOpenWorkspaces = computed(() =>
+  allWindowSessions().some(
+    (win) => win.workspaces().length > 0 || win.scratchpads.openTabs().length > 0,
+  ),
+);
+
 function windowHasUnsavedOrActiveWork(win: WindowSession): boolean {
   return [win.scratchpads, ...win.workspaces()].some(
     (workspace) =>
@@ -1299,12 +1305,16 @@ export function requestCloseProject(rootPath: string) {
 
 export function dismissClose() {
   const win = currentWindowSession();
+  const wasAppQuit = win.closeConfirmKind() === "app";
   win.closeConfirmKind.set(null);
   win.closingWorkspace.set(null);
   win.closingSchema.set(null);
   win.closingRequest.set(null);
   win.closingSettingsTab.set(null);
   win.closingTabOwner.set(null);
+  if (wasAppQuit && isAvailable) {
+    Application.cancelQuitRequest();
+  }
 }
 
 export function confirmCloseProject() {
@@ -1353,9 +1363,43 @@ function closeSecondaryWindow(windowId: string) {
   desktopWindowHandlers?.close(windowId);
 }
 
+export function requestAppQuit(preferredWin?: WindowSession) {
+  const existing = allWindowSessions().find((w) => w.closeConfirmKind() === "app");
+  if (existing) {
+    desktopWindowHandlers?.focus(existing.id);
+    notifyWindowFocused(existing);
+    return;
+  }
+  const target =
+    preferredWin && !preferredWin.closed ? preferredWin : focusedWindowSession();
+  desktopWindowHandlers?.focus(target.id);
+  notifyWindowFocused(target);
+  batch(() => {
+    target.closingWorkspace.set(null);
+    target.closingSchema.set(null);
+    target.closingRequest.set(null);
+    target.closingSettingsTab.set(null);
+    target.closingTabOwner.set(null);
+    target.closeConfirmKind.set("app");
+  });
+}
+
+export function confirmAppQuit() {
+  batch(() => {
+    for (const win of allWindowSessions()) {
+      if (win.closeConfirmKind() === "app") {
+        win.closeConfirmKind.set(null);
+      }
+    }
+  });
+  if (isAvailable) {
+    Application.quit();
+  }
+}
+
 export function requestCloseCurrentWindow(win = currentWindowSession()) {
   if (win.isMain) {
-    win.closeConfirmKind.set("app");
+    requestAppQuit(win);
     return;
   }
   if (windowHasUnsavedOrActiveWork(win)) {

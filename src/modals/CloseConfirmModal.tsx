@@ -6,7 +6,6 @@
 
 import { Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
-import { Application, isAvailable } from "nsh/desktop";
 import { tr } from "../i18n";
 import {
   closeConfirmKind,
@@ -14,15 +13,15 @@ import {
   closingRequest,
   closingSchema,
   closingSettingsTab,
+  confirmAppQuit,
   confirmCloseProject,
   confirmCloseSecondaryWindow,
   discardRequestTab,
   discardSchemaTab,
   discardSettingsTab,
   dismissClose,
-  hasScratchpads,
+  hasAnyOpenWorkspaces,
   isProjectSettingsTab,
-  openProjects,
   saveAndCloseRequestTab,
   saveAndCloseSettingsTab,
 } from "../state/store";
@@ -263,7 +262,7 @@ export function CloseConfirmModal() {
               {tr("确认退出 Wiredeck？", "Quit Wiredeck?")}
             </Text>
             <Text class="text-xs text-muted-foreground">
-              {openProjects().length || hasScratchpads()
+              {hasAnyOpenWorkspaces()
                 ? tr(
                     "退出会断开所有项目的连接，并丢弃未归档的速调请求和未保存的文档修改。",
                     "Quitting disconnects all projects and discards unarchived scratchpads and unsaved spec edits.",
@@ -284,10 +283,7 @@ export function CloseConfirmModal() {
             </Button>
             <Button
               testID="close-confirm-quit-btn"
-              onPress={() => {
-                dismissClose();
-                if (isAvailable) Application.quit();
-              }}
+              onPress={confirmAppQuit}
               class="h-8 px-4 rounded bg-destructive items-center justify-center"
             >
               <Text class="text-xs font-semibold text-white">

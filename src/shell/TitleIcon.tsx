@@ -31,6 +31,7 @@ const paths = {
   check: "M5 12l4 4L19 6",
   close: "M6 6l12 12M6 18 18 6",
   plus: "M5 12h14M12 5v14",
+  more: "M3.3 12a1.7 1.7 0 1 0 3.4 0 1.7 1.7 0 1 0-3.4 0ZM10.3 12a1.7 1.7 0 1 0 3.4 0 1.7 1.7 0 1 0-3.4 0ZM17.3 12a1.7 1.7 0 1 0 3.4 0 1.7 1.7 0 1 0-3.4 0Z",
   arrowRight: "M5 12h14M13 6l6 6-6 6",
   arrowUpRight: "M6 18 18 6M6 6h12v12",
   externalWindow: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3",
@@ -170,6 +171,11 @@ export function TitleIcon(props: { name: TitleIconName; size?: number; color?: s
           ctx.lineWidth = name === "chevron" || name === "check" ? 2.1 : 1.85;
           const path = new Path2D(paths[name]);
           const ink = props.color ?? (dark ? "#afbed1" : "#57687e");
+          if (name === "more") {
+            ctx.fillStyle = ink;
+            ctx.fill(path);
+            return;
+          }
           if (name === "folder") {
             ctx.fillStyle = ink;
             ctx.globalAlpha = 0.12;

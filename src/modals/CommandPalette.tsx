@@ -31,6 +31,7 @@ import {
   openProjects,
   openResponseDiffWithHistory,
   project,
+  requestAppQuit,
   scratchpadModalOpen,
   setTabMode,
   showHome,
@@ -113,6 +114,9 @@ export function CommandPalette() {
       { id: "action:new-mcp", label: tr("新建 Scratchpad MCP 速调", "New MCP Scratchpad"), keywords: ["mcp", "scratchpad"], group: tr("快捷操作", "Quick Actions") },
       { id: "action:new-grpc", label: tr("新建 Scratchpad gRPC 速调", "New gRPC Scratchpad"), keywords: ["grpc", "scratchpad"], group: tr("快捷操作", "Quick Actions") },
       { id: "action:progressive-close", label: isHome() ? tr("退出 Wiredeck…", "Quit Wiredeck…") : tr("关闭当前标签页 / 项目", "Close Current Tab / Project"), keywords: ["close", "quit", "关闭", "退出"], group: tr("快捷操作", "Quick Actions"), shortcut: "mod+w" },
+      ...(!isHome()
+        ? [{ id: "action:quit-app", label: tr("退出 Wiredeck…", "Quit Wiredeck…"), keywords: ["quit", "exit", "退出"], group: tr("快捷操作", "Quick Actions"), shortcut: "mod+q" }]
+        : []),
       { id: "action:project-hub", label: tr("打开 / 新建本地 YAML 项目", "Open / Create Local YAML Project"), keywords: ["project", "yaml", "open", "create", "项目"], group: tr("快捷操作", "Quick Actions") },
       {
         id: "action:open-settings",
@@ -217,6 +221,7 @@ export function CommandPalette() {
     if (id === "action:new-mcp") createScratchpadTab("mcp");
     if (id === "action:new-grpc") createScratchpadTab("grpc");
     if (id === "action:progressive-close") handleProgressiveClose();
+    if (id === "action:quit-app") requestAppQuit();
     if (id === "action:project-hub") {
       openProjectHub("open");
     }
