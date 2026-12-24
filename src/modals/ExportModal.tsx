@@ -5,6 +5,7 @@ import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { tr } from "../i18n";
 import { TitleIcon } from "../shell/TitleIcon";
 import { exportModalOpen, notify, project } from "../state/store";
+import { ApifoxPanel } from "./ApifoxPanel";
 
 const formats = [
   { id: "markdown", label: () => "Markdown", language: "markdown", path: "exports/API.md" },
@@ -14,9 +15,11 @@ const formats = [
 
 export function ExportModal() {
   const format = signal<(typeof formats)[number]>(formats[0]);
+  const apifox = signal(false);
+  const sending = signal(false);
   const preview = computed(() => {
     const root = project()?.rootPath;
-    if (!exportModalOpen() || !root) return { content: "", error: "" };
+    if (apifox() || !exportModalOpen() || !root) return { content: "", error: "" };
     try {
       const id = format().id;
       const content = id === "openapi" ? InteropApi.exportOpenapi(root)
@@ -52,7 +55,7 @@ export function ExportModal() {
     <Dialog
       open={exportModalOpen()}
       animation="fade"
-      onOpenChange={(e) => exportModalOpen.set(e.open)}
+      onOpenChange={(e) => { if (!sending()) exportModalOpen.set(e.open); }}
       backdropClass="bg-black/60"
       class="w-full h-full items-center justify-center p-12"
       style={{ pointerEvents: "box-none" }}
@@ -60,7 +63,7 @@ export function ExportModal() {
       <View
         testID="export-dialog"
         style={{ pointerEvents: "auto" }}
-        class="w-[960px] max-w-[94%] h-[620px] max-h-[88%] bg-card border border-border rounded-xl shadow-2xl overflow-hidden"
+        class={`w-[960px] max-w-[94%] bg-card border border-border rounded-xl shadow-2xl overflow-hidden ${apifox() ? "h-[640px] max-h-[96%]" : "h-[620px] max-h-[88%]"}`}
       >
         <View class="px-4 py-2.5 border-b border-border bg-sidebar flex-row items-center gap-2">
           <TitleIcon name="export" color={token("primary")} />
@@ -68,6 +71,7 @@ export function ExportModal() {
           <Text class="flex-1 min-w-0 text-xs text-muted-foreground line-clamp-1">{project()?.name}</Text>
           <Button
             testID="export-close-btn"
+            disabled={sending()}
             onPress={() => exportModalOpen.set(false)}
             class="px-2.5 py-1 rounded bg-secondary hover:bg-accent border border-border shrink-0"
           >
@@ -79,50 +83,61 @@ export function ExportModal() {
             {formats.map((item) => (
               <Tab
                 testID={`export-format-${item.id}`}
-                selected={format().id === item.id}
-                onPress={() => format.set(item)}
+                selected={!apifox() && format().id === item.id}
+                disabled={sending()}
+                onPress={() => { format.set(item); apifox.set(false); }}
                 class="px-3 py-1 rounded-md hover:bg-accent/60 border border-transparent selected:bg-primary/15 selected:border-primary/40"
               >
-                <Text class={format().id === item.id ? "text-xs font-semibold text-primary" : "text-xs font-medium text-muted-foreground"}>
+                <Text class={!apifox() && format().id === item.id ? "text-xs font-semibold text-primary" : "text-xs font-medium text-muted-foreground"}>
                   {item.label()}
                 </Text>
               </Tab>
             ))}
+            <Tab testID="export-format-apifox" selected={apifox()} onPress={() => apifox.set(true)}
+              class="flex-row items-center gap-1.5 px-3 py-1 rounded-md hover:bg-accent/60 border border-transparent selected:bg-primary/15 selected:border-primary/40">
+              <TitleIcon name="send" size={13} color={token(apifox() ? "primary" : "muted-foreground")} />
+              <Text class={apifox() ? "text-xs font-semibold text-primary" : "text-xs font-medium text-muted-foreground"}>Apifox</Text>
+            </Tab>
           </Tabs>
         </View>
-        <View class="flex-1 min-h-0 p-4 overflow-hidden">
-          <If when={preview().error} else={
-            <SmartCodeEditor
-              testID="export-preview"
-              value={() => preview().content}
-              language={() => format().language}
-              readOnly={true}
-              showToolbar={false}
-            />
-          }>
-            <Text class="text-xs text-destructive">{preview().error}</Text>
-          </If>
-        </View>
-        <View class="flex-row items-center gap-2 px-4 py-3 border-t border-border/70">
-          <TitleIcon name="folder" size={15} />
-          <Text class="flex-1 min-w-0 text-xs font-mono text-muted-foreground line-clamp-1">{format().path}</Text>
-          <Button
-            testID="export-copy-btn"
-            onPress={copy}
-            disabled={!preview().content}
-            class="h-8 px-3 rounded-md hover:bg-accent border border-border justify-center disabled:opacity-50"
-          >
-            <Text class="text-xs font-medium text-foreground">{tr("复制全部内容", "Copy All")}</Text>
-          </Button>
-          <Button
-            testID="export-save-file-btn"
-            onPress={save}
-            disabled={!preview().content}
-            class="h-8 px-3 rounded-md bg-primary hover:bg-primary/90 justify-center disabled:opacity-50"
-          >
-            <Text class="text-xs font-semibold text-primary-foreground">{tr("导出文件", "Export File")}</Text>
-          </Button>
-        </View>
+        <If when={apifox() && exportModalOpen() && !!project()}>
+          <ApifoxPanel sending={sending} />
+        </If>
+        <If when={!apifox()}>
+          <View class="flex-1 min-h-0 p-4 overflow-hidden">
+            <If when={preview().error} else={
+              <SmartCodeEditor
+                testID="export-preview"
+                value={() => preview().content}
+                language={() => format().language}
+                readOnly={true}
+                showToolbar={false}
+              />
+            }>
+              <Text class="text-xs text-destructive">{preview().error}</Text>
+            </If>
+          </View>
+          <View class="flex-row items-center gap-2 px-4 py-3 border-t border-border/70">
+            <TitleIcon name="folder" size={15} />
+            <Text class="flex-1 min-w-0 text-xs font-mono text-muted-foreground line-clamp-1">{format().path}</Text>
+            <Button
+              testID="export-copy-btn"
+              onPress={copy}
+              disabled={!preview().content}
+              class="h-8 px-3 rounded-md hover:bg-accent border border-border justify-center disabled:opacity-50"
+            >
+              <Text class="text-xs font-medium text-foreground">{tr("复制全部内容", "Copy All")}</Text>
+            </Button>
+            <Button
+              testID="export-save-file-btn"
+              onPress={save}
+              disabled={!preview().content}
+              class="h-8 px-3 rounded-md bg-primary hover:bg-primary/90 justify-center disabled:opacity-50"
+            >
+              <Text class="text-xs font-semibold text-primary-foreground">{tr("导出文件", "Export File")}</Text>
+            </Button>
+          </View>
+        </If>
       </View>
     </Dialog>
   );

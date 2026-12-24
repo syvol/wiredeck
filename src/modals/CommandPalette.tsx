@@ -125,7 +125,7 @@ export function CommandPalette() {
         })),
         { id: "action:reload-git", label: tr("重新加载项目文件", "Reload Project Files"), keywords: ["reload", "git", "yaml", "重载"], group: tr("快捷操作", "Quick Actions") },
         { id: "action:open-env", label: tr("管理环境、多前置服务与 .env.local 密钥", "Manage Environments, Services & .env.local Secrets"), keywords: ["env", "environment", "secrets", "环境"], group: tr("快捷操作", "Quick Actions"), shortcut: "mod+e" },
-        { id: "action:open-export", label: tr("导出项目文档 (Markdown / OpenAPI 3.1 / 离线 HTML)", "Export Project Docs (Markdown / OpenAPI 3.1 / Offline HTML)"), keywords: ["export", "markdown", "openapi", "html", "导出"], group: tr("快捷操作", "Quick Actions") },
+        { id: "action:open-export", label: tr("导出项目文档 (Markdown / OpenAPI 3.1 / 离线 HTML / Apifox)", "Export Project Docs (Markdown / OpenAPI 3.1 / Offline HTML / Apifox)"), keywords: ["export", "markdown", "openapi", "html", "apifox", "导出"], group: tr("快捷操作", "Quick Actions") },
         { id: "action:open-diff", label: tr("对比当前响应与历史记录 / 文档规范", "Compare Current Response with History / Spec"), keywords: ["diff", "history", "compare", "对比"], group: tr("快捷操作", "Quick Actions"), shortcut: "mod+d" },
       );
     }

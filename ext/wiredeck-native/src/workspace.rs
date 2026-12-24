@@ -1462,6 +1462,7 @@ fn yaml_to_endpoint(
     };
     let query: Vec<KvParam> = query_source.into_iter().map(spec_param_to_kv).collect();
 
+    let mut source_schemas = BTreeMap::new();
     let (body_type, body, body_schema_ref, body_schema_json) =
         if dto.kind == ProtocolKind::Aisse && !dto.spec.body_template.is_empty() {
             (
@@ -1484,6 +1485,9 @@ fn yaml_to_endpoint(
                         .unwrap_or("")
                         .to_owned();
                     let resolved = schema::deref_schema_indexed(&v, schema_idx, 0);
+                    if resolved != v {
+                        source_schemas.insert("body".to_owned(), v.to_string());
+                    }
                     (
                         r,
                         serde_json::to_string_pretty(&resolved).unwrap_or_default(),
@@ -1500,6 +1504,9 @@ fn yaml_to_endpoint(
     for (code, resp) in dto.spec.responses {
         if let Some(s) = resp.schema {
             let resolved = schema::deref_schema_indexed(&s, schema_idx, 0);
+            if resolved != s {
+                source_schemas.insert(code.clone(), s.to_string());
+            }
             if let Ok(pretty) = serde_json::to_string_pretty(&resolved) {
                 response_schemas.insert(code, pretty);
             }
@@ -1664,6 +1671,7 @@ fn yaml_to_endpoint(
         body_schema_ref,
         body_schema_json,
         response_schemas,
+        source_schemas,
         pipeline,
         cases,
         ws_subprotocols: dto.subprotocols,

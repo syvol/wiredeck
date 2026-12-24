@@ -49,6 +49,7 @@ export type SettingsSection =
   | "proxy"
   | "general"
   | "certificates"
+  | "tokens"
   | "appearance"
   | "i18n"
   | "shortcuts"

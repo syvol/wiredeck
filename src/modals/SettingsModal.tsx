@@ -7,11 +7,13 @@
 //! 5. Language / i18n (`zh-CN` / `en-US` live switch)
 //! 6. Keyboard Shortcuts (all 17 customizable actions with format validation & conflict warning)
 //! 7. Software updates
+//! 8. Personal API tokens live in the OS credential store, outside SQLite.
 
 import { Buffer } from "buffer";
 import { computed, Picker, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Checkbox, Dialog, Input } from "nsh/base";
 import { WorkspaceApi } from "wiredeck-native";
+import { createApifoxCredentials } from "../apifox/credentials";
 import { AppSelect, type AppSelectOption } from "../editors/AppSelect";
 import { tr } from "../i18n";
 import { TitleIcon, type TitleIconName } from "../shell/TitleIcon";
@@ -39,6 +41,7 @@ const NAV_ITEMS: { id: SettingsSection; icon: TitleIconName; zh: string; en: str
   { id: "proxy", icon: "globe", zh: "全局代理", en: "Global Proxy" },
   { id: "general", icon: "sliders", zh: "通用请求设置", en: "General Request" },
   { id: "certificates", icon: "shield", zh: "证书管理", en: "Certificates" },
+  { id: "tokens", icon: "key", zh: "访问令牌", en: "Access Tokens" },
   { id: "appearance", icon: "monitor", zh: "外观主题", en: "Appearance" },
   { id: "i18n", icon: "language", zh: "界面语言", en: "Language" },
   { id: "shortcuts", icon: "keyboard", zh: "快捷键", en: "Shortcuts" },
@@ -56,6 +59,73 @@ function SettingCard(props: { title: string; subtitle?: string; children?: any }
       </View>
       {props.children}
     </View>
+  );
+}
+
+function AccessTokensPane() {
+  const { saved, draft, pending, store, error, load, remove, useDraft } = createApifoxCredentials();
+  const mode = signal<"view" | "replace" | "remove">("view");
+  const editing = () => !saved() || mode() === "replace";
+  const cancel = () => {
+    draft.set("");
+    error.set("");
+    mode.set("view");
+  };
+  async function confirm() {
+    if (mode() === "remove") await remove();
+    else await useDraft(true);
+    if (!error()) mode.set("view");
+  }
+
+  return (
+    <SettingCard title={tr("Apifox 访问令牌", "Apifox access token")} subtitle={tr(
+      "保存在本机的系统凭据库，所有项目导出到 Apifox 时均可使用。",
+      "Stored in your system credential store for Apifox exports from any project on this device.",
+    )}>
+      <View class="flex-row gap-2 items-center">
+        <If when={store() !== "ready"}>
+          <Button testID="settings-token-retry" disabled={pending()} onPress={load} class="py-1">
+            <Text class="text-xs text-primary">{pending() ? tr("正在读取…", "Loading…") : tr("重新读取", "Retry")}</Text>
+          </Button>
+        </If>
+        <If when={store() === "ready" && saved() !== null && mode() === "view"}>
+          <TitleIcon name="key" size={15} color={token("primary")} />
+          <Text testID="settings-token-saved" class="text-xs font-medium text-primary flex-1">{tr("已保存", "Saved")}</Text>
+          <Button testID="settings-token-replace" onPress={() => mode.set("replace")}
+            class="h-8 px-3 rounded-md border border-input bg-card hover:bg-accent justify-center">
+            <Text class="text-xs text-foreground">{tr("更换", "Replace")}</Text>
+          </Button>
+          <Button testID="settings-token-remove" onPress={() => mode.set("remove")} class="h-8 px-3 rounded-md hover:bg-destructive/10 justify-center">
+            <Text class="text-xs text-destructive">{tr("删除", "Delete")}</Text>
+          </Button>
+        </If>
+        <If when={store() === "ready" && editing()}>
+          <Input testID="settings-token-input" masked={true} value={draft()} disabled={pending()}
+            placeholder={tr("粘贴 Apifox 账号设置中的 API 访问令牌", "Paste the API access token from Apifox account settings")}
+            onChange={e => { draft.set(e.value); error.set(""); }}
+            class="flex-1 min-w-0 h-8 px-2 text-xs text-foreground bg-card rounded-md border border-input" />
+        </If>
+        <If when={mode() === "remove"}>
+          <Text class="flex-1 text-xs text-foreground">{tr("从本机删除令牌？Apifox 上的令牌仍有效。", "Delete the local copy? The token stays valid in Apifox.")}</Text>
+        </If>
+        <If when={mode() !== "view"}>
+          <Button testID="settings-token-cancel" disabled={pending()} onPress={cancel} class="h-8 px-2 justify-center rounded-md hover:bg-accent">
+            <Text class="text-xs text-foreground">{tr("取消", "Cancel")}</Text>
+          </Button>
+        </If>
+        <If when={store() === "ready" && (editing() || mode() === "remove")}>
+          <Button testID="settings-token-confirm" onPress={confirm} disabled={pending() || (editing() && !draft().trim())}
+            class={mode() === "remove"
+              ? "h-8 px-3 rounded-md bg-destructive justify-center disabled:opacity-50"
+              : "h-8 px-3 rounded-md bg-primary hover:bg-primary/90 justify-center disabled:opacity-50"}>
+            <Text class={mode() === "remove" ? "text-xs text-white" : "text-xs text-primary-foreground"}>
+              {pending() ? tr("处理中…", "Working…") : mode() === "remove" ? tr("确认删除", "Delete") : tr("验证并保存", "Verify & save")}
+            </Text>
+          </Button>
+        </If>
+      </View>
+      <If when={!!error()}><Text testID="settings-token-error" class="text-xs text-destructive">{error()}</Text></If>
+    </SettingCard>
   );
 }
 
@@ -1346,6 +1416,9 @@ export function SettingsModal() {
               </If>
               <If when={activeSection() === "certificates"}>
                 <CertificatesPane />
+              </If>
+              <If when={settingsModalOpen() && activeSection() === "tokens"}>
+                <AccessTokensPane />
               </If>
               <If when={activeSection() === "appearance"}>
                 <AppearancePane />

@@ -7,6 +7,7 @@ import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable, type KvTableRow } from "../editors/UnifiedKvTable";
 import { tr } from "../i18n";
 import { type OpenTab, updateTabDraft } from "../state/store";
+import { formRows } from "./formRows";
 import { BODY_TYPES, bodyType, type BodyType } from "./bodyTypes";
 
 type BodyProps = { tab: () => OpenTab };
@@ -82,26 +83,6 @@ export function BodyTypeSelector(props: BodyProps) {
       </If>
     </View>
   );
-}
-
-function formRows(body: string): KvTableRow[] {
-  if (!body) return [];
-  if (body.trimStart().startsWith("[")) {
-    try {
-      const rows = JSON.parse(body);
-      if (Array.isArray(rows)) return rows.filter((row) => row && typeof row.key === "string");
-    } catch {
-      return [];
-    }
-  }
-  // Earlier projects stored form data as a single encoded string.
-  const decode = (s: string) => {
-    try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch { return s; }
-  };
-  return body.split("&").filter(Boolean).map((pair) => {
-    const [key, ...values] = pair.split("=");
-    return { key: decode(key), value: decode(values.join("=")) };
-  });
 }
 
 function FormEditor(props: BodyProps) {

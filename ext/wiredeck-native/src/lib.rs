@@ -3,6 +3,8 @@
 //! `$ref` JSON Schema validation & Contract Drift detection, cURL/OpenAPI/MCP interop,
 //! and native execution engines for HTTP, WebSocket, AI SSE, MCP, and gRPC.
 
+mod apifox;
+mod apifox_token;
 pub mod engine;
 pub mod env;
 pub mod i18n;
@@ -19,6 +21,7 @@ use std::{collections::BTreeMap, path::Path};
 use nsh_core::prelude::*;
 
 use crate::{
+    apifox_token::ApifoxSession,
     engine::session::StreamSession,
     model::{
         CollectionRunOptions, CollectionRunReport, EndpointDoc, EnvironmentDoc,
@@ -173,6 +176,8 @@ fn native(registry: &mut Registry) {
         .module::<EngineApi>()
         .module::<InteropApi>()
         .class::<StreamSession>()
+        .class::<ApifoxSession>()
+        .fake("wiredeck-native/apifox", std::sync::Arc::new(apifox_token::ApifoxFake))
         .fake("wiredeck-native/folder-picker", std::sync::Arc::new(FolderPickerFake))
         .fake("wiredeck-native/test-support", std::sync::Arc::new(TestSupportFake));
 }
@@ -914,6 +919,29 @@ impl InteropApi {
             workspace::invalidate_project_cache(p);
             res
         }))
+    }
+
+    /// Create a temporary Apifox session without changing the stored token.
+    pub fn apifox_session(token: String) -> Result<ApifoxSession, JsError> {
+        ApifoxSession::new(&token).map_err(JsError::Error)
+    }
+
+    /// Open the system credential as a session without returning the secret.
+    pub fn saved_apifox_session() -> Result<Later<Option<Instance<ApifoxSession>>>, JsError> {
+        Ok(Later::new(async {
+            ApifoxSession::saved().await.map(|s| s.map(Instance::new)).map_err(JsError::Error)
+        }))
+    }
+
+    /// Forget the saved token locally without revoking it in Apifox.
+    pub fn delete_apifox_token() -> Result<Later<()>, JsError> {
+        Ok(Later::new(async { ApifoxSession::delete().await.map_err(JsError::Error) }))
+    }
+
+    /// Parse explicit Collection Runner input for the Apifox preview.
+    pub fn apifox_dataset(raw: String) -> Result<String, JsError> {
+        let rows = runner::parse_dataset(&raw).map_err(JsError::Error)?;
+        serde_json::to_string(&rows).map_err(|e| JsError::Error(e.to_string()))
     }
 
     /// Exports the full project specification as an OpenAPI 3.1.0 YAML document.

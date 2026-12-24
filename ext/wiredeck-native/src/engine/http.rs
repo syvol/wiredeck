@@ -260,7 +260,7 @@ pub async fn execute_http_with_settings(
     Ok(result)
 }
 
-async fn send_single_http_hop(
+pub(crate) async fn send_single_http_hop(
     method_str: &str,
     url_str: &str,
     req_headers: &[(String, String)],

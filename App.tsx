@@ -233,7 +233,7 @@ function WiredeckApp() {
             onSelect: () => openImportModal("collections", "curl"),
           },
           {
-            label: tr("导出文档 (Markdown / OpenAPI 3.1 / HTML)", "Export Docs (Markdown / OpenAPI 3.1 / HTML)"),
+            label: tr("导出文档 (Markdown / OpenAPI 3.1 / HTML / Apifox)", "Export Docs (Markdown / OpenAPI 3.1 / HTML / Apifox)"),
             disabled: !project(),
             onSelect: openExportModal,
           },

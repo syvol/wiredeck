@@ -346,6 +346,11 @@ pub struct EndpointDoc {
     /// Map of status code (e.g. `"200"`, `"409"`) to JSON Schema text.
     #[prop(default)]
     pub response_schemas: BTreeMap<String, String>,
+    /// Original schemas where the editor has expanded references. Keys are
+    /// "body" or a response status. Only needed when exporting saved specs.
+    #[serde(skip)]
+    #[prop(default)]
+    pub source_schemas: BTreeMap<String, String>,
     /// Pre/post extraction, assertions, and scripts.
     #[prop(default)]
     pub pipeline: PipelineSpec,
