@@ -4,7 +4,7 @@
 //! (Unary, Server Streaming, Client Streaming, Bidirectional Streaming).
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     pin::Pin,
     task::{Context, Poll},
@@ -16,8 +16,10 @@ use http::{HeaderName, HeaderValue, Method, Request};
 use hyper::body::{Body, Frame};
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use prost_types::{FileDescriptorProto, FileDescriptorSet};
 use protox::{
     Compiler,
+    file::{FileResolver, GoogleFileResolver},
     prost::Message as ProstMessage,
     prost_reflect::{DescriptorPool, DynamicMessage, Kind, MessageDescriptor, SerializeOptions},
 };
@@ -63,9 +65,6 @@ pub fn compile_proto_pool(
     let mut compiler = Compiler::new(&includes)
         .map_err(|e| format!("Failed to initialize protox compiler: {e}"))?;
 
-    compiler.include_source_info(true);
-    compiler.include_imports(true);
-
     if !proto_file.trim().is_empty() {
         compiler
             .open_file(proto_file.trim())
@@ -80,9 +79,8 @@ pub fn compile_proto_pool(
             .map_err(|e| format!("Failed to compile project .proto files: {e}"))?;
     }
 
-    let fds = compiler.file_descriptor_set();
     let pool = compiler.descriptor_pool();
-    let services = extract_services_from_pool(&pool, &fds);
+    let services = extract_services_from_pool(&pool);
     Ok((pool, services))
 }
 
@@ -133,15 +131,17 @@ pub async fn discover_via_reflection(
         "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
         "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo",
     ];
-    let mut last_err = String::from("Server Reflection failed");
+    let mut errors = Vec::new();
 
     for refl_path in paths {
         match run_reflection_path(target, refl_path, network).await {
             Ok(pair) => return Ok(pair),
-            Err(e) => last_err = e,
+            Err(e) => errors.push(e),
         }
     }
-    Err(last_err)
+    // An unsupported v1alpha endpoint shouldn't hide a v1 descriptor error.
+    errors.dedup();
+    Err(errors.join("\n"))
 }
 
 async fn run_reflection_path(
@@ -161,38 +161,126 @@ async fn run_reflection_path(
         return Err(format!("No services returned by reflection endpoint {refl_path}"));
     }
 
-    // 2. Request `file_containing_symbol` (field 4) for each service
-    let mut file_reqs = Vec::new();
-    for svc in &service_names {
-        file_reqs.push(encode_proto_string_field(4, svc));
+    // 2. Start with file_containing_symbol (4). Some servers don't include
+    // transitive imports, so fetch each missing layer with file_by_filename (3).
+    let mut requests = service_names
+        .iter()
+        .map(|s| encode_proto_string_field(4, s))
+        .collect();
+    let mut files = ReflectedFiles::default();
+    // Bound the number of round trips even if the server keeps inventing new imports.
+    const MAX_REFLECTION_BATCHES: usize = 64;
+    for _ in 0..MAX_REFLECTION_BATCHES {
+        let frames = send_grpc_raw_frames(target, refl_path, &[], requests, network).await?;
+        requests = files.add_batch(&frames)?;
+        if requests.is_empty() {
+            let pool = files.into_pool()?;
+            let mut services = extract_services_from_pool(&pool);
+            let advertised: HashSet<_> = service_names.into_iter().collect();
+            services.retain(|s| advertised.contains(&s.full_name));
+            if services.is_empty() {
+                return Err(crate::i18n::tr(
+                    "服务端反射未返回匹配的服务定义",
+                    "Server reflection returned no matching service definitions",
+                ).into());
+            }
+            return Ok((pool, services));
+        }
     }
-    let desc_frames = send_grpc_raw_frames(target, refl_path, &[], file_reqs, network).await?;
+    Err(crate::i18n::tr(
+        "服务端反射的依赖层级过深",
+        "Server reflection exceeded the import depth limit",
+    ).into())
+}
 
-    let mut fds = prost_types::FileDescriptorSet::default();
-    let mut seen_names = std::collections::HashSet::new();
-    for frame in &desc_frames {
-        for raw_fdp in decode_reflection_file_descriptors(frame) {
-            if let Ok(fdp) = prost_types::FileDescriptorProto::decode(raw_fdp.as_slice()) {
-                let name = fdp.name.clone().unwrap_or_default();
-                if seen_names.insert(name) {
-                    fds.file.push(fdp);
+#[derive(Default)]
+struct ReflectedFiles {
+    descriptors: FileDescriptorSet,
+    known: HashSet<String>,
+    requested: HashSet<String>,
+}
+
+impl ReflectedFiles {
+    fn add_batch(&mut self, frames: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, String> {
+        let files = &mut self.descriptors.file;
+        let mut next = files.len();
+        for frame in frames {
+            for raw in decode_reflection_file_descriptors(frame) {
+                let file = FileDescriptorProto::decode(raw.as_slice())
+                    .map_err(|e| format!("Invalid reflected file descriptor: {e}"))?;
+                if self.known.insert(file.name().to_owned()) {
+                    files.push(file);
+                }
+            }
+        }
+
+        // Inspect imports only after merging the entire batch, including files
+        // returned for other services. Never resolve server paths on disk.
+        let builtins = GoogleFileResolver::new();
+        let mut requests = Vec::new();
+        while next < files.len() {
+            for name in files[next].dependency.clone() {
+                if self.known.contains(&name) || !self.requested.insert(name.clone()) {
+                    continue;
+                }
+                if let Ok(file) = builtins.open_file(&name) {
+                    self.known.insert(name);
+                    files.push(file.file_descriptor_proto().clone());
+                } else {
+                    requests.push(encode_proto_string_field(3, &name));
+                }
+            }
+            next += 1;
+        }
+        Ok(requests)
+    }
+
+    fn into_pool(mut self) -> Result<DescriptorPool, String> {
+        let mut missing: Vec<_> = self.requested.difference(&self.known).map(String::as_str).collect();
+        if !missing.is_empty() {
+            // Some registries omit files used only for custom options (e.g.
+            // gateway annotations). Drop unavailable imports, but let the pool
+            // validate every RPC, message field, enum and extension reference.
+            missing.sort();
+            for file in &mut self.descriptors.file {
+                retain_known_imports(file, &self.known);
+            }
+        }
+        DescriptorPool::from_file_descriptor_set(self.descriptors).map_err(|e| {
+            if missing.is_empty() {
+                format!("Invalid reflected descriptors: {e}")
+            } else if crate::i18n::is_english() {
+                format!("Server reflection is missing imports ({}): {e}", missing.join(", "))
+            } else {
+                format!("服务端反射缺少依赖文件 {}，无法解析类型。{e}", missing.join("、"))
+            }
+        })
+    }
+}
+
+fn retain_known_imports(file: &mut FileDescriptorProto, known: &HashSet<String>) {
+    // Public and weak imports are indices into dependency.
+    for i in (0..file.dependency.len()).rev() {
+        if known.contains(&file.dependency[i]) {
+            continue;
+        }
+        file.dependency.remove(i);
+        let removed = i as i32;
+        for indices in [&mut file.public_dependency, &mut file.weak_dependency] {
+            indices.retain(|&idx| idx != removed);
+            for idx in indices {
+                if *idx > removed {
+                    *idx -= 1;
                 }
             }
         }
     }
-    let pool = DescriptorPool::from_file_descriptor_set(fds.clone())
-        .map_err(|e| format!("Invalid reflected descriptors: {e}"))?;
-    let services = extract_services_from_pool(&pool, &fds);
-    Ok((pool, services))
 }
 
-fn extract_services_from_pool(
-    pool: &DescriptorPool,
-    fds: &prost_types::FileDescriptorSet,
-) -> Vec<GrpcServiceInfo> {
+fn extract_services_from_pool(pool: &DescriptorPool) -> Vec<GrpcServiceInfo> {
     // Map (file_name, path) -> leading_comments for source docs
     let mut comment_map: HashMap<(String, Vec<i32>), String> = HashMap::new();
-    for f in &fds.file {
+    for f in pool.file_descriptor_protos() {
         let fname = f.name.clone().unwrap_or_default();
         if let Some(sci) = &f.source_code_info {
             for loc in &sci.location {
@@ -1100,4 +1188,68 @@ fn decode_reflection_file_descriptors(resp_bytes: &[u8]) -> Vec<Vec<u8>> {
         }
     }
     files
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prost_types::{DescriptorProto, MethodDescriptorProto, ServiceDescriptorProto};
+
+    fn reflection_frame(files: Vec<FileDescriptorProto>) -> Vec<u8> {
+        // FileDescriptorResponse and FileDescriptorSet both encode files as field 1.
+        let mut frame = vec![(4 << 3) | 2];
+        FileDescriptorSet { file: files }.encode_length_delimited(&mut frame).unwrap();
+        frame
+    }
+
+    fn service_file() -> FileDescriptorProto {
+        FileDescriptorProto {
+            name: Some("service.proto".into()),
+            dependency: vec!["google/protobuf/empty.proto".into(), "reply.proto".into()],
+            service: vec![ServiceDescriptorProto {
+                name: Some("Example".into()),
+                method: vec![MethodDescriptorProto {
+                    name: Some("Get".into()),
+                    input_type: Some(".google.protobuf.Empty".into()),
+                    output_type: Some(".Reply".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn grpc_reflection_uses_builtins_and_deduplicates_complete_batches() {
+        let reply = FileDescriptorProto {
+            name: Some("reply.proto".into()),
+            message_type: vec![DescriptorProto {
+                name: Some("Reply".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut files = ReflectedFiles::default();
+        let frames = [
+            reflection_frame(vec![service_file()]),
+            reflection_frame(vec![reply, service_file()]),
+        ];
+        assert!(files.add_batch(&frames).unwrap().is_empty());
+        let pool = files.into_pool().unwrap();
+        assert_eq!(pool.files().count(), 3);
+        assert!(pool.get_message_by_name("google.protobuf.Empty").is_some());
+    }
+
+    #[test]
+    fn grpc_reflection_reports_missing_rpc_types_without_retrying_forever() {
+        let mut files = ReflectedFiles::default();
+        let frame = reflection_frame(vec![service_file()]);
+        let requests = files.add_batch(std::slice::from_ref(&frame)).unwrap();
+        assert_eq!(requests, vec![encode_proto_string_field(3, "reply.proto")]);
+        assert!(files.add_batch(&[frame]).unwrap().is_empty());
+        let error = files.into_pool().unwrap_err();
+        assert!(error.contains("reply.proto"), "{error}");
+        assert!(error.contains("Reply"), "{error}");
+    }
 }

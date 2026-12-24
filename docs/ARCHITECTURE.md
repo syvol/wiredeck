@@ -388,7 +388,7 @@ sequenceDiagram
 #### ⑤ gRPC 引擎（零外部 `protoc` 依赖）
 - **纯 Rust 免编译链路**：引入 **`protox`**（纯 Rust 实现的 `.proto` 词法语法编译器，用户机器无需安装任何 `protoc` 二进制）生成 `FileDescriptorSet`，交由 **`prost-reflect`** 构建内存 `DescriptorPool`，搭配 **`tonic` / `hyper` (HTTP/2)** 实现动态收发。
 - **单行请求栏**。选择来源和目标服务后，在一个选择框里按服务、方法、消息类型或注释搜索 RPC。选中方法会同步调用模式、请求示例和字段提示，已有的自定义请求内容会保留。
-  1. **服务端反射**。使用当前环境的服务地址或直接输入服务器地址，无需填写文件路径。通过 `grpc.reflection.v1` 发现服务，必要时使用 `v1alpha`。加载失败时，可在方法下拉框中查看错误并重试。
+  1. **服务端反射**。使用当前环境的服务地址或直接输入服务器地址，无需填写文件路径。通过 `grpc.reflection.v1` 发现服务，必要时使用 `v1alpha`。方法列表和实际调用都会按文件名向服务端分批补取依赖，标准 Protobuf 类型可由内置定义补齐。如果服务端未发布注解文件，仅在其余类型引用都能解析时继续。遇到缺失的消息类型时，可在方法下拉框中查看错误并重试。
   2. **本地 Proto 文件**。方法选择框内可以浏览本机文件、搜索 `project.yaml` 中 `protos.include_dirs` 目录下的定义，或一次加载全部项目文件。选择框按服务分组显示方法签名、调用类型及注释，支持手动刷新。
 - **四流模式全覆盖**：
   - **Unary**：复用单次问答视图，支持 JSON 动态转码为 Protobuf Wire 字节流发送，返回自动解码回 JSON，并展示 Initial Metadata、Trailing Metadata 与标准 `grpc-status`（`0 OK` ~ `16 UNAUTHENTICATED`）。

@@ -1719,6 +1719,9 @@ mod tests {
 
     #[tokio::test]
     async fn grpc_engine_protox_unary_and_server_streaming_over_http2() {
+        use prost::Message;
+        use prost_types::{FileDescriptorProto, FileDescriptorSet};
+
         let root = temp_dir("grpc");
         workspace::seed_demo_project(&root).unwrap();
 
@@ -1738,13 +1741,35 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 
+        // The reflection server sends only the requested file. The response message
+        // lives behind a public import, and the gateway annotations aren't published.
+        let mut service = pool.file_descriptor_protos().next().unwrap().clone();
+        let reply_index = service.message_type.iter().position(|m| m.name() == "OrderReply").unwrap();
+        let reply = FileDescriptorProto {
+            name: Some("order/v1/reply.proto".into()),
+            package: service.package.clone(),
+            syntax: service.syntax.clone(),
+            message_type: vec![service.message_type.remove(reply_index)],
+            ..Default::default()
+        };
+        let types = FileDescriptorProto {
+            name: Some("order/v1/types.proto".into()),
+            dependency: vec!["google/gateway/annotations.proto".into(), reply.name().into()],
+            public_dependency: vec![1],
+            ..Default::default()
+        };
+        service.dependency = vec!["google/gateway/annotations.proto".into(), types.name().into()];
+        let descriptors = [service, types, reply].map(|file| {
+            FileDescriptorSet { file: vec![file] }.encode_to_vec()
+        });
         let reply_desc_srv = reply_desc.clone();
         let event_desc_srv = event_desc.clone();
-        tokio::spawn(async move {
-            for _ in 0..2 {
+        let server = tokio::spawn(async move {
+            loop {
                 let Ok((stream, _)) = listener.accept().await else {
                     break;
                 };
+                let descriptors = descriptors.clone();
                 let r_desc = reply_desc_srv.clone();
                 let e_desc = event_desc_srv.clone();
                 tokio::spawn(async move {
@@ -1753,11 +1778,42 @@ mod tests {
                         .serve_connection(
                             io,
                             service_fn(move |req: http::Request<hyper::body::Incoming>| {
+                                let descriptors = descriptors.clone();
                                 let r_desc = r_desc.clone();
                                 let e_desc = e_desc.clone();
                                 async move {
                                     let path = req.uri().path().to_owned();
-                                    let _ = req.into_body().collect().await;
+                                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                                    if path.ends_with("/ServerReflectionInfo") {
+                                        fn field(number: u8, data: &[u8]) -> Vec<u8> {
+                                            let mut out = vec![(number << 3) | 2];
+                                            prost::encoding::encode_varint(data.len() as u64, &mut out);
+                                            out.extend_from_slice(data);
+                                            out
+                                        }
+                                        let frames = engine::grpc::unwrap_grpc_frames(&body);
+                                        let mut responses = Vec::new();
+                                        for request in frames {
+                                            let response = match request[0] >> 3 {
+                                                7 => field(6, &field(1, &field(1, b"order.v1.OrderService"))),
+                                                4 => field(4, &descriptors[0]),
+                                                3 if request == field(3, b"google/gateway/annotations.proto") =>
+                                                    field(7, &[8, 5]), // NOT_FOUND
+                                                3 if request == field(3, b"order/v1/types.proto") =>
+                                                    field(4, &descriptors[1]),
+                                                3 if request == field(3, b"order/v1/reply.proto") =>
+                                                    field(4, &descriptors[2]),
+                                                _ => panic!("unexpected reflection query"),
+                                            };
+                                            responses.extend_from_slice(&engine::grpc::wrap_grpc_frame(&response));
+                                        }
+                                        return Ok(Response::builder()
+                                            .status(StatusCode::OK)
+                                            .header("content-type", "application/grpc+proto")
+                                            .header("grpc-status", "0")
+                                            .body(Full::new(Bytes::from(responses)))
+                                            .unwrap());
+                                    }
                                     if path.ends_with("/GetOrder") {
                                         let pb = engine::grpc::encode_json_to_proto(
                                             &r_desc,
@@ -1816,6 +1872,30 @@ mod tests {
             body: r#"{"order_id":"ORD_77"}"#.to_owned(),
             ..EndpointDoc::default()
         };
+        // Reflection needs only a configured service address, without an RPC or file path.
+        let mut reflected = unary_ep.clone();
+        reflected.grpc_schema_mode = "reflection".into();
+        reflected.grpc_proto_file.clear();
+        reflected.path.clear();
+        reflected.service = "rpc".into();
+        let project = ProjectData {
+            environments: vec![EnvironmentDoc {
+                id: "dev".into(),
+                services: BTreeMap::from([("rpc".into(), addr.to_string())]),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let remote = engine::grpc::discover_grpc_services(&project, "dev", &reflected).await.unwrap();
+        assert_eq!(remote[0].full_name, "order.v1.OrderService");
+        assert_eq!(remote[0].methods[1].call_type, "server_streaming");
+        reflected.path = format!("http://{addr}");
+        let reflected_result = engine::grpc::execute_grpc_unary(ExecuteRequestOptions {
+            endpoint: reflected,
+            ..Default::default()
+        }).await.unwrap();
+        assert!(reflected_result.body.contains("ORD_77"));
+
         let ures = engine::grpc::execute_grpc_unary(ExecuteRequestOptions {
             project_root: root.to_string_lossy().into_owned(),
             endpoint: unary_ep,
@@ -1859,6 +1939,7 @@ mod tests {
         assert!(incoming_msgs[0].contains("paid"));
         assert!(incoming_msgs[1].contains("shipped"));
 
+        server.abort();
         let _ = std::fs::remove_dir_all(&root);
     }
 
