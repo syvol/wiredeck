@@ -178,6 +178,7 @@ export interface StreamTabState {
   error: string;
   frames: WireFrame[];
   aiTelemetry: AiTelemetry | null;
+  httpResponse?: UnaryResult;
   mcpTools: McpToolSnapshot[];
   grpcStatus: number | null;
   grpcMessage: string | null;
@@ -4003,6 +4004,21 @@ function attachStreamPump(owner: Workspace, tabId: string, session: StreamSessio
               ? [...cur.frames, ...(nextBatch.frames ?? [])].slice(-2000)
               : cur.frames;
           const nextState = (nextBatch.state || cur.status) as StreamTabState["status"];
+          let httpResponse = nextBatch.httpResponse ?? cur.httpResponse;
+          if (httpResponse && (nextBatch.receivedBytes || nextBatch.downloadUs || nextBatch.bodyDelta)) {
+            const timing = httpResponse.timing;
+            const downloadUs = nextBatch.downloadUs ?? 0;
+            httpResponse = {
+              ...httpResponse,
+              body: (httpResponse.body ?? "") + (nextBatch.bodyDelta ?? ""),
+              sizeBytes: (httpResponse.sizeBytes ?? 0) + (nextBatch.receivedBytes ?? 0),
+              timing: {
+                ...timing,
+                downloadUs,
+                totalUs: (timing?.totalUs ?? 0) - (timing?.downloadUs ?? 0) + downloadUs,
+              },
+            };
+          }
           return {
             ...prev,
             [tabId]: {
@@ -4010,6 +4026,7 @@ function attachStreamPump(owner: Workspace, tabId: string, session: StreamSessio
               error: nextBatch.error || cur.error,
               frames: mergedFrames,
               aiTelemetry: nextBatch.aiTelemetry ?? cur.aiTelemetry,
+              httpResponse,
               mcpTools:
                 (nextBatch.mcpTools ?? []).length > 0
                   ? nextBatch.mcpTools ?? []

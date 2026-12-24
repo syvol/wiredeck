@@ -20,6 +20,7 @@ import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
 import { tr } from "../i18n";
 import { FrameTimeline } from "../inspectors/FrameTimeline";
+import { ResponseHeaders, ResponseTiming } from "../inspectors/HttpDetails";
 import {
   activeEnvironment,
   diffModal,
@@ -49,7 +50,7 @@ const ADAPTERS = [
 
 export function AiSsePanel(props: AiSsePanelProps) {
   const reqTab = signal<"body" | "vars" | "mcp" | "headers">("body");
-  const respTab = signal<"rendered" | "raw">("rendered");
+  const selectedResponse = signal<"rendered" | "raw" | "body" | "headers" | "waterfall" | null>(null);
   const thinkingOpen = signal<boolean>(true);
   const mockOutputs = signal<Record<string, string>>({});
 
@@ -58,6 +59,9 @@ export function AiSsePanel(props: AiSsePanelProps) {
     () => st()?.status === "active" || st()?.status === "connecting",
   );
   const tel = computed(() => st()?.aiTelemetry ?? null);
+  const response = computed(() => st()?.httpResponse);
+  const failed = computed(() => (response()?.statusCode ?? 200) >= 300);
+  const respTab = computed(() => selectedResponse() ?? (failed() ? "body" : "rendered"));
 
   const projectMcpServers = computed(() =>
     (project()?.endpoints ?? []).filter((e) => e.kind === "mcp"),
@@ -196,6 +200,7 @@ export function AiSsePanel(props: AiSsePanelProps) {
             if (isStreaming()) {
               stopStream(props.tab().id);
             } else {
+              selectedResponse.set(null);
               void startStreamForTab(props.tab().id);
             }
           }}
@@ -338,6 +343,22 @@ export function AiSsePanel(props: AiSsePanelProps) {
 
         {/* Bottom: Live AI Streaming Renderer + Telemetry + Raw SSE Stream */}
         <ResizablePanel minSize={160} class="flex-col min-h-0 overflow-hidden gap-1.5 pt-1.5">
+          <If when={response()}>
+            {(result) => (
+              <View class="flex-row items-center gap-2.5 flex-wrap px-2.5 py-1 rounded bg-card border border-border">
+                <Text class={failed() ? "text-xs font-bold font-mono text-destructive" : "text-xs font-bold font-mono text-emerald-500"}>
+                  {result().statusCode} {result().statusText}
+                </Text>
+                <Text class="text-xs font-mono text-foreground">{((result().timing?.totalUs ?? 0) / 1000).toFixed(1)} ms</Text>
+                <Text class="text-xs font-mono text-muted-foreground">
+                  {((result().sizeBytes ?? 0) / 1024).toFixed(2)} KB · {result().httpVersion}
+                </Text>
+              </View>
+            )}
+          </If>
+          <If when={Boolean(st()?.error)}>
+            <Text class="text-xs font-mono text-destructive">{st()?.error}</Text>
+          </If>
           {/* Telemetry Bar */}
           <View class="flex-row items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded bg-card border border-border">
             <View class="flex-row items-center gap-3 flex-wrap">
@@ -363,36 +384,44 @@ export function AiSsePanel(props: AiSsePanelProps) {
               >
                 <Text class="text-[11px] text-secondary-foreground">{tr("对比标杆 Diff", "Benchmark Diff")}</Text>
               </Button>
-              <Tabs orientation="horizontal" class="flex-row gap-1">
-                <Tab
-                  selected={respTab() === "rendered"}
-                  onPress={() => respTab.set("rendered")}
-                  class="px-2 py-0.5 rounded selected:bg-primary/15"
-                >
-                  <Text class="text-[11px] text-foreground">{tr("✨ 流式渲染", "✨ Rendered")}</Text>
-                </Tab>
-                <Tab
-                  selected={respTab() === "raw"}
-                  onPress={() => respTab.set("raw")}
-                  class="px-2 py-0.5 rounded selected:bg-primary/15"
-                >
-                  <Text class="text-[11px] text-foreground">
-                    📊 Raw SSE ({(st()?.frames ?? []).length})
-                  </Text>
-                </Tab>
-              </Tabs>
             </View>
           </View>
+          <Tabs orientation="horizontal" class="flex-row flex-wrap gap-1">
+            {([
+              ["rendered", () => tr("✨ 流式渲染", "✨ Rendered")],
+              ["raw", () => `📊 Raw SSE (${st()?.frames?.length ?? 0})`],
+              ["body", () => tr("原始 Body", "Raw Body")],
+              ["headers", () => `Headers (${response()?.headers?.length ?? 0})`],
+              ["waterfall", () => tr("耗时分析 & TLS", "Timing & TLS")],
+            ] as const).map(([id, label]) => (
+              <Tab
+                selected={respTab() === id}
+                onPress={() => selectedResponse.set(id)}
+                class="px-2 py-0.5 rounded selected:bg-primary/15"
+              >
+                <Text class="text-[11px] text-foreground">{label()}</Text>
+              </Tab>
+            ))}
+          </Tabs>
+
+          <If when={respTab() === "body"}>
+            <SmartCodeEditor
+              value={() => response()?.body ?? ""}
+              language={() => "text"}
+              readOnly={true}
+              toolbarLabel="HTTP Response Body"
+            />
+          </If>
+          <If when={respTab() === "headers" ? response() : undefined}>
+            {(result) => <ResponseHeaders response={result} />}
+          </If>
+          <If when={respTab() === "waterfall" ? response() : undefined}>
+            {(result) => <ResponseTiming response={result} />}
+          </If>
 
           <If when={respTab() === "rendered"}>
             <Scroll class="flex-1 bg-card border border-border rounded-md p-3">
               <View class="gap-3">
-                <If when={Boolean(st()?.error)}>
-                  <View class="p-2 rounded bg-destructive/15 border border-destructive/40">
-                    <Text class="text-xs font-mono text-destructive">{st()?.error}</Text>
-                  </View>
-                </If>
-
                 {/* Collapsible Thinking / Reasoning Block */}
                 <If when={Boolean(tel()?.reasoningText)}>
                   <Collapsible

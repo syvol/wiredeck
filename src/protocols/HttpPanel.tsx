@@ -20,6 +20,7 @@ import { bodyType } from "./bodyTypes";
 import { syncPathParamsOnPathEdit } from "./pathParams";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
+import { ResponseHeaders, ResponseTiming } from "../inspectors/HttpDetails";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
 import { SchemaDocTreeView } from "../editors/VisualSchemaTree";
 import { tr } from "../i18n";
@@ -1318,59 +1319,11 @@ export function HttpPanel(props: HttpPanelProps) {
                 </If>
 
                 <If when={respSubTab() === "headers"}>
-                  <Scroll class="flex-1 bg-card border border-border rounded-md p-2">
-                    <View class="gap-1">
-                      <Each of={res().headers ?? []} key="index">
-                        {(h) => (
-                          <View class="flex-row gap-2 py-0.5 border-b border-border/50">
-                            <Text class="w-48 text-xs font-mono font-semibold text-foreground">
-                              {h().key}
-                            </Text>
-                            <Text class="flex-1 text-xs font-mono text-muted-foreground">
-                              {h().value}
-                            </Text>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </Scroll>
+                  <ResponseHeaders response={res} />
                 </If>
 
                 <If when={respSubTab() === "waterfall"}>
-                  <View class="flex-1 bg-card border border-border rounded-md p-3 gap-2">
-                    <Text class="text-xs font-semibold text-foreground">
-                      {tr("请求阶段耗时", "Request Timing Breakdown")} · {res().remoteAddr} · {res().tlsSummary}
-                    </Text>
-                    {(
-                      [
-                        [tr("DNS 解析", "DNS Lookup"), res().timing?.dnsUs ?? 0, "#38bdf8"],
-                        [tr("TCP 握手", "TCP Handshake"), res().timing?.tcpUs ?? 0, "#22c55e"],
-                        [tr("TLS 握手", "TLS Handshake"), res().timing?.tlsUs ?? 0, "#a855f7"],
-                        [tr("TTFB 首包", "TTFB"), res().timing?.ttfbUs ?? 0, "#f59e0b"],
-                        [tr("正文下载", "Download"), res().timing?.downloadUs ?? 0, "#3b82f6"],
-                      ] as const
-                    ).map(([label, us, color]) => {
-                      const total = Math.max(res().timing?.totalUs ?? 1, 1);
-                      const pct = Math.max(2, Math.min(100, Math.round((us / total) * 100)));
-                      return (
-                        <View class="flex-row items-center gap-2">
-                          <Text class="w-20 text-xs text-muted-foreground">{label}</Text>
-                          <View class="flex-1 h-3 rounded bg-muted overflow-hidden">
-                            <View
-                              style={{
-                                width: `${pct}%`,
-                                height: "100%",
-                                backgroundColor: color,
-                              }}
-                            />
-                          </View>
-                          <Text class="w-20 text-right text-xs font-mono text-foreground">
-                            {(us / 1000).toFixed(2)} ms
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
+                  <ResponseTiming response={res} />
                 </If>
 
                 <If when={respSubTab() === "assertions"}>

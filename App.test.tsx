@@ -437,6 +437,19 @@ test("centers modal dialogs and anchors toast overlay away from window origin", 
   expect(toastBox!.y).toBeGreaterThan(500);
 });
 
+test("AI SSE exposes HTTP response tabs alongside the stream", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await waitForDemoProject(app);
+  await app.keyboard.press("mod+n");
+  await app.waitUntil(() => app.shows("scratchpad-pick-aisse"), { timeout: 3000 });
+  await app.press("scratchpad-pick-aisse");
+  await app.waitUntil(() => app.shows("aisse-stream-btn"), { timeout: 3000 });
+  expect(app.shows("text:耗时分析 & TLS")).toBe(true);
+  expect(app.texts().filter((label) => label === "Headers (0)").length).toBe(2);
+  await app.press("text:原始 Body");
+  await app.waitUntil(() => app.shows("text:HTTP Response Body"), { timeout: 3000 });
+});
+
 test("supports scratchpad protocol picker, MDN & custom HTTP methods, custom Query/Header, secret reveal, and progressive close", async () => {
   const app = await open("./App.tsx", {
     platform: "macos",

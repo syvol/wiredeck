@@ -1535,6 +1535,7 @@ mod tests {
                             "mounted MCP tools should be injected into outgoing LLM body"
                         );
                         let sse_body = concat!(
+                            ": 心跳\r\n\r\n",
                             "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Checking order...\"}}]}\n\n",
                             "data: {\"choices\":[{\"delta\":{\"content\":\"Order ORD_1 is **paid**.\"}}]}\n\n",
                             "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"query_order_by_id\",\"arguments\":\"{\\\"order_id\\\":\\\"ORD_1\\\"}\"}}]}}]}\n\n",
@@ -1573,7 +1574,13 @@ mod tests {
         });
 
         let mut latest_tel = None;
+        let mut response = None;
+        let mut raw = String::new();
+        let mut received = 0;
         while let Some(batch) = session.pull_next_batch().await {
+            response = batch.http_response.or(response);
+            raw.push_str(&batch.body_delta);
+            received += batch.received_bytes;
             if let Some(tel) = batch.ai_telemetry {
                 latest_tel = Some(tel);
             }
@@ -1582,12 +1589,70 @@ mod tests {
             }
         }
         let tel = latest_tel.expect("expected AI telemetry");
+        let response = response.unwrap();
+        assert_eq!(response.status_code, 200);
+        assert_eq!(response.http_version, "HTTP/1.1");
+        assert_eq!(response.remote_addr, addr.to_string());
+        assert!(response.timing.ttfb_us > 0);
+        assert!(raw.starts_with(": 心跳\r\n\r\ndata: "));
+        assert!(raw.ends_with("data: [DONE]\n\n"));
+        assert_eq!(received, raw.len() as u64);
         assert!(tel.ttft_ms > 0);
         assert_eq!(tel.reasoning_text, "Checking order...");
         assert_eq!(tel.content_text, "Order ORD_1 is **paid**.");
         assert_eq!(tel.tool_calls.len(), 1);
         assert_eq!(tel.tool_calls[0].name, "query_order_by_id");
         assert_eq!(tel.total_tokens, 30);
+    }
+
+    #[tokio::test]
+    async fn aisse_preserves_http_error_and_split_utf8() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload = r#"{"error":"未授权"}"#;
+        let (resume, wait) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            socket.read(&mut request).await.unwrap();
+            let head = format!("HTTP/1.1 401 Unauthorized\r\nX-Test: one\r\nX-Test: two\r\nContent-Length: {}\r\n\r\n", payload.len());
+            socket.write_all(head.as_bytes()).await.unwrap();
+            let split = payload.find('未').unwrap() + 1;
+            socket.write_all(&payload.as_bytes()[..split]).await.unwrap();
+            wait.await.unwrap();
+            socket.write_all(&payload.as_bytes()[split..]).await.unwrap();
+        });
+        let session = engine::aisse::start_aisse_session(ExecuteRequestOptions {
+            endpoint: EndpointDoc {
+                kind: ProtocolKind::Aisse,
+                path: format!("http://{addr}/"),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mut resume = Some(resume);
+        let mut raw = String::new();
+        let mut received = 0;
+        let mut response = None;
+        while let Some(batch) = session.pull_next_batch().await {
+            response = batch.http_response.or(response);
+            raw.push_str(&batch.body_delta);
+            received += batch.received_bytes;
+            if received > 0 && let Some(sender) = resume.take() {
+                assert_eq!(response.as_ref().unwrap().status_code, 401);
+                sender.send(()).unwrap();
+            }
+            if batch.state == "error" {
+                assert_eq!(batch.error, "HTTP 401 Unauthorized");
+                assert!(batch.download_us > 0);
+                assert_eq!(raw, payload);
+                assert_eq!(received, payload.len() as u64);
+                assert_eq!(response.unwrap().headers.iter().filter(|header| header.key == "x-test").count(), 2);
+                return;
+            }
+        }
+        panic!("missing HTTP error");
     }
 
     #[tokio::test]

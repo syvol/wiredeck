@@ -908,6 +908,14 @@ pub struct StreamBatch {
     /// Batch of new frames arrived during the coalescing window.
     #[prop(default)]
     pub frames: Vec<WireFrame>,
+    #[prop(default)]
+    pub http_response: Option<UnaryResult>,
+    #[prop(default)]
+    pub body_delta: String,
+    #[prop(default)]
+    pub received_bytes: u64,
+    #[prop(default)]
+    pub download_us: u64,
     /// Latest AI SSE telemetry snapshot when streaming AI SSE.
     #[prop(default)]
     pub ai_telemetry: Option<AiTelemetry>,

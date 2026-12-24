@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::model::{AiTelemetry, KvParam, McpToolSnapshot, StreamBatch, WireFrame};
+use crate::model::{AiTelemetry, KvParam, McpToolSnapshot, StreamBatch, UnaryResult, WireFrame};
 
 /// Commands sent from TSX into an active stream session background task.
 pub enum SessionCommand {
@@ -32,6 +32,8 @@ pub enum SessionEvent {
     Frame(WireFrame),
     State(String, String),
     AiTelemetry(AiTelemetry),
+    HttpResponse(Box<UnaryResult>),
+    HttpBody(String, u64, u64),
     McpTools(Vec<McpToolSnapshot>),
     GrpcClose {
         status: i32,
@@ -97,6 +99,15 @@ impl SessionEmitter {
     /// Emits updated AI SSE telemetry & aggregated markdown/thinking/tool calls.
     pub async fn emit_ai_telemetry(&self, telemetry: AiTelemetry) {
         let _ = self.ev_tx.send(SessionEvent::AiTelemetry(telemetry)).await;
+    }
+
+    pub async fn emit_http_response(&self, response: UnaryResult) {
+        let _ = self.ev_tx.send(SessionEvent::HttpResponse(Box::new(response))).await;
+    }
+
+    pub async fn emit_http_body(&self, text: String, bytes: u64, download_start: Instant) {
+        let elapsed = download_start.elapsed().as_micros() as u64;
+        let _ = self.ev_tx.send(SessionEvent::HttpBody(text, bytes, elapsed)).await;
     }
 
     /// Emits discovered MCP tools.
@@ -256,6 +267,12 @@ fn apply_event(batch: &mut StreamBatch, event: SessionEvent) {
             }
         }
         SessionEvent::AiTelemetry(t) => batch.ai_telemetry = Some(t),
+        SessionEvent::HttpResponse(response) => batch.http_response = Some(*response),
+        SessionEvent::HttpBody(text, bytes, elapsed) => {
+            batch.body_delta.push_str(&text);
+            batch.received_bytes += bytes;
+            batch.download_us = elapsed;
+        }
         SessionEvent::McpTools(tools) => batch.mcp_tools = tools,
         SessionEvent::GrpcClose {
             status,

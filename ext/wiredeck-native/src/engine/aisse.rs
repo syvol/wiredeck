@@ -23,10 +23,23 @@ use crate::{
     },
     model::{
         AiTelemetry, AiToolCallItem, ExecuteRequestOptions, HistoryEntry, McpToolSnapshot,
-        ProtocolKind,
+        KvParam, ProtocolKind, UnaryResult,
     },
     storage,
 };
+
+fn decode_chunk(pending: &mut Vec<u8>, chunk: &[u8]) -> String {
+    pending.extend_from_slice(chunk);
+    let mut end = pending.len();
+    if let Err(error) = std::str::from_utf8(pending) {
+        if error.error_len().is_none() {
+            end = error.valid_up_to();
+        }
+    }
+    let text = String::from_utf8_lossy(&pending[..end]).into_owned();
+    pending.drain(..end);
+    text
+}
 
 /// Starts a streaming AI SSE session returning coalesced frames + live `AiTelemetry`.
 pub fn start_aisse_session(opts: ExecuteRequestOptions) -> StreamSession {
@@ -198,27 +211,34 @@ pub fn start_aisse_session(opts: ExecuteRequestOptions) -> StreamSession {
             }
         };
 
+        let download_start = Instant::now();
         let status = resp.status();
-        if !status.is_success() {
-            let err_bytes = resp
-                .into_body()
-                .collect()
-                .await
-                .map(|c| c.to_bytes())
-                .unwrap_or_default();
-            let err_text = String::from_utf8_lossy(&err_bytes).into_owned();
-            emitter
-                .emit_frame("incoming", "sse.error", &status.to_string(), err_text.clone())
-                .await;
-            emitter
-                .emit_state("error", format!("HTTP {status}: {err_text}"))
-                .await;
-            return;
-        }
-
+        let mut timing = connected.timing;
+        timing.ttfb_us = start_time.elapsed().as_micros().max(1) as u64;
+        timing.total_us = timing.dns_us + timing.tcp_us + timing.tls_us + timing.ttfb_us;
+        emitter.emit_http_response(UnaryResult {
+            protocol: ProtocolKind::Aisse,
+            resolved_url: url_str.clone(),
+            status_code: status.as_u16() as i32,
+            status_text: status.canonical_reason().unwrap_or_default().to_owned(),
+            http_version: match resp.version() {
+                http::Version::HTTP_2 => "HTTP/2",
+                http::Version::HTTP_10 => "HTTP/1.0",
+                _ => "HTTP/1.1",
+            }.to_owned(),
+            headers: resp.headers().iter().map(|(name, value)| {
+                KvParam::simple(name.as_str(), String::from_utf8_lossy(value.as_bytes()))
+            }).collect(),
+            remote_addr: connected.remote_addr,
+            tls_summary: connected.tls_summary,
+            timing,
+            ..Default::default()
+        }).await;
         emitter.emit_state("active", "").await;
 
         let mut body = resp.into_body();
+        let mut pending = Vec::new();
+        let mut error_body = String::new();
         let mut line_buf = String::new();
         let mut current_event = String::new();
         let mut current_data_lines: Vec<String> = Vec::new();
@@ -232,10 +252,20 @@ pub fn start_aisse_session(opts: ExecuteRequestOptions) -> StreamSession {
                     break;
                 }
                 next_frame = body.frame() => {
+                    if !matches!(next_frame, Some(Ok(_))) {
+                        let tail = String::from_utf8_lossy(&pending).into_owned();
+                        error_body.push_str(&tail);
+                        emitter.emit_http_body(tail, 0, download_start).await;
+                    }
                     match next_frame {
                         Some(Ok(frame)) => {
                             if let Ok(chunk) = frame.into_data() {
-                                let text = String::from_utf8_lossy(&chunk);
+                                let text = decode_chunk(&mut pending, &chunk);
+                                emitter.emit_http_body(text.clone(), chunk.len() as u64, download_start).await;
+                                if !status.is_success() {
+                                    error_body.push_str(&text);
+                                    continue;
+                                }
                                 line_buf.push_str(&text);
                                 while let Some(nl_pos) = line_buf.find('\n') {
                                     let mut line = line_buf[..nl_pos].to_owned();
@@ -272,6 +302,11 @@ pub fn start_aisse_session(opts: ExecuteRequestOptions) -> StreamSession {
                         }
                         Some(Err(e)) => {
                             emitter.emit_state("error", format!("SSE stream read error: {e}")).await;
+                            break;
+                        }
+                        None if !status.is_success() => {
+                            emitter.emit_frame("incoming", "sse.error", &status.to_string(), error_body).await;
+                            emitter.emit_state("error", format!("HTTP {status}")).await;
                             break;
                         }
                         None => {
