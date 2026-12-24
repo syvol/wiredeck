@@ -52,24 +52,17 @@ pub fn compile_proto_pool(
     proto_dirs: &[String],
     proto_file: &str,
 ) -> Result<(DescriptorPool, Vec<GrpcServiceInfo>), String> {
-    let mut includes: Vec<PathBuf> = proto_dirs
-        .iter()
-        .map(|d| {
-            let p = Path::new(d);
-            if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                project_root.join(p)
-            }
-        })
-        .filter(|p| p.exists())
-        .collect();
-    if includes.is_empty() {
-        includes.push(project_root.to_path_buf());
+    let mut includes = proto_roots(project_root, proto_dirs);
+    let file = Path::new(proto_file.trim());
+    if file.is_absolute() && !includes.iter().any(|dir| file.starts_with(dir)) {
+        if let Some(parent) = file.parent() {
+            includes.insert(0, parent.to_path_buf());
+        }
     }
 
     let mut compiler = Compiler::new(&includes)
         .map_err(|e| format!("Failed to initialize protox compiler: {e}"))?;
+
     compiler.include_source_info(true);
     compiler.include_imports(true);
 
@@ -78,10 +71,7 @@ pub fn compile_proto_pool(
             .open_file(proto_file.trim())
             .map_err(|e| format!("Failed to compile `{proto_file}`: {e}"))?;
     } else {
-        let mut all_protos = Vec::new();
-        for dir in &includes {
-            collect_protos(dir, dir, &mut all_protos);
-        }
+        let all_protos = project_proto_files(project_root, proto_dirs);
         if all_protos.is_empty() {
             return Err("No .proto files found in configured proto include dirs".to_owned());
         }
@@ -96,13 +86,36 @@ pub fn compile_proto_pool(
     Ok((pool, services))
 }
 
+fn proto_roots(root: &Path, proto_dirs: &[String]) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = proto_dirs.iter()
+        .map(|d| root.join(d))
+        .filter_map(|d| d.canonicalize().ok())
+        .filter(|d| d.is_dir())
+        .collect();
+    if dirs.is_empty() && root.is_dir() {
+        dirs.push(root.to_path_buf());
+    }
+    dirs
+}
+
+pub fn project_proto_files(root: &Path, proto_dirs: &[String]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for dir in proto_roots(root, proto_dirs) {
+        collect_protos(&dir, &dir, &mut files);
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
 fn collect_protos(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.filter_map(Result::ok) {
             let p = entry.path();
-            if p.is_dir() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
                 collect_protos(base, &p, out);
-            } else if p.extension().and_then(|s| s.to_str()) == Some("proto") {
+            } else if kind.is_file() && p.extension().and_then(|s| s.to_str()) == Some("proto") {
                 if let Ok(rel) = p.strip_prefix(base) {
                     out.push(rel.to_path_buf());
                 }
@@ -229,6 +242,7 @@ fn extract_services_from_pool(
             }
             services.push(GrpcServiceInfo {
                 full_name: svc.full_name().to_owned(),
+                file_name: fname.clone(),
                 doc_comment: svc_doc,
                 methods,
             });
@@ -312,26 +326,9 @@ pub async fn discover_grpc_services(
             &settings,
             30_000,
         );
-        match discover_via_reflection(&target, &network).await {
-            Ok((_, svcs)) => return Ok(svcs),
-            Err(refl_err) => {
-                if !endpoint.grpc_proto_file.is_empty() && !project.root_path.is_empty() {
-                    let (_, svcs) = compile_proto_pool(
-                        Path::new(&project.root_path),
-                        &project.proto_dirs,
-                        &endpoint.grpc_proto_file,
-                    )?;
-                    return Ok(svcs);
-                }
-                return Err(refl_err);
-            }
-        }
+        return discover_via_reflection(&target, &network).await.map(|(_, services)| services);
     }
-    let root = if project.root_path.is_empty() {
-        Path::new(".")
-    } else {
-        Path::new(&project.root_path)
-    };
+    let root = Path::new(&project.root_path);
     let (_, svcs) = compile_proto_pool(root, &project.proto_dirs, &endpoint.grpc_proto_file)?;
     Ok(svcs)
 }
@@ -798,15 +795,9 @@ async fn load_descriptor_pool(
     network: &EnvNetworkConfig,
 ) -> Result<(DescriptorPool, Vec<GrpcServiceInfo>), String> {
     if endpoint.grpc_schema_mode == "reflection" {
-        if let Ok(pair) = discover_via_reflection(target, network).await {
-            return Ok(pair);
-        }
+        return discover_via_reflection(target, network).await;
     }
-    let root = if project.root_path.is_empty() {
-        Path::new(".")
-    } else {
-        Path::new(&project.root_path)
-    };
+    let root = Path::new(&project.root_path);
     compile_proto_pool(root, &project.proto_dirs, &endpoint.grpc_proto_file)
 }
 

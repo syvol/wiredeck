@@ -99,6 +99,7 @@ export interface OpenTab {
   resolvedUrl: string;
   diagnostics: SchemaDiagnostic[];
   grpcServices: GrpcServiceInfo[];
+  grpcDiscovery?: { request: number; source: string; pending: boolean; error?: string };
 }
 
 export interface SchemaTab {
@@ -1190,6 +1191,9 @@ function refreshWorkspaceTabsForProject(owner: Workspace, p: ProjectData, keepFo
     return next;
   });
   syncOwnerLayout(owner);
+  for (const tab of owner.openTabs()) {
+    if (isRequest(tab) && tab.endpoint.kind === "grpc") refreshGrpcSource(tab, owner);
+  }
 }
 
 function applyLoadedProject(owner: Workspace, p: ProjectData, keepFolderTabs = false) {
@@ -1622,7 +1626,7 @@ export function createScratchpadTab(
         name: `Scratchpad ${kind.toUpperCase()}`,
         status: "developing",
         method: kind === "aisse" ? "POST" : kind === "http" ? "GET" : kind.toUpperCase(),
-        service: kind === "grpc" ? "order_grpc" : "",
+        service: kind === "grpc" && activeEnvironment()?.services?.order_grpc ? "order_grpc" : "",
         path:
           kind === "ws"
             ? "wss://echo.websocket.events"
@@ -1631,7 +1635,7 @@ export function createScratchpadTab(
               : kind === "mcp"
                 ? "http://127.0.0.1:3001/mcp"
                 : kind === "grpc"
-                  ? "order/v1/order.proto"
+                  ? ""
                   : "https://httpbin.org/get",
         bodyType: "json",
         body:
@@ -1878,6 +1882,7 @@ export function duplicateTab(tabId = activeTabId(), owner = current()): string |
     owner.layoutState.set(nextLayout);
     owner.activeTabId.set(newId);
   });
+  if (isRequest(cloned) && cloned.grpcDiscovery?.pending) void discoverGrpcForTab(newId, owner);
   return newId;
 }
 
@@ -2283,6 +2288,8 @@ export function selectTabCase(tabId: string, caseId: string) {
       };
     }),
   );
+  const tab = requestTab(current(), tabId);
+  if (tab?.endpoint.kind === "grpc") refreshGrpcSource(tab, current());
 }
 
 /** Mutates debug values in Layer 1 SQLite Working Draft (ZERO Git YAML writes). */
@@ -2337,6 +2344,9 @@ export function updateTabDraft(
       return {
         ...t,
         endpoint: nextEp,
+        // Editing an address invalidates its reflection catalog without making a request per keystroke.
+        ...(nextEp.kind === "grpc" && t.grpcDiscovery && t.grpcDiscovery.source !== grpcSource(nextEp, owner)
+          ? { grpcDiscovery: undefined, grpcServices: [] } : {}),
         bodyDrafts,
         hasDraft: marksSpecEdit ? t.hasDraft : true,
         hasSpecEdits: marksSpecEdit ? true : t.hasSpecEdits,
@@ -2786,7 +2796,7 @@ export async function createEndpointInProject(name: string, kind: ProtocolKind, 
         ? "ai_gateway"
         : kind === "ws"
           ? "quote_ws"
-          : kind === "grpc"
+          : kind === "grpc" && activeEnvironment()?.services?.order_grpc
             ? "order_grpc"
             : "",
     method:
@@ -2801,7 +2811,7 @@ export async function createEndpointInProject(name: string, kind: ProtocolKind, 
         : kind === "aisse"
           ? "/v1/chat/completions"
           : kind === "grpc"
-            ? "/order.v1.OrderService/GetOrder"
+            ? ""
             : "/v1/example",
     description: tr(
       "在此补充接口业务说明与接入注意事项。",
@@ -2816,7 +2826,7 @@ export async function createEndpointInProject(name: string, kind: ProtocolKind, 
     mcpTransportType: "streamable_http",
     mcpUrl: "http://127.0.0.1:3001/mcp",
     grpcSchemaMode: "proto_file",
-    grpcProtoFile: "order/v1/order.proto",
+    grpcProtoFile: "",
     grpcCallType: "unary",
   };
   try {
@@ -3666,8 +3676,17 @@ export async function executeActiveAction(tabId: string) {
   const kind = tab.endpoint.kind ?? "http";
   if (kind === "http") {
     await sendHttpForTab(tabId);
-  } else if (kind === "grpc" && (tab.endpoint.grpcCallType ?? "unary") === "unary") {
-    await sendGrpcUnaryForTab(tabId);
+  } else if (kind === "grpc") {
+    const status = streamStates()[tabId]?.status;
+    if (status === "active" || status === "connecting") return stopStream(tabId);
+    if (tab.loading) return;
+    const method = grpcMethodForTab(tab);
+    if (!method) {
+      notify(tr("请先选择 gRPC 方法", "Select a gRPC method first"), "warn");
+      return;
+    }
+    if (method.callType === "unary") await sendGrpcUnaryForTab(tabId);
+    else await startStreamForTab(tabId);
   } else {
     const curStream = streamStates()[tabId];
     if (curStream?.status === "active" || curStream?.status === "connecting") {
@@ -3834,25 +3853,60 @@ export async function sendGrpcUnaryForTab(tabId: string) {
   }
 }
 
+export function grpcMethodForTab(tab: OpenTab) {
+  const ep = tab.endpoint;
+  return tab.grpcServices.find(s => s.fullName === ep.grpcService)
+    ?.methods?.find(m => m.name === ep.grpcMethod);
+}
+
+let grpcDiscoveryId = 0;
+
+function grpcSource(ep: EndpointDoc, owner: Workspace) {
+  const p = owner.project();
+  if (ep.grpcSchemaMode !== "reflection") return JSON.stringify(["proto", ep.grpcProtoFile, p?.protoDirs]);
+  const env = p?.environments?.find(e => e.id === owner.activeEnvId());
+  const address = ep.path?.startsWith("/") ? "" : ep.path;
+  return JSON.stringify(["reflection", owner.activeEnvId(), ep.service, address, env?.services]);
+}
+
+function refreshGrpcSource(tab: OpenTab, owner: Workspace) {
+  if (tab.grpcDiscovery?.source !== grpcSource(tab.endpoint, owner)) {
+    void discoverGrpcForTab(tab.id, owner);
+  }
+}
+
 export async function discoverGrpcForTab(tabId: string, owner = current()) {
   const p = owner.project();
   const tab = requestTab(owner, tabId);
-  if (!tab) return;
+  if (!tab || tab.endpoint.kind !== "grpc") return;
+  const ep = tab.endpoint;
+  const source = grpcSource(ep, owner);
+  const request = ++grpcDiscoveryId;
+  const update = (services: GrpcServiceInfo[], pending: boolean, error?: string) => {
+    if (owner.closed) return;
+    owner.openTabs.update(tabs => tabs.map(t => {
+      if (!isRequest(t) || t.id !== tabId) return t;
+      // A late response from a previous file, environment or closed tab cannot replace the current list.
+      if (!pending && (t.grpcDiscovery?.request !== request || grpcSource(t.endpoint, owner) !== source)) return t;
+      return { ...t, grpcServices: services, grpcDiscovery: { source, request, pending, error } };
+    }));
+  };
+  update([], true);
+  if (!p && ep.grpcSchemaMode !== "reflection" && !ep.grpcProtoFile) {
+    update([], false);
+    return;
+  }
+  const env = p?.environments?.find(e => e.id === owner.activeEnvId());
+  if (ep.grpcSchemaMode === "reflection" && !Object.keys(env?.services ?? {}).length &&
+    (!ep.path?.trim() || ep.path.startsWith("/") || ep.path.endsWith(".proto"))) {
+    update([], false, tr("请先填写服务器地址", "Enter a server address first"));
+    return;
+  }
   try {
-    const services = await EngineApi.discoverGrpc(
-      p?.rootPath ?? "",
-      owner.activeEnvId(),
-      tab.endpoint,
-    );
-    owner.openTabs.update((tabs) =>
-      tabs.map((t) => (t.id === tabId ? { ...t, grpcServices: services } : t)),
-    );
-    appendConsole(
-      `[grpc] Discovered ${services.length} service(s) for ${tab.endpoint.name}`,
-      owner,
-    );
+    const services = await EngineApi.discoverGrpc(p?.rootPath ?? "", owner.activeEnvId(), ep);
+    update(services, false);
   } catch (err) {
-    appendConsole(`[grpc:warn] ${String(err)}`, owner);
+    update([], false, String(err));
   }
 }
 

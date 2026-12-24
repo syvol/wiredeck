@@ -703,6 +703,30 @@ impl EngineApi {
         }))
     }
 
+    /// List import paths using the same include roots as protox.
+    pub fn list_grpc_proto_files(
+        root_path: String,
+        proto_dirs: Vec<String>,
+    ) -> Result<Later<Vec<String>>, JsError> {
+        Ok(spawn_io(async move {
+            let files = engine::grpc::project_proto_files(Path::new(&root_path), &proto_dirs);
+            Ok(files.into_iter().map(|p| p.to_string_lossy().replace('\\', "/")).collect())
+        }))
+    }
+
+    /// Pick a top-level proto by path so sibling imports remain resolvable.
+    pub fn pick_grpc_proto_file(root_path: String) -> Result<Later<Option<String>>, JsError> {
+        use nsh_core::file_dialog::{FileFilter, OpenDialog};
+        let mut dialog = OpenDialog::files().filter(FileFilter::new("Protobuf", ["proto"]));
+        if !root_path.is_empty() {
+            dialog = dialog.directory(std::path::PathBuf::from(root_path));
+        }
+        Ok(Later::new(async move {
+            let paths = nsh_core::prelude::pick_paths(dialog).await.map_err(JsError::Error)?;
+            Ok::<_, JsError>(paths.and_then(|paths| paths.into_iter().next()).map(|p| p.display().to_string()))
+        }))
+    }
+
     /// Discovers gRPC services & methods from `.proto` files (`protox`) or Server Reflection.
     pub fn discover_grpc(
         root_path: String,
@@ -711,9 +735,9 @@ impl EngineApi {
     ) -> Result<Later<Vec<GrpcServiceInfo>>, JsError> {
         Ok(spawn_io(async move {
             let project = if root_path.is_empty() {
-                ProjectData::default()
+                std::sync::Arc::new(ProjectData::default())
             } else {
-                workspace::load_project(Path::new(&root_path), Some(&env_id))?
+                workspace::get_cached_or_load_project(Path::new(&root_path), Some(&env_id))?
             };
             engine::grpc::discover_grpc_services(&project, &env_id, &endpoint).await
         }))
@@ -1667,6 +1691,30 @@ mod tests {
             .unwrap();
         assert!(tool_res.contains("SHIPPED"));
         session.close();
+    }
+
+    #[tokio::test]
+    async fn grpc_proto_sources_and_reflection_are_independent() {
+        let root = temp_dir("grpc_sources");
+        workspace::seed_demo_project(&root).unwrap();
+        let dirs = vec!["./protos".to_owned(), "./protos".to_owned()];
+        let files = engine::grpc::project_proto_files(&root, &dirs);
+        assert_eq!(files, [Path::new("order/v1/order.proto")]);
+        let (_, all) = engine::grpc::compile_proto_pool(&root, &dirs, "").unwrap();
+        assert_eq!(all[0].file_name, "order/v1/order.proto");
+        let picked = root.join("protos/order/v1/order.proto");
+        let (_, local) = engine::grpc::compile_proto_pool(Path::new(""), &[], picked.to_str().unwrap()).unwrap();
+        assert_eq!(local[0].methods.len(), 2);
+
+        // Even if an old document contains a valid file, reflection errors must surface.
+        let mut project = workspace::load_project_readonly(&root, None).unwrap();
+        let mut ep = project.endpoints.iter().find(|e| e.kind == ProtocolKind::Grpc).unwrap().clone();
+        ep.grpc_schema_mode = "reflection".into();
+        ep.path.clear();
+        project.environments.clear();
+        assert!(engine::grpc::discover_grpc_services(&project, "", &ep).await.is_err());
+        assert!(!workspace::serialize_endpoint_yaml(&ep).unwrap().contains("proto_file:"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[tokio::test]

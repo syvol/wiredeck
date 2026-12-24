@@ -12,6 +12,8 @@ import {
   Tab,
   Tabs,
 } from "nsh/base";
+import { GrpcMethodPicker } from "./GrpcMethodPicker";
+import { TitleIcon } from "../shell/TitleIcon";
 import { AppSelect } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { UnifiedKvTable } from "../editors/UnifiedKvTable";
@@ -20,13 +22,14 @@ import { FrameTimeline } from "../inspectors/FrameTimeline";
 import {
   activeEnvironment,
   discoverGrpcForTab,
+  executeActiveAction,
+  grpcMethodForTab,
   halfCloseGrpcStream,
   type OpenTab,
+  project,
   resolveEffectiveEnvService,
-  sendGrpcUnaryForTab,
+  resolveInheritedServiceInfo,
   sendStreamMessage,
-  startStreamForTab,
-  stopStream,
   streamStates,
   unaryResults,
   updateTabDraft,
@@ -41,32 +44,29 @@ export function GrpcPanel(props: GrpcPanelProps) {
   const reqTab = signal<"message" | "metadata">("message");
   const st = computed(() => streamStates()[props.tab().id]);
   const unaryRes = computed(() => unaryResults()[props.tab().id] ?? null);
-  const isUnary = computed(() => (props.tab().endpoint.grpcCallType || "unary") === "unary");
+  const width = signal(900);
+  const compact = () => width() < 640;
+  const ep = () => props.tab().endpoint;
+  const reflection = () => ep().grpcSchemaMode === "reflection";
+  const selectedMethod = computed(() => grpcMethodForTab(props.tab()));
   const isStreamingActive = computed(
     () => st()?.status === "active" || st()?.status === "connecting",
   );
-
-  const selectedService = computed(() => {
-    const list = props.tab().grpcServices;
-    return (
-      list.find((s) => s.fullName === props.tab().endpoint.grpcService) ?? list[0] ?? null
-    );
-  });
-
-  const selectedMethod = computed(() => {
-    const svc = selectedService();
-    if (!svc) return null;
-    return (
-      (svc.methods ?? []).find((m) => m.name === props.tab().endpoint.grpcMethod) ??
-      svc.methods?.[0] ??
-      null
-    );
-  });
+  const isUnary = computed(() => (selectedMethod()?.callType || "unary") === "unary" && !isStreamingActive());
+  const busy = () => isStreamingActive() || props.tab().loading;
+  const hasServices = () => !!Object.keys(activeEnvironment()?.services ?? {}).length;
+  const direct = () => !hasServices() || /^https?:\/\//i.test(ep().path || "");
+  const address = () => ep().path?.startsWith("/") || ep().path?.endsWith(".proto") ? "" : ep().path || "";
+  function changeSource(changes: Partial<OpenTab["endpoint"]>) {
+    const id = props.tab().id;
+    updateTabDraft(id, e => ({ ...e, ...changes }));
+    void discoverGrpcForTab(id);
+  }
 
   const resolvedService = computed(() =>
     resolveEffectiveEnvService(
       activeEnvironment()?.services,
-      props.tab().endpoint.service || "order_grpc",
+      ep().service || resolveInheritedServiceInfo(ep().folderPath || "", project(), true).serviceKey,
     ),
   );
   const serviceOptions = computed(() => {
@@ -108,188 +108,62 @@ export function GrpcPanel(props: GrpcPanelProps) {
 
   return (
     <View class="flex-1 flex-col gap-2 overflow-hidden">
-      {/* Top gRPC Target & Discovery Bar */}
-      <View class="flex-row items-center gap-1.5 min-w-0">
-        <View class="h-8 px-2.5 rounded bg-cyan-500/15 border border-cyan-500/40 items-center justify-center shrink-0">
-          <Text class="text-xs font-bold font-mono text-cyan-600 dark:text-cyan-400">gRPC</Text>
-        </View>
-
-        <AppSelect
-          value={props.tab().endpoint.grpcSchemaMode || "proto_file"}
+      <View testID="grpc-request-bar" class="flex-row items-center gap-1.5 min-w-0 h-8"
+        onLayout={e => width.set(e.bounds.size.width)}>
+        <If when={!compact()}>
+          <Text class="text-xs font-bold font-mono text-cyan-600 dark:text-cyan-400 px-1">gRPC</Text>
+        </If>
+        <AppSelect testID="grpc-source" disabled={busy()} value={ep().grpcSchemaMode || "proto_file"}
           options={[
-            { value: "proto_file", title: tr("Proto 文件", "Proto File"), subtitle: tr("本地 .proto 定义", "Local .proto definition") },
-            { value: "reflection", title: "Server Reflection", subtitle: "v1 / v1alpha" },
+            { value: "proto_file", title: tr("Proto 文件", "Proto file"), subtitle: ".proto" },
+            { value: "reflection", title: tr("服务端反射", "Server reflection"), subtitle: "v1 / v1alpha" },
           ]}
-          onChange={(val) => {
-            if (val) {
-              updateTabDraft(props.tab().id, (ep) => ({
-                ...ep,
-                grpcSchemaMode: val,
-              }));
-            }
+          onChange={value => {
+            if (value && value !== ep().grpcSchemaMode) changeSource({ grpcSchemaMode: value });
           }}
-          popupClass="min-w-60"
+          popupClass="min-w-52"
           trigger={
-            <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-card hover:bg-accent border border-input shrink-0">
-              <Text class="text-[11px] font-mono text-foreground">
-                {props.tab().endpoint.grpcSchemaMode === "reflection" ? "Reflection" : ".proto"}
-              </Text>
-              <Text class="text-xs text-muted-foreground">▾</Text>
+            <View class="h-8 px-2 flex-row items-center gap-1 rounded-md bg-card hover:bg-accent border border-input shrink-0">
+              <If when={!compact()}><TitleIcon name={reflection() ? "network" : "fileText"} size={14} /></If>
+              <Text class="text-xs text-foreground">{reflection() ? compact() ? tr("反射", "Reflect") : tr("服务端反射", "Reflection") : ".proto"}</Text>
+              <TitleIcon name="chevron" size={12} />
             </View>
           }
         />
-
-        <If when={serviceOptions().length > 0}>
-          <AppSelect
-            value={props.tab().endpoint.service?.trim() || resolvedService().key}
-            options={serviceOptions()}
-            onChange={(val) => {
-              if (val) updateTabDraft(props.tab().id, (ep) => ({ ...ep, service: val }));
+        <If when={!direct()} else={
+          <Input testID="grpc-address" disabled={busy()} value={address()} placeholder="host:port"
+            onChange={e => {
+              updateTabDraft(props.tab().id, old => ({ ...old, path: e.value }));
+            }}
+            onSubmit={() => void discoverGrpcForTab(props.tab().id)}
+            class={`h-8 px-2 text-xs font-mono bg-card text-foreground border border-input rounded-md ${compact() ? "w-24" : "w-44"}`} />
+        }>
+          <AppSelect testID="grpc-target" disabled={busy()}
+            value={ep().service?.trim() || resolvedService().key} options={serviceOptions()}
+            onChange={value => {
+              if (!value || value === ep().service) return;
+              if (reflection()) changeSource({ service: value });
+              else updateTabDraft(props.tab().id, e => ({ ...e, service: value }));
             }}
             popupClass="min-w-80"
             trigger={
-              <View class="h-8 px-2.5 flex-row items-center gap-1.5 rounded bg-secondary hover:bg-accent border border-border shrink-0">
-                <Text class="text-[11px] font-mono text-secondary-foreground">
-                  {serviceTriggerLabel()}
-                </Text>
-                <Text class="text-xs text-muted-foreground">▾</Text>
+              <View class={`h-8 px-2 flex-row items-center gap-1.5 rounded-md bg-card hover:bg-accent border border-input ${compact() ? "max-w-24" : "max-w-44"}`}>
+                <Text class="text-[11px] font-mono text-foreground shrink min-w-0 line-clamp-1">{serviceTriggerLabel()}</Text>
+                <TitleIcon name="chevron" size={12} />
               </View>
             }
           />
         </If>
-
-        <Input
-          value={props.tab().endpoint.grpcProtoFile ?? ""}
-          placeholder="order/v1/order.proto"
-          onChange={(e) =>
-            updateTabDraft(props.tab().id, (ep) => ({ ...ep, grpcProtoFile: e.value }))
-          }
-          class="flex-1 h-8 px-2 text-xs font-mono bg-card text-foreground border border-border rounded"
-        />
-
-        <Button
-          onPress={() => void discoverGrpcForTab(props.tab().id)}
-          class="h-8 px-2.5 rounded bg-secondary border border-border items-center justify-center"
-        >
-          <Text class="text-xs text-secondary-foreground">{tr("解析 / 反射", "Parse / Reflect")}</Text>
-        </Button>
-
-        <Button
-          testID="grpc-invoke-btn"
-          onPress={() => {
-            if (isUnary()) {
-              void sendGrpcUnaryForTab(props.tab().id);
-            } else if (isStreamingActive()) {
-              stopStream(props.tab().id);
-            } else {
-              void startStreamForTab(props.tab().id);
-            }
-          }}
-          class={
-            isStreamingActive()
-              ? "h-8 px-4 rounded bg-destructive items-center justify-center"
-              : "h-8 px-4 rounded bg-primary items-center justify-center"
-          }
-        >
+        <GrpcMethodPicker tab={props.tab} disabled={busy()} compact={compact()} />
+        <Button testID="grpc-invoke-btn"
+          disabled={!isStreamingActive() && (props.tab().loading || !selectedMethod() || (direct() && !address().trim()))}
+          onPress={() => void executeActiveAction(props.tab().id)}
+          class={`h-8 flex-row gap-1.5 px-3 rounded-md items-center justify-center shrink-0 disabled:opacity-45 ${isStreamingActive() ? "bg-destructive" : "bg-primary hover:bg-primary/90"}`}>
           <Text class="text-xs font-semibold text-primary-foreground">
-            {isUnary()
-              ? tr("调用 Unary ⌘↩", "Invoke Unary ⌘↩")
-              : isStreamingActive()
-                ? tr("结束流", "Stop Stream")
-                : tr("启动流 ⌘↩", "Start Stream ⌘↩")}
+            {isStreamingActive() ? tr("结束流", "Stop") : isUnary() ? tr("调用", "Invoke") : tr("启动流", "Start")}
           </Text>
+          <If when={!compact() && !isStreamingActive()}><Text class="text-[10px] text-primary-foreground/80">⌘↩</Text></If>
         </Button>
-      </View>
-
-      {/* Discovered Service & Method Picker */}
-      <View class="flex-row items-center gap-2 flex-wrap px-2 py-1 rounded bg-muted/40 border border-border/60">
-        <AppSelect
-          value={props.tab().endpoint.grpcService || null}
-          placeholder={tr("选择 Service", "Select Service")}
-          options={props.tab().grpcServices.map((s) => ({
-            value: s.fullName ?? "",
-            title: s.fullName ?? "",
-          }))}
-          onChange={(val) => {
-            if (!val) return;
-            const svc = props.tab().grpcServices.find((s) => s.fullName === val);
-            const firstM = svc?.methods?.[0];
-            updateTabDraft(props.tab().id, (ep) => ({
-              ...ep,
-              grpcService: val,
-              grpcMethod: firstM?.name ?? ep.grpcMethod,
-              grpcCallType: firstM?.callType ?? ep.grpcCallType,
-            }));
-          }}
-          popupClass="min-w-64"
-          trigger={
-            <View class="h-7 px-2 flex-row items-center gap-1.5 rounded bg-card hover:bg-accent border border-input">
-              <Text class="text-[11px] font-mono text-foreground">
-                {props.tab().endpoint.grpcService || tr("未选择 Service", "No Service Selected")}
-              </Text>
-              <Text class="text-xs text-muted-foreground">▾</Text>
-            </View>
-          }
-        />
-
-        <Text class="text-xs text-muted-foreground">/</Text>
-
-        <AppSelect
-          value={props.tab().endpoint.grpcMethod || null}
-          placeholder={tr("选择 Method", "Select Method")}
-          options={(selectedService()?.methods ?? []).map((m) => ({
-            value: m.name ?? "",
-            title: m.name ?? "",
-            subtitle: m.callType ?? "unary",
-          }))}
-          onChange={(val) => {
-            if (!val) return;
-            const m = (selectedService()?.methods ?? []).find((x) => x.name === val);
-            updateTabDraft(props.tab().id, (ep) => ({
-              ...ep,
-              grpcMethod: val,
-              grpcCallType: m?.callType ?? "unary",
-              body: m?.sampleJson && !ep.body?.trim() ? m.sampleJson : ep.body,
-            }));
-          }}
-          popupClass="min-w-64"
-          trigger={
-            <View class="h-7 px-2 flex-row items-center gap-1.5 rounded bg-card hover:bg-accent border border-input">
-              <Text class="text-[11px] font-mono text-primary font-semibold">
-                {props.tab().endpoint.grpcMethod || tr("未选择 Method", "No Method Selected")}
-              </Text>
-              <Text class="text-xs text-muted-foreground">▾</Text>
-            </View>
-          }
-        />
-
-        <View class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30">
-          <Text class="text-[10px] font-mono text-cyan-600 dark:text-cyan-400">
-            {props.tab().endpoint.grpcCallType || "unary"}
-          </Text>
-        </View>
-
-        <If when={Boolean(selectedMethod()?.sampleJson)}>
-          <Button
-            onPress={() =>
-              updateTabDraft(props.tab().id, (ep) => ({
-                ...ep,
-                body: selectedMethod()?.sampleJson ?? "{}",
-              }))
-            }
-            class="px-2 py-0.5 rounded bg-secondary border border-border"
-          >
-            <Text class="text-[10px] text-secondary-foreground">
-              {tr("生成 Proto 示例 JSON", "Generate Proto Sample JSON")}
-            </Text>
-          </Button>
-        </If>
-
-        <If when={props.showDocMeta() && Boolean(selectedMethod()?.docComment)}>
-          <Text class="text-[11px] text-muted-foreground flex-1 line-clamp-1">
-            📖 {selectedMethod()?.docComment}
-          </Text>
-        </If>
       </View>
 
       {/* Request Message / Metadata + Response */}
@@ -299,15 +173,15 @@ export function GrpcPanel(props: GrpcPanelProps) {
         handleClass="bg-transparent hover:bg-primary/40"
       >
         <ResizablePanel size={250} minSize={130} class="flex-col min-h-0 overflow-hidden gap-1.5 pb-1.5">
-          <View class="flex-row items-center justify-between border-b border-border pb-1">
-            <Tabs orientation="horizontal" class="flex-row gap-1">
+          <View class="flex-row items-center gap-2 min-w-0 border-b border-border pb-1">
+            <Tabs orientation="horizontal" class="flex-row gap-1 shrink-0">
               <Tab
                 selected={reqTab() === "message"}
                 onPress={() => reqTab.set("message")}
                 class="px-2.5 py-0.5 rounded selected:bg-primary/15"
               >
                 <Text class="text-xs text-foreground">
-                  Message JSON ({selectedMethod()?.inputType || "Protobuf"})
+                  {compact() ? "Message" : "Message JSON"}
                 </Text>
               </Tab>
               <Tab
@@ -320,7 +194,17 @@ export function GrpcPanel(props: GrpcPanelProps) {
                 </Text>
               </Tab>
             </Tabs>
-
+            <Text class="flex-1 min-w-0 text-[11px] text-muted-foreground line-clamp-1">
+              {props.showDocMeta() && selectedMethod()?.docComment || selectedMethod()?.inputType}
+            </Text>
+            <If when={reqTab() === "message" && !!selectedMethod()?.sampleJson && !isStreamingActive()}>
+              <Button testID="grpc-generate-example" onPress={() =>
+                updateTabDraft(props.tab().id, e => ({ ...e, body: selectedMethod()?.sampleJson || "{}" }))}
+                class="flex-row items-center gap-1 px-1.5 py-0.5 rounded hover:bg-accent">
+                <TitleIcon name="braces" size={13} />
+                <Text class="text-[11px] text-primary">{tr("生成示例", "Generate sample")}</Text>
+              </Button>
+            </If>
             <If when={!isUnary() && isStreamingActive()}>
               <View class="flex-row gap-1.5">
                 <Button
@@ -343,6 +227,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
 
           <If when={reqTab() === "message"}>
             <SmartCodeEditor
+              testID="grpc-message"
               value={() => props.tab().endpoint.body ?? "{}"}
               language={() => "json"}
               schemaFields={() => selectedMethod()?.inputFields ?? []}
@@ -382,8 +267,8 @@ export function GrpcPanel(props: GrpcPanelProps) {
                 <FrameTimeline
                   frames={() => st()?.frames ?? []}
                   emptyText={tr(
-                    "点击「启动流 ⌘↩」订阅 gRPC 服务端/双向 Protobuf 消息流",
-                    'Click "Start Stream ⌘↩" to subscribe to server or bidirectional Protobuf message streams',
+                    "点击「启动流」开始 gRPC 流式调用",
+                    'Click "Start" to begin a gRPC stream',
                   )}
                 />
               </View>
@@ -396,8 +281,8 @@ export function GrpcPanel(props: GrpcPanelProps) {
                   <Text class="text-xs text-muted-foreground">
                     {props.tab().error ||
                       tr(
-                        "点击「调用 Unary ⌘↩」通过 HTTP/2 动态调用 gRPC 方法",
-                        'Click "Invoke Unary ⌘↩" to dynamically invoke the gRPC method over HTTP/2',
+                        "点击「调用」发送 gRPC 请求",
+                        'Click "Invoke" to send a gRPC request',
                       )}
                   </Text>
                 </View>

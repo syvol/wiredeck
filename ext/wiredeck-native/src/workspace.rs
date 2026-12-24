@@ -1826,7 +1826,11 @@ fn endpoint_to_yaml(doc: &EndpointDoc) -> EndpointFileYaml {
         (
             Some(GrpcSchemaSourceYaml {
                 mode: doc.grpc_schema_mode.clone(),
-                proto_file: doc.grpc_proto_file.clone(),
+                proto_file: if doc.grpc_schema_mode == "reflection" {
+                    String::new()
+                } else {
+                    doc.grpc_proto_file.clone()
+                },
             }),
             Some(GrpcRpcYaml {
                 service_name: doc.grpc_service.clone(),

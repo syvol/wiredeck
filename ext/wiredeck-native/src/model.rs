@@ -959,6 +959,9 @@ pub struct GrpcServiceInfo {
     /// Fully qualified service name.
     #[prop(default)]
     pub full_name: String,
+    /// File declaring the service, relative to the proto include root.
+    #[prop(default)]
+    pub file_name: String,
     /// Extracted service doc comment.
     #[prop(default)]
     pub doc_comment: String,

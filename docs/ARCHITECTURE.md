@@ -387,9 +387,9 @@ sequenceDiagram
 
 #### ⑤ gRPC 引擎（零外部 `protoc` 依赖）
 - **纯 Rust 免编译链路**：引入 **`protox`**（纯 Rust 实现的 `.proto` 词法语法编译器，用户机器无需安装任何 `protoc` 二进制）生成 `FileDescriptorSet`，交由 **`prost-reflect`** 构建内存 `DescriptorPool`，搭配 **`tonic` / `hyper` (HTTP/2)** 实现动态收发。
-- **两种 Schema 加载源**：
-  1. **Server Reflection 自动发现**：输入 `host:port` 点击 Reflect，通过 `grpc.reflection.v1`（自动降级 `v1alpha`）直接拉取远端服务列表、方法签名与全部 Message 定义。
-  2. **本地 `.proto` 目录挂载**：在 `project.yaml` 配置 `proto_paths` 与导入包含路径，Rust 监听 `.proto` 文件保存即时重编更新补全字典。
+- **单行请求栏**。选择来源和目标服务后，在一个选择框里按服务、方法、消息类型或注释搜索 RPC。选中方法会同步调用模式、请求示例和字段提示，已有的自定义请求内容会保留。
+  1. **服务端反射**。使用当前环境的服务地址或直接输入服务器地址，无需填写文件路径。通过 `grpc.reflection.v1` 发现服务，必要时使用 `v1alpha`。加载失败时，可在方法下拉框中查看错误并重试。
+  2. **本地 Proto 文件**。方法选择框内可以浏览本机文件、搜索 `project.yaml` 中 `protos.include_dirs` 目录下的定义，或一次加载全部项目文件。选择框按服务分组显示方法签名、调用类型及注释，支持手动刷新。
 - **四流模式全覆盖**：
   - **Unary**：复用单次问答视图，支持 JSON 动态转码为 Protobuf Wire 字节流发送，返回自动解码回 JSON，并展示 Initial Metadata、Trailing Metadata 与标准 `grpc-status`（`0 OK` ~ `16 UNAUTHENTICATED`）。
   - **Server / Client / Bidirectional Streaming**：复用统一的 `StreamSession` 与 `WireFrame` 时间线，支持像 WebSocket 一样反复发送多条 JSON 消息并主动点击 `Half-Close (结束发送流)`。
