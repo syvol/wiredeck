@@ -29,6 +29,7 @@ import {
   getAncestorFolders,
   newEndpointDefaultFolder,
   newEndpointModalOpen,
+  openExportModal,
   openFolderSettingsTab,
   openImportModal,
   openNewFolderModal,
@@ -1020,15 +1021,17 @@ export function FolderSettingsEditor(props: { tab: () => FolderSettingsTab }) {
           </Button>
           <Button
             testID="folder-import-btn"
-            onPress={() =>
-              openImportModal(
-                folderPath(),
-                folderPath() === "mcp" || folderPath().startsWith("mcp/") ? "mcp" : "curl",
-              )
-            }
+            onPress={() => openImportModal(folderPath())}
             class="h-8 px-2.5 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center"
           >
             <Text class="text-xs text-secondary-foreground">{tr("导入", "Import")}</Text>
+          </Button>
+          <Button
+            testID="folder-export-btn"
+            onPress={() => openExportModal(folderPath())}
+            class="h-8 px-2.5 rounded-md bg-secondary hover:bg-accent border border-border items-center justify-center"
+          >
+            <Text class="text-xs text-secondary-foreground">{tr("导出", "Export")}</Text>
           </Button>
           <If when={canDeleteFolder()}>
             <Button

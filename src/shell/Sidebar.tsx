@@ -919,11 +919,11 @@ function CollectionTree(props: { source: TreeSource }) {
                     : []),
                   {
                     label: tr("导入到此目录...", "Import into Folder..."),
-                    onSelect: () =>
-                      openImportModal(
-                        fp,
-                        fp === "mcp" || fp.startsWith("mcp/") ? "mcp" : "curl",
-                      ),
+                    onSelect: () => openImportModal(fp),
+                  },
+                  {
+                    label: tr("导出此目录...", "Export Folder..."),
+                    onSelect: () => openExportModal(fp),
                   },
                   {
                     label: tr("▶ 运行此目录集合测试", "▶ Run Folder Collection"),

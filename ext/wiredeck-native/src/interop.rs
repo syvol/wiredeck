@@ -3,7 +3,7 @@
 //! multi-language code generation, Markdown / OpenAPI 3.1 / Interactive HTML export.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
 };
 
@@ -2363,16 +2363,69 @@ fn parse_postman_body(v: Option<&Value>) -> (String, String) {
 // Phase 4: OpenAPI 3.1.0 YAML Exporter
 // ---------------------------------------------------------------------------
 
+/// Limit documented service URLs to those used by the selected folder.
+pub fn export_folder_doc(mut project: ProjectData, format: &str) -> Result<String, String> {
+    if format == "openapi" {
+        return Ok(render_openapi(&project, true));
+    }
+    let services: BTreeSet<_> = project
+        .endpoints
+        .iter()
+        .filter(|ep| ep.kind != ProtocolKind::Mcp && Url::parse(ep.path.trim()).is_err())
+        .map(|ep| crate::env::effective_service_key(ep, &project.folders))
+        .collect();
+    for env in &mut project.environments {
+        env.services = services
+            .iter()
+            .filter_map(|key| crate::env::resolve_env_service_entry(env, key))
+            .map(|(key, url)| (key.to_owned(), url.to_owned()))
+            .collect();
+    }
+    match format {
+        "markdown" => Ok(export_markdown_doc(&project)),
+        "html" => Ok(export_html_doc(&project)),
+        _ => Err(format!("Unsupported document format: {format}")),
+    }
+}
+
+/// Folder exports can mix absolute cURL imports and inherited services.
+/// OpenAPI operation-level servers keep each request on its own host.
+fn endpoint_servers(project: &ProjectData, ep: &EndpointDoc) -> Vec<Value> {
+    if let Ok(url) = Url::parse(ep.path.trim()) {
+        if matches!(url.scheme(), "http" | "https") {
+            return vec![json!({ "url": url.origin().ascii_serialization() })];
+        }
+    }
+    let key = crate::env::effective_service_key(ep, &project.folders);
+    project
+        .environments
+        .iter()
+        .filter_map(|env| {
+            let (name, url) = crate::env::resolve_env_service_entry(env, &key)?;
+            Some(json!({
+                "url": url,
+                "description": format!("{} ({}) · {name}", env.name, env.id),
+            }))
+        })
+        .collect()
+}
+
 /// Exports the full multi-protocol project specification as an OpenAPI 3.1.0 YAML document.
 pub fn export_openapi_doc(project: &ProjectData) -> String {
+    render_openapi(project, false)
+}
+
+fn render_openapi(project: &ProjectData, scoped: bool) -> String {
     let mut servers = Vec::new();
-    for env in &project.environments {
-        if let Some(url) = env.services.get("default") {
-            if !url.trim().is_empty() {
-                servers.push(json!({
-                    "url": url,
-                    "description": format!("{} ({})", env.name, env.id),
-                }));
+    if !scoped {
+        for env in &project.environments {
+            if let Some(url) = env.services.get("default") {
+                if !url.trim().is_empty() {
+                    servers.push(json!({
+                        "url": url,
+                        "description": format!("{} ({})", env.name, env.id),
+                    }));
+                }
             }
         }
     }
@@ -2482,6 +2535,12 @@ pub fn export_openapi_doc(project: &ProjectData) -> String {
         }
 
         let mut op = JsonMap::new();
+        if scoped {
+            let urls = endpoint_servers(project, ep);
+            if !urls.is_empty() {
+                op.insert("servers".to_owned(), Value::Array(urls));
+            }
+        }
         op.insert("summary".to_owned(), Value::String(ep.name.clone()));
         if !ep.description.trim().is_empty() {
             op.insert(

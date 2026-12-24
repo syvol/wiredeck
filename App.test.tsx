@@ -237,6 +237,64 @@ test("import and export stay separate and only projects can export", async () =>
   expect(app.shows("import-tab-openapi")).toBe(false);
 });
 
+test("folder export scopes local documents and Apifox without affecting the next project export", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await waitForDemoProject(app);
+  await app.press("id:tree-item-folder:collections/order");
+  await app.waitFor("folder-export-btn");
+  await app.press("folder-export-btn");
+  await app.waitFor("export-preview");
+  expect(app.texts()).toContain("exports/collections/order/API.md");
+  for (const format of ["markdown", "openapi", "html"]) {
+    await app.press("export-format-" + format);
+    const doc = app.value("export-preview") || "";
+    expect(doc).toContain("创建主订单");
+    expect(doc).toContain("订单状态实时推送");
+    expect(doc).not.toContain("订单智能客服对话");
+    expect(doc).not.toContain("Order Tools MCP");
+    expect(doc).not.toContain("https://api.openai.com");
+    if (format === "openapi") {
+      expect(doc).toContain("#/components/schemas/CreateOrderReq");
+      expect(doc).toContain("#/components/schemas/ApiError");
+    }
+  }
+  await app.press("export-format-apifox");
+  await app.waitFor("apifox-tree");
+  expect(app.texts().join(" ")).toContain("1 个接口 · 2 个模型");
+  await app.press("apifox-preview");
+  await app.waitFor("apifox-payload");
+  const payload = app.value("apifox-payload") || "";
+  expect(payload).toContain("创建主订单");
+  expect(payload).not.toContain("/v1/chat/completions");
+  await app.press("export-close-btn");
+  await app.waitUntil(() => !app.shows("export-dialog"));
+  await openSidebarExport(app);
+  await app.press("export-format-markdown");
+  await app.waitFor("export-preview");
+  expect(app.texts()).toContain("exports/API.md");
+  expect(app.value("export-preview")).toContain("订单智能客服对话");
+  await app.press("export-close-btn");
+  await app.waitUntil(() => !app.shows("export-dialog"));
+
+  const aiFolder = "id:tree-item-folder:collections/ai";
+  await app.rightClick(aiFolder);
+  await app.chooseMenuItem("导入到此目录...");
+  await app.waitFor("import-folder-select");
+  expect(app.texts()).toContain("collections/ai/");
+  await app.press("关闭");
+  await app.waitUntil(() => !app.shows("import-dialog"));
+  await app.rightClick(aiFolder);
+  await app.chooseMenuItem("导出此目录...");
+  await app.waitFor("export-preview");
+  expect(app.texts()).toContain("exports/collections/ai/API.md");
+  expect(app.value("export-preview")).toContain("订单智能客服对话");
+  expect(app.value("export-preview")).not.toContain("创建主订单");
+  await app.press("export-format-openapi");
+  expect(app.value("export-preview")).toContain("https://api.openai.com");
+  expect(app.value("export-preview")).not.toContain("https://httpbin.org");
+  await app.press("export-close-btn");
+});
+
 test("exports OpenAPI 3.1 / interactive HTML docs and opens Project Hub", async () => {
   const app = await open("./App.tsx", {
     platform: "macos",
@@ -1396,6 +1454,13 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   await app.waitUntil(() => app.shows("folder-settings-editor"), { timeout: 4000 });
   expect(app.shows(tmpFolderTabId)).toBe(true);
 
+  await app.press("folder-export-btn");
+  await app.waitFor("export-dialog");
+  expect(app.texts()).toContain("此目录及其子目录中没有接口。");
+  expect(app.shows("export-preview")).toBe(false);
+  await app.press("export-close-btn");
+  await app.waitUntil(() => !app.shows("export-dialog"));
+
   // 3. Configure folder service + path_prefix and verify live resolved base URL preview
   await app.press("folder-service-select");
   await app.waitUntil(() => app.shows("text:ai_gateway"), { timeout: 3000 });
@@ -1582,11 +1647,41 @@ test("manages Mode A Project & Folder settings workbench tabs, folder lifecycle,
   await app.press("关闭");
   await app.waitUntil(() => !app.shows("import-dialog"), { timeout: 3000 });
 
+  // Replaying the same snapshot from another folder must preview the new target.
+  await app.press("id:tree-item-folder:collections/ai");
+  await app.press("folder-import-btn");
+  await app.press("import-tab-history");
+  await app.waitFor("import-history-reimport-0");
+  await app.press("import-history-reimport-0");
+  await app.waitFor("import-diff-preview");
+  expect(app.texts().join("\n")).toContain("目标: collections/ai/");
+  await app.press("关闭");
+  await app.waitUntil(() => !app.shows("import-dialog"));
+
+  // Export the nested import and verify the output destination.
+  await app.press(tmpFolderTabId);
+  await app.press("folder-export-btn");
+  await app.press("export-format-openapi");
+  await app.waitFor("export-preview");
+  const exported = app.value("export-preview") || "";
+  expect(exported).toContain("/v2/refunds/v2/refund-status");
+  expect(exported).toContain("https://api.openai.com");
+  expect(exported).toContain("https://httpbin.org");
+  expect(exported).toContain("#/components/schemas/RefundItemE2eTmp");
+  expect(exported).not.toContain("CreateOrderReq");
+  const output = `exports/${tmpFolderPath}/openapi-3.1.yaml`;
+  expect(app.texts()).toContain(output);
+  await app.press("export-save-file-btn");
+  await app.waitUntil(() => app.texts().some(t => t.startsWith("已导出文档至 ") && t.endsWith(output)));
+  await app.press("export-close-btn");
+  await app.waitUntil(() => !app.shows("export-dialog"));
+
   // 8. Clean up temporary subfolder & temporary imported schema so demo-project stays spotless on disk
   await app.press("project-switcher");
   const demoRoot = app.texts().find((line) => line.endsWith("demo-project"));
   await app.keyboard.press("Escape");
   if (demoRoot) {
+    await unlink(`${demoRoot}/${output}`).catch(() => {});
     await unlink(`${demoRoot}/schemas/refundstatusrespe2etmp.schema.yaml`).catch(() => {});
     await unlink(`${demoRoot}/schemas/refunditeme2etmp.schema.yaml`).catch(() => {});
   }

@@ -2,27 +2,39 @@ import { Clipboard, computed, signal, Text, token, View } from "nsh";
 import { Button, Dialog, Tab, Tabs } from "nsh/base";
 import { InteropApi } from "wiredeck-native";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
+import { documentPath, folderDocument } from "../exports/folder";
 import { tr } from "../i18n";
 import { TitleIcon } from "../shell/TitleIcon";
-import { exportModalOpen, notify, project } from "../state/store";
+import { exportModalOpen, importExportFolder, notify, project } from "../state/store";
 import { ApifoxPanel } from "./ApifoxPanel";
 
 const formats = [
-  { id: "markdown", label: () => "Markdown", language: "markdown", path: "exports/API.md" },
-  { id: "openapi", label: () => "OpenAPI 3.1 (YAML)", language: "yaml", path: "exports/openapi-3.1.yaml" },
-  { id: "html", label: () => tr("离线单文件 HTML", "Offline Single-File HTML"), language: "html", path: "exports/api-docs.html" },
+  { id: "markdown", label: () => "Markdown", language: "markdown", filename: "API.md" },
+  { id: "openapi", label: () => "OpenAPI 3.1 (YAML)", language: "yaml", filename: "openapi-3.1.yaml" },
+  { id: "html", label: () => tr("离线单文件 HTML", "Offline Single-File HTML"), language: "html", filename: "api-docs.html" },
 ] as const;
 
 export function ExportModal() {
   const format = signal<(typeof formats)[number]>(formats[0]);
   const apifox = signal(false);
   const sending = signal(false);
+  const outputPath = computed(() => documentPath(importExportFolder(), format().filename));
+  const folder = computed(() => {
+    const path = importExportFolder();
+    const p = project();
+    return exportModalOpen() && path && p ? folderDocument(p, path) : null;
+  });
   const preview = computed(() => {
     const root = project()?.rootPath;
     if (apifox() || !exportModalOpen() || !root) return { content: "", error: "" };
     try {
       const id = format().id;
-      const content = id === "openapi" ? InteropApi.exportOpenapi(root)
+      const doc = folder();
+      if (doc && !doc.endpoints?.length) {
+        return { content: "", error: tr("此目录及其子目录中没有接口。", "This folder and its subfolders have no endpoints.") };
+      }
+      const content = doc ? InteropApi.exportFolderDoc(doc, id)
+        : id === "openapi" ? InteropApi.exportOpenapi(root)
         : id === "html" ? InteropApi.exportHtml(root)
         : InteropApi.exportMarkdown(root);
       return { content, error: "" };
@@ -35,7 +47,7 @@ export function ExportModal() {
     const root = project()?.rootPath;
     if (!root || !preview().content) return;
     try {
-      const written = await InteropApi.writeExportFile(root, format().path, preview().content);
+      const written = await InteropApi.writeExportFile(root, outputPath(), preview().content);
       notify(tr(`已导出文档至 ${written}`, `Exported documentation to ${written}`), "success");
     } catch (err) {
       notify(tr(`导出文件失败：${err}`, `Failed to export file: ${err}`), "error");
@@ -67,8 +79,12 @@ export function ExportModal() {
       >
         <View class="px-4 py-2.5 border-b border-border bg-sidebar flex-row items-center gap-2">
           <TitleIcon name="export" color={token("primary")} />
-          <Text class="text-sm font-bold text-foreground">{tr("导出项目文档", "Export Project Docs")}</Text>
-          <Text class="flex-1 min-w-0 text-xs text-muted-foreground line-clamp-1">{project()?.name}</Text>
+          <Text class="text-sm font-bold text-foreground">
+            {importExportFolder() ? tr("导出目录", "Export Folder") : tr("导出项目文档", "Export Project Docs")}
+          </Text>
+          <Text class="flex-1 min-w-0 text-xs text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>
+            {importExportFolder() ? importExportFolder() + tr("（含子目录）", " (including subfolders)") : project()?.name}
+          </Text>
           <Button
             testID="export-close-btn"
             disabled={sending()}
@@ -119,7 +135,7 @@ export function ExportModal() {
           </View>
           <View class="flex-row items-center gap-2 px-4 py-3 border-t border-border/70">
             <TitleIcon name="folder" size={15} />
-            <Text class="flex-1 min-w-0 text-xs font-mono text-muted-foreground line-clamp-1">{format().path}</Text>
+            <Text class="flex-1 min-w-0 text-xs font-mono text-muted-foreground line-clamp-1">{outputPath()}</Text>
             <Button
               testID="export-copy-btn"
               onPress={copy}

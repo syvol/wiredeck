@@ -1,93 +1,17 @@
-import type { EndpointDoc, ProjectData, SchemaDoc } from "wiredeck-native";
+import type { EndpointDoc, ProjectData } from "wiredeck-native";
 import { tr } from "../i18n";
-import { buildFolderTree, type FolderNode } from "../state/folders";
+import { indexSchemas, modelId } from "../exports/schemas";
+import { buildFolderTree, endpointsInFolder, type FolderNode } from "../state/folders";
 
 export const caseId = (ep: EndpointDoc, index: number) => `case:${ep.relPath}:${index}`;
-export const modelId = (schema: SchemaDoc) => "model:" + (schema.relPath || schema.name);
-export const schemaRef = (schema: SchemaDoc) =>
-  "#/components/schemas/" + (schema.name || "").replace(/~/g, "~0").replace(/\//g, "~1");
 
-function decodePart(part: string) {
-  try { part = decodeURIComponent(part); } catch { /* keep literal name */ }
-  return part.replace(/~1/g, "/").replace(/~0/g, "~");
-}
-
-// A saved editor document may contain an expanded schema with its original
-// reference marked by Rust. Export that reference, not the copied properties.
-function rewriteRefs(value: unknown, resolve: (ref: string) => string): unknown {
-  if (Array.isArray(value)) return value.map(v => rewriteRefs(v, resolve));
-  if (!value || typeof value !== "object") return value;
-  const node = value as Record<string, unknown>;
-  const origin = node["x-wiredeck-ref"];
-  if (typeof origin === "string" && typeof node.$ref !== "string") {
-    const link: Record<string, unknown> = { $ref: resolve(origin) };
-    for (const key of ["description", "title", "nullable"]) if (key in node) link[key] = node[key];
-    return link;
-  }
-  if (typeof node.$ref === "string") {
-    node.$ref = resolve(node.$ref);
-    delete node["x-wiredeck-ref"];
-  }
-  for (const [key, child] of Object.entries(node)) {
-    if (child && typeof child === "object") node[key] = rewriteRefs(child, resolve);
-  }
-  return node;
-}
-
-// Build the dependency graph once. In particular, selecting a folder must not
-// parse hundreds of JSON schemas again on each toggle or search keystroke.
-export function indexProject(project: ProjectData) {
+export function indexProject(source: ProjectData, folder = "") {
+  const project = folder ? { ...source, endpoints: endpointsInFolder(source.endpoints || [], folder) } : source;
   const endpoints = (project.endpoints || []).filter(e => e.relPath && (e.kind === "http" || e.kind === "aisse"));
-  const schemas = project.schemas || [];
   const byPath = new Map(endpoints.map(e => [e.relPath!, e]));
-  const aliases = new Map<string, SchemaDoc>();
-  const lowerNames = new Map<string, SchemaDoc | null>();
-  for (const s of schemas) {
-    const path = s.relPath || "";
-    for (const key of [path, path.split("/").pop(), s.name, schemaRef(s)]) {
-      if (key) aliases.set(key, s);
-    }
-    const lower = s.name?.toLowerCase();
-    if (lower) lowerNames.set(lower, lowerNames.has(lower) ? null : s);
-  }
-  function resolve(ref: string) {
-    const tail = ref.split("/").pop() || ref;
-    const name = decodePart(tail).replace(/\.schema\.yaml$|\.yaml$/i, "");
-    return aliases.get(ref) || aliases.get(tail) || aliases.get(name) || lowerNames.get(name.toLowerCase());
-  }
-  const dependencies = new Map<string, Set<string>>();
-  const errors = new Map<string, string>();
-  function parse(key: string, raw?: string) {
-    if (!raw?.trim()) return;
-    try {
-      const value = JSON.parse(raw);
-      return rewriteRefs(value, ref => {
-        // Swagger 2 uses #/definitions for project models. Only leave a
-        // pointer local if this particular schema actually defines its target.
-        const local = /^#\/(\$defs|definitions)\/([^/]+)/.exec(ref);
-        if (ref === "#" || (local && Object.hasOwn(value?.[local[1]] ?? {}, decodePart(local[2])))) return ref;
-        const match = resolve(ref);
-        if (!match) {
-          errors.set(key, tr("无法解析模型引用 ", "Unresolved model reference ") + ref);
-          return ref;
-        }
-        if (!dependencies.has(key)) dependencies.set(key, new Set());
-        dependencies.get(key)!.add(modelId(match));
-        return schemaRef(match);
-      });
-    } catch {
-      errors.set(key, tr("模型 JSON 无效", "Invalid schema JSON"));
-    }
-  }
-  const models = new Map(schemas.map(m => [modelId(m), parse(modelId(m), m.schemaJson)]));
-  const definitions = new Map(endpoints.map(ep => {
-    const id = ep.relPath!;
-    const body = parse(id, ep.sourceSchemas?.body || (ep.bodySchemaRef ? JSON.stringify({ $ref: ep.bodySchemaRef }) : ep.bodySchemaJson));
-    const responses = Object.entries(ep.responseSchemas || {}).map(([code, json]) => ({
-      code, schema: parse(id, ep.sourceSchemas?.[code] || json),
-    }));
-    return [id, { body, responses }] as const;
-  }));
+  const graph = indexSchemas(endpoints, project.schemas || []);
+  const required = folder ? graph.referenced(byPath.keys()) : null;
+  const schemas = (project.schemas || []).filter(s => !required || required.has(modelId(s)));
   const folderNames = new Map((project.folders || []).map(f => [f.relPath, f.name]));
   const ancestors = (ep: EndpointDoc) => {
     const parts = (ep.folderPath || "").split("/").filter(Boolean);
@@ -96,32 +20,23 @@ export function indexProject(project: ProjectData) {
       return { path, name: folderNames.get(path) || part };
     });
   };
-  const initial = new Set(schemas.map(modelId));
+  const initial = new Set<string>(folder ? [] : schemas.map(modelId));
   for (const ep of endpoints) {
     initial.add(ep.relPath!);
     ep.cases?.forEach((_, i) => initial.add(caseId(ep, i)));
   }
-  return { project, endpoints, byPath, schemas, models, definitions, dependencies, errors, ancestors, initial };
+  return { project, folder, endpoints, byPath, schemas, ...graph, ancestors, initial };
 }
 
 export type Index = ReturnType<typeof indexProject>;
 
 export function selection(index: Index, keys: Set<string>) {
   const endpoints = index.endpoints.filter(ep => keys.has(ep.relPath!));
-  const required = new Set<string>();
-  const visit = (id: string) => {
-    index.dependencies.get(id)?.forEach(dep => {
-      if (required.has(dep)) return;
-      required.add(dep);
-      visit(dep);
-    });
-  };
-  endpoints.forEach(ep => visit(ep.relPath!));
-  const locked = new Set(required);
-  for (const model of index.schemas) if (keys.has(modelId(model))) visit(modelId(model));
+  const locked = index.referenced(endpoints.map(ep => ep.relPath!));
+  const required = index.referenced(index.schemas.map(modelId).filter(id => keys.has(id)), new Set(locked));
   const schemas = index.schemas.filter(s => required.has(modelId(s)) || keys.has(modelId(s)));
   const cases = endpoints.reduce((n, ep) => n + (ep.cases || []).filter((_, i) => keys.has(caseId(ep, i))).length, 0);
-  return { endpoints, schemas, required, locked, cases, keys, dataset: keys.has("dataset") };
+  return { endpoints, schemas, required, locked, cases, keys, dataset: !index.folder && keys.has("dataset") };
 }
 
 export interface ExportRow {
@@ -152,12 +67,12 @@ export function exportRows(index: Index, query: string, collapsed: Set<string>, 
   const match = (s?: string) => !!s?.toLowerCase().includes(q);
   const visible = index.endpoints.filter(e => !q || [e.name, e.path, e.method, e.folderPath, ...e.tags || [],
     ...index.ancestors(e).map(a => a.name), ...(e.cases || []).map(c => c.name)].some(match));
-  const { root } = buildFolderTree(index.project.folders || [], visible, "", () => false);
+  const { root } = buildFolderTree(index.project.folders || [], visible, index.folder, () => false);
   const rows: ExportRow[] = [];
   const open = (id: string) => !collapsed.has(id);
   function folder(f: FolderNode, depth: number) {
-    const id = f.path ? "folder:" + f.path : "endpoints";
-    rows.push({ id, depth, kind: f.path ? "folder" : "group", name: f.path ? f.name : tr("接口", "Endpoints"),
+    const id = f === root ? "endpoints" : "folder:" + f.path;
+    rows.push({ id, depth, kind: f === root ? "group" : "folder", name: f.path ? f.name : tr("接口", "Endpoints"),
       items: f.endpointPaths, expandable: true });
     if (!open(id)) return;
     for (const child of f.children) folder(child, depth + 1);

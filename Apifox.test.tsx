@@ -2,6 +2,7 @@ import { type App, expect, open, test } from "nsh/test";
 import { createCatalog, importResult } from "./src/apifox/catalog";
 import { buildImport, defaultDestination } from "./src/apifox/payload";
 import { exportRows, indexProject, selection, toggleRow } from "./src/apifox/selection";
+import { folderDocument } from "./src/exports/folder";
 
 async function openExport(app: App) {
   await app.waitFor("workbench-tab-bar", { timeout: 5000 });
@@ -216,6 +217,36 @@ function fixture() {
     ],
   });
 }
+
+test("folder export keeps descendants, inherited prefixes and recursive models, excluding similarly named siblings", () => {
+  const p = fixture().project;
+  const scope = "collections/a/b";
+  p.endpoints!.push(
+    { kind: "aisse", method: "POST", path: "/nested", relPath: "nested", folderPath: scope + "/c" },
+    { kind: "http", path: "/sibling", relPath: "sibling", folderPath: scope + "-old" },
+  );
+  const local = folderDocument(p, scope);
+  expect(local.endpoints?.map(e => e.relPath)).toEqual(["one", "nested"]);
+  expect(local.endpoints?.[1].path).toBe("/admin/nested");
+  expect(local.schemas?.map(s => s.name)).toEqual(["Order", "User"]);
+  expect(local.localSecrets).toBe(undefined);
+  expect(local.runtimeVars).toBe(undefined);
+  expect(folderDocument(p, scope + "/empty").endpoints).toEqual([]);
+  const index = indexProject(p, scope);
+  const rows = exportRows(index, "", new Set(), false);
+  expect(rows[0].items).toEqual(["nested", "one"]);
+  expect(rows.map(r => r.name)).not.toContain("父目录");
+  expect(index.schemas.map(s => s.name)).toEqual(["Order", "User"]);
+  const { data } = buildImport(index, index.initial, defaultDestination(), options);
+  expect(data.httpCollection[0].children[0]).toMatchObject({
+    name: "子目录", children: [{ name: "c", items: [{ path: "/admin/nested" }] }],
+    items: [{ path: "/admin/orders/{id}" }],
+  });
+  expect(data.dataSchemaCollection[0].items.length).toBe(2);
+  const keys = toggleRow(index, index.initial, rows[0], false);
+  expect(selection(index, keys).schemas.length).toBe(0);
+  expect(indexProject(p, scope + "/empty").initial.size).toBe(0);
+});
 
 test("Apifox scopes search selection, nested folders, recursive refs, cases, destination and secrets", () => {
   const index = fixture();

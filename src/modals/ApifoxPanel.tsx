@@ -9,7 +9,7 @@ import { AppSelect, type AppSelectOption } from "../editors/AppSelect";
 import { SmartCodeEditor } from "../editors/SmartCodeEditor";
 import { tr } from "../i18n";
 import { TitleIcon, type TitleIconName } from "../shell/TitleIcon";
-import { exportModalOpen, project, sidebarState } from "../state/store";
+import { exportModalOpen, importExportFolder, project, sidebarState } from "../state/store";
 import { ApifoxTree } from "./ApifoxTree";
 
 function Field(props: {
@@ -74,8 +74,8 @@ const title = (options: AppSelectOption[], id: string) => options.find(o => o.va
 export function ApifoxPanel(props: { sending: Signal<boolean> }) {
   // Snapshot the project and Runner input together, so a background reload cannot
   // replace the content between selection, review and submission.
-  const index = indexProject(project()!);
-  const dataset = sidebarState.runnerDatasetText().trim();
+  const index = indexProject(project()!, importExportFolder());
+  const dataset = index.folder ? "" : sidebarState.runnerDatasetText().trim();
   const keys = signal(index.initial);
   const picked = computed(() => selection(index, keys()));
   const options = signal<ExportOptions>({ generate: true, security: true, rootAuth: false, conflict: "merge" });
@@ -264,8 +264,10 @@ export function ApifoxPanel(props: { sending: Signal<boolean> }) {
                   onSelect={v => void setField("schemas", v)} />
               </View>
               <View class="flex-row gap-2">
-                <Field id="datasets" label={dataset ? tr("测试数据目录", "Test data folder") : tr("测试数据目录（无运行器数据）", "Test data folder (no data)")} value={target().datasets}
-                  disabled={!canSelect() || !picked().dataset} options={destinations().datasets} onSelect={v => void setField("datasets", v)} />
+                <If when={!index.folder}>
+                  <Field id="datasets" label={dataset ? tr("测试数据目录", "Test data folder") : tr("测试数据目录（无运行器数据）", "Test data folder (no data)")} value={target().datasets}
+                    disabled={!canSelect() || !picked().dataset} options={destinations().datasets} onSelect={v => void setField("datasets", v)} />
+                </If>
                 <Field id="conflict" label={tr("冲突处理", "Conflicts")} value={options().conflict}
                   icon="split" options={conflicts()} onSelect={v => options.set({ ...options(), conflict: v as ExportOptions["conflict"] })} />
               </View>

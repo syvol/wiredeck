@@ -68,7 +68,7 @@ import {
   type PaneLayoutState,
   type SplitDirection,
 } from "./paneLayout";
-export { parentFolderPathOf } from "./folders";
+export { endpointsInFolder, parentFolderPathOf } from "./folders";
 export type { EditorPane, LayoutNode, PaneLayoutState, SplitDirection } from "./paneLayout";
 
 export type WorkbenchMode = "blended" | "split" | "debug" | "doc";
@@ -509,6 +509,7 @@ function createWindowSession(id: string, opts?: { isMain?: boolean; detachedTab?
     pendingCloseAfterArchiveTabId: signal<string | null>(null),
     importModalOpen: signal<boolean>(false),
     exportModalOpen: signal<boolean>(false),
+    importExportFolder: signal<string>(""),
     importModalTab: signal<HomeImportFormat | "history">("curl"),
     importTargetFolder: signal<string>("collections"),
     newEndpointModalOpen: signal<boolean>(false),
@@ -748,6 +749,7 @@ export const pendingCloseAfterArchiveTabId = winScopedSignal(
 );
 export const importModalOpen = winScopedSignal((win) => win.importModalOpen);
 export const exportModalOpen = winScopedSignal((win) => win.exportModalOpen);
+export const importExportFolder = winScopedSignal((win) => win.importExportFolder);
 export const importModalTab = winScopedSignal((win) => win.importModalTab);
 export const importTargetFolder = winScopedSignal((win) => win.importTargetFolder);
 export const newEndpointModalOpen = winScopedSignal((win) => win.newEndpointModalOpen);
@@ -1065,6 +1067,7 @@ function selectWorkspace(next: Workspace, win = findWindowForWorkspace(next)) {
     win.settingsModalOpen.set(false);
     win.importModalOpen.set(false);
     win.exportModalOpen.set(false);
+    win.importExportFolder.set("");
     win.importTargetFolder.set("collections");
     win.newEndpointModalOpen.set(false);
     win.newFolderModalOpen.set(false);
@@ -2558,11 +2561,6 @@ export type EndpointBatchAction =
   | { action: "status"; value: EndpointStatus }
   | { action: "move"; value: string }
   | { action: "delete"; value: "" };
-
-export function endpointsInFolder(endpoints: EndpointDoc[], folder: string) {
-  const prefix = folder + "/";
-  return endpoints.filter((ep) => ep.folderPath === folder || ep.folderPath?.startsWith(prefix));
-}
 
 // Tab IDs and transient results are keyed by the on-disk path. Keep them together on a move.
 function moveEndpointTabs(owner: Workspace, paths: Set<string>, folder: string) {
@@ -4168,18 +4166,20 @@ export async function runCollectionAdvancedSuite(opts: {
 
 export function openImportModal(
   targetFolder = "collections",
-  tab: HomeImportFormat | "history" = "curl",
+  tab?: HomeImportFormat | "history",
 ) {
   const clean = targetFolder.trim().replace(/^\/+|\/+$/g, "") || "collections";
   exportModalOpen.set(false);
+  importExportFolder.set(clean === "collections" ? "" : clean);
   importTargetFolder.set(clean);
-  importModalTab.set(tab);
+  importModalTab.set(tab ?? (clean === "mcp" || clean.startsWith("mcp/") ? "mcp" : "curl"));
   importModalOpen.set(true);
 }
 
-export function openExportModal() {
+export function openExportModal(folder = "") {
   if (!project()?.rootPath) return;
   importModalOpen.set(false);
+  importExportFolder.set(folder);
   exportModalOpen.set(true);
 }
 

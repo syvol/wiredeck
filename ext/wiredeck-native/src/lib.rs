@@ -958,6 +958,11 @@ impl InteropApi {
         Ok(interop::export_html_doc(&project))
     }
 
+    /// Render the same scoped snapshot as the folder preview, without reloading the entire project.
+    pub fn export_folder_doc(project: ProjectData, format: String) -> Result<String, JsError> {
+        interop::export_folder_doc(project, &format).map_err(JsError::Error)
+    }
+
     /// Writes exported documentation content to disk (relative to project root or absolute path).
     pub fn write_export_file(
         root_path: String,

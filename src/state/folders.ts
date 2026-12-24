@@ -1,5 +1,10 @@
 import type { EndpointDoc, FolderDoc } from "wiredeck-native";
 
+export function endpointsInFolder(endpoints: EndpointDoc[], folder: string) {
+  const prefix = folder + "/";
+  return endpoints.filter((ep) => ep.folderPath === folder || ep.folderPath?.startsWith(prefix));
+}
+
 export function parentFolderPathOf(folderPath: string): string {
   const clean = folderPath.replace(/^\/+|\/+$/g, "");
   const idx = clean.lastIndexOf("/");

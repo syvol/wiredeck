@@ -4,7 +4,8 @@ import type { AuthConfig, EndpointDoc, KvParam, SavedCase } from "wiredeck-nativ
 import { tr } from "../i18n";
 import { bodyType } from "../protocols/bodyTypes";
 import { formRows } from "../protocols/formRows";
-import { caseId, modelId, schemaRef, selection, type Index } from "./selection";
+import { modelId, schemaRef } from "../exports/schemas";
+import { caseId, selection, type Index } from "./selection";
 
 export interface Destination {
   branch: string;
@@ -140,7 +141,8 @@ export function buildImport(index: Index, keys: Set<string>, target: Destination
     const parents = ancestors.map(a => byFolder.get(a.path));
     let group: Folder = root;
     for (const a of ancestors) {
-      if (a.path === "collections") continue;
+      // Keep parent settings for inheritance without recreating directories above the selection.
+      if (a.path === "collections" || index.folder.startsWith(a.path + "/")) continue;
       let child = group.children.find(f => f.name === a.name);
       if (!child) { child = folder(a.name); group.children.push(child); }
       group = child;

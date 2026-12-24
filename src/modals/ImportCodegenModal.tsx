@@ -25,6 +25,7 @@ import {
   deleteImportHistoryRecord,
   importCurlCommand,
   importHistory,
+  importExportFolder,
   importModalOpen,
   importModalTab,
   importTargetFolder,
@@ -590,7 +591,10 @@ export function ImportModal() {
       entry.format === "openapi" || entry.format === "postman" || entry.format === "mcp"
         ? entry.format
         : "curl";
-    const folder = entry.targetFolder || (fmt === "mcp" ? "mcp" : "collections");
+    // A folder opened from the sidebar takes precedence over the original import destination.
+    const target = importExportFolder();
+    const folder = target && (target.startsWith("collections/") || fmt === "mcp")
+      ? target : entry.targetFolder || (fmt === "mcp" ? "mcp" : "collections");
     importError.set("");
     importTargetFolder.set(folder);
     importModalTab.set(fmt);
