@@ -1134,6 +1134,8 @@ test("shared models open once per tab, preserve edits and guard unsaved changes"
   await app.press("close-active-tab-btn");
   await app.press("discard-schema-btn");
   expect(app.texts()).not.toContain("ApiErrorDraft");
+  // Collapsing a split can put the request next to the discarded model.
+  await app.press("id:workbench-tab-schema:schemas/CreateOrderReq.schema.yaml");
   await app.press("close-active-tab-btn");
   expect(app.shows("send-http-btn")).toBe(true);
 
