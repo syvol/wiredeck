@@ -2093,3 +2093,105 @@ test("opens folder detail page on folder click and only expands or collapses on 
   await app.press(folderToggle);
   await app.waitUntil(() => app.shows(childEndpoint), { timeout: 3000 });
 });
+
+test("duplicates, splits right and down, and moves workbench tabs to a new window and back", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await waitForDemoProject(app);
+
+  const origTabId = "tab:collections/order/create_order.http.yaml";
+  const origSelector = `id:workbench-tab-${origTabId}`;
+  await app.waitFor(origSelector, { timeout: 4000 });
+
+  // 1. Right-click workbench tab shows Beacon-style menu
+  await app.rightClick(origSelector);
+  const menuLabels = (app.menu() ?? []).map((item) => item.label);
+  expect(menuLabels).toContain("复制标签页");
+  expect(menuLabels).toContain("向右拆分 — 并排显示");
+  expect(menuLabels).toContain("向下拆分 — 上下显示");
+  expect(menuLabels).toContain("移至新窗口");
+  expect(menuLabels).toContain("关闭标签页");
+  expect(menuLabels).not.toContain("移至主窗口");
+
+  // 2. Duplicate tab creates an independent copy right next to it
+  await app.chooseMenuItem("复制标签页");
+  const dup1Selector = `id:workbench-tab-${origTabId}#dup_1`;
+  await app.waitFor(dup1Selector, { timeout: 3000 });
+  await app.type("http-path-input", "/dup-only");
+  await app.press(origSelector);
+  expect(app.value("http-path-input") ?? "").not.toContain("/dup-only");
+  await app.press(dup1Selector);
+  await app.press("reset-draft-btn");
+  await app.press("close-active-tab-btn");
+  await app.waitUntil(() => !app.shows(dup1Selector), { timeout: 3000 });
+
+  // 3. Split right — side by side
+  await app.rightClick(origSelector);
+  await app.chooseMenuItem("向右拆分 — 并排显示");
+  const dup2Selector = `id:workbench-tab-${origTabId}#dup_2`;
+  await app.waitFor("workbench-pane-1", { timeout: 3000 });
+  expect(app.shows(dup2Selector)).toBe(true);
+  expect(app.layout("workbench-pane-1")!.x).toBeGreaterThan(app.layout("workbench-pane-0")!.x);
+  expect(app.count("workbench-environment")).toBe(1);
+
+  // 4. Nested split down — stacked, then close to collapse
+  await app.rightClick(dup2Selector);
+  await app.chooseMenuItem("向下拆分 — 上下显示");
+  await app.waitFor("workbench-pane-3", { timeout: 3000 });
+  expect(app.layout("workbench-pane-3")!.y).toBeGreaterThan(app.layout("workbench-pane-1")!.y);
+  await app.press("close-active-tab-btn");
+  await app.waitUntil(() => !app.shows("workbench-pane-3"), { timeout: 3000 });
+
+  // 5. Move tab to new window, then move back to main window
+  await app.rightClick(dup2Selector);
+  await app.chooseMenuItem("移至新窗口");
+  await app.waitUntil(() => app.windowIds().length === 2, { timeout: 4000 });
+  const secWinId = app.windowIds().find((id) => id !== "main")!;
+  expect(app.window(secWinId).state()?.visible).toBe(true);
+  expect(app.window("main").state()?.visible).toBe(true);
+  await app.waitFor(dup2Selector, { timeout: 3000 });
+
+  await app.rightClick(dup2Selector);
+  const secMenuLabels = (app.menu() ?? []).map((item) => item.label);
+  expect(secMenuLabels).toContain("移至主窗口");
+  await app.chooseMenuItem("移至主窗口");
+  await app.waitUntil(() => app.windowIds().length === 1, { timeout: 4000 });
+  expect(app.windowIds()).toEqual(["main"]);
+  expect(app.shows(dup2Selector)).toBe(true);
+  expect(app.quit()).toBe(false);
+});
+
+test("opens and moves projects into independent desktop windows", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await waitForDemoProject(app);
+
+  // Locate demo-project root path
+  await app.press("project-switcher");
+  const demoRoot = app.texts().find((line) => line.endsWith("demo-project"));
+  expect(Boolean(demoRoot)).toBe(true);
+  await app.keyboard.press("Escape");
+
+  // 1. Right-clicking a project tab offers Open in new window & Move to new window
+  await app.rightClick("project-tab-0");
+  const projMenuLabels = (app.menu() ?? []).map((item) => item.label);
+  expect(projMenuLabels).toContain("在新窗口打开");
+  expect(projMenuLabels).toContain("移至新窗口");
+  await app.closeMenu();
+
+  // 2. Open another project folder directly into a new window from Project Hub
+  await app.press("project-hub-btn");
+  await app.waitFor("project-hub-dialog", { timeout: 3000 });
+  await app.type("open-project-path-input", `${demoRoot}/collections`);
+  await app.press("open-project-new-window-btn");
+  await app.waitUntil(() => app.windowIds().length === 2, { timeout: 5000 });
+
+  const win2Id = app.windowIds().find((id) => id !== "main")!;
+  expect(app.window(win2Id).state()?.visible).toBe(true);
+  expect(app.window("main").state()?.visible).toBe(true);
+
+  // 3. Closing the secondary project window keeps main window alive without quitting
+  await app.window(win2Id).pressClose();
+  await app.waitUntil(() => app.windowIds().length === 1, { timeout: 4000 });
+  expect(app.windowIds()).toEqual(["main"]);
+  expect(app.window("main").state()?.visible).toBe(true);
+  expect(app.quit()).toBe(false);
+});

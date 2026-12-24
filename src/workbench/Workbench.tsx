@@ -15,6 +15,7 @@ import {
   ToggleGroup,
   Tooltip,
 } from "nsh/base";
+import { Menu } from "nsh/desktop";
 import { AppSelect } from "../editors/AppSelect";
 import { tr } from "../i18n";
 import { AiSsePanel } from "../protocols/AiSsePanel";
@@ -27,28 +28,41 @@ import { ProtocolBadge, protocolBadgeStyle } from "../shell/Sidebar";
 import { createTabStrip } from "../shell/tabStrip";
 import { TitleIcon, type TitleIconName } from "../shell/TitleIcon";
 import {
-  activateTab,
-  activeWorkbenchTab,
-  activeTabId,
+  splitAt,
+  topRightPaneId,
+  type EditorPane,
+  type LayoutNode,
+  type SplitDirection,
+} from "../state/paneLayout";
+import {
+  activateTabInPane,
   closeTab,
   createScratchpadTab,
+  currentWindowSession,
+  duplicateTab,
+  focusPane,
   handleProgressiveClose,
   isFolderSettingsTab,
   isProjectSettingsTab,
   isRequest,
   isSchemaTab,
+  moveTabInPane,
+  moveTabToMainWindow,
+  moveTabToNewWindow,
   openSpecSyncPreview,
   workbenchTabs,
   workspaceKey,
+  workspacePaneLayout,
   type WorkbenchTab,
   type OpenTab,
   project,
   resetTabDraft,
+  runInWindow,
   saveCurrentCase,
   scratchpadModalOpen,
   selectTabCase,
   setTabMode,
-  splitRightTab,
+  splitTab,
   type WorkbenchMode,
 } from "../state/store";
 import { FolderSettingsEditor } from "./FolderSettingsEditor";
@@ -452,26 +466,138 @@ function WorkspaceEditor(props: { tab: () => WorkbenchTab }) {
   );
 }
 
-export function MainWorkbench() {
-  const strip = createTabStrip(activeTabId);
+interface TabDragPayload {
+  kind: "wiredeck-tab";
+  windowId: string;
+  tabId: string;
+}
+
+function asTabDragPayload(value: unknown, windowId: string): TabDragPayload | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (v.kind !== "wiredeck-tab" || v.windowId !== windowId || typeof v.tabId !== "string") {
+    return null;
+  }
+  return { kind: "wiredeck-tab", windowId: v.windowId, tabId: v.tabId };
+}
+
+function dropLabelForSplit(split: SplitDirection | null): string {
+  if (split === "left") return tr("移至左侧分屏", "Move to left split");
+  if (split === "right") return tr("移至右侧分屏", "Move to right split");
+  if (split === "up") return tr("移至上方分屏", "Move to upper split");
+  if (split === "down") return tr("移至下方分屏", "Move to lower split");
+  return tr("合并到此标签组", "Merge into tab group");
+}
+
+function EmptyWorkbenchState() {
   return (
-    <View class="flex-1 flex-col bg-background overflow-hidden">
+    <View class="flex-1 items-center justify-center gap-3 p-6">
+      <View class="items-center gap-3">
+        <Text class="text-lg font-bold text-foreground">
+          {tr("当前没有打开的标签页", "No open tabs")}
+        </Text>
+        <Text class="text-xs text-muted-foreground">
+          {tr(
+            `从左侧选择接口或模型，按 ⌘N 新建速调，或按 ⌘W 关闭当前项目「${project()?.name}」`,
+            `Select an endpoint or model from the sidebar, press ⌘N for Scratchpad, or press ⌘W to close "${project()?.name}"`,
+          )}
+        </Text>
+        <View class="flex-row items-center gap-2">
+          <Button
+            onPress={() => scratchpadModalOpen.set(true)}
+            class="px-3.5 py-1.5 rounded bg-primary items-center justify-center"
+          >
+            <Text class="text-xs font-semibold text-primary-foreground">
+              {tr("⚡ 新建多协议速调 ⌘N", "⚡ New Scratchpad ⌘N")}
+            </Text>
+          </Button>
+          <Button
+            testID="empty-close-project-btn"
+            onPress={() => handleProgressiveClose()}
+            class="px-3 py-1.5 rounded bg-secondary hover:bg-destructive/15 border border-border"
+          >
+            <Text class="text-xs text-secondary-foreground">
+              {tr("关闭当前项目 ⌘W", "Close Project ⌘W")}
+            </Text>
+          </Button>
+        </View>
+        <View class="flex-row gap-2 pt-1">
+          {(["http", "ws", "aisse", "mcp", "grpc"] as const).map((k) => (
+            <Button
+              onPress={() => createScratchpadTab(k)}
+              class="px-3 py-1.5 rounded bg-card border border-border hover:border-primary"
+            >
+              <Text class="text-xs font-mono text-foreground">+ {k.toUpperCase()}</Text>
+            </Button>
+          ))}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function EditorPaneView(props: {
+  pane: () => EditorPane;
+  envPaneId: () => number;
+}) {
+  const win = currentWindowSession();
+  const dropTarget = signal<{ active: boolean; split: SplitDirection | null }>({
+    active: false,
+    split: null,
+  });
+  const paneId = () => props.pane().id;
+  const isFocused = () => workspacePaneLayout().focusedPaneId === paneId();
+  const strip = createTabStrip(() => props.pane().activeTabId);
+
+  const paneTabs = computed<WorkbenchTab[]>(() => {
+    const byId = new Map(workbenchTabs().map((t) => [t.id, t]));
+    const list: WorkbenchTab[] = [];
+    for (const id of props.pane().tabIds) {
+      const tab = byId.get(id);
+      if (tab) list.push(tab);
+    }
+    return list;
+  });
+
+  const activePaneTab = computed<WorkbenchTab | null>(() => {
+    const list = paneTabs();
+    const aid = props.pane().activeTabId;
+    return list.find((t) => t.id === aid) ?? list[0] ?? null;
+  });
+
+  const showEnvSwitcher = () => props.envPaneId() === paneId() && Boolean(project());
+
+  return (
+    <View
+      testID={`workbench-pane-${paneId()}`}
+      onFocusIn={() => focusPane(paneId())}
+      onMouseUp={() => focusPane(paneId())}
+      class="flex-1 flex-col bg-background min-h-0 min-w-0 overflow-hidden"
+    >
       {/* Multi-Tab Bar */}
       <View
-        testID="workbench-tab-bar"
+        testID={isFocused() ? "workbench-tab-bar" : `workbench-tab-bar-${paneId()}`}
+        canDrop={(v) => Boolean(asTabDragPayload(v, win.id))}
+        onDrop={(e) => {
+          const drag = asTabDragPayload(e.value, win.id);
+          if (drag) {
+            runInWindow(win, () => moveTabInPane(drag.tabId, paneId(), { beforeTabId: null }));
+          }
+        }}
         class="flex-row items-center bg-sidebar border-b border-border/70 pl-2.5 pr-3 gap-2 shrink-0 h-[42px]"
       >
         <Scroll
-          testID="workbench-tabs"
+          testID={isFocused() ? "workbench-tabs" : `workbench-tabs-${paneId()}`}
           horizontal={true}
           scrollbar={false}
           onLayout={(e) => strip.width.set(e.bounds.size.width)}
           class="flex-1 min-w-0 h-9"
         >
           <View class="flex-row items-center gap-1 h-9">
-            <Each of={workbenchTabs()} key={(t) => t.id}>
+            <Each of={paneTabs()} key={(t) => t.id}>
               {(tab) => {
                 const tabRef = strip.track(tab().id);
+                const isActiveInPane = () => props.pane().activeTabId === tab().id;
                 const badge = () => {
                   const item = tab();
                   if (isSchemaTab(item)) return { label: tr("模型", "MODEL"), color: "#8b5cf6" };
@@ -493,24 +619,79 @@ export function MainWorkbench() {
                 return (
                   <View
                     ref={tabRef}
-                    testID={activeTabId() === tab().id ? "active-workbench-tab" : undefined}
+                    testID={isFocused() && isActiveInPane() ? "active-workbench-tab" : undefined}
+                    dragValue={{ kind: "wiredeck-tab", windowId: win.id, tabId: tab().id }}
+                    canDrop={(v) => {
+                      const d = asTabDragPayload(v, win.id);
+                      return Boolean(d && d.tabId !== tab().id);
+                    }}
+                    onDrop={(e) => {
+                      const d = asTabDragPayload(e.value, win.id);
+                      if (d && d.tabId !== tab().id) {
+                        runInWindow(win, () =>
+                          moveTabInPane(d.tabId, paneId(), { beforeTabId: tab().id }),
+                        );
+                      }
+                    }}
+                    onContextMenu={(ev) => {
+                      const id = tab().id;
+                      void Menu.popup(
+                        [
+                          {
+                            label: tr("复制标签页", "Duplicate tab"),
+                            onSelect: () => runInWindow(win, () => { duplicateTab(id); }),
+                          },
+                          { type: "separator" },
+                          {
+                            label: tr("向右拆分 — 并排显示", "Split right — side by side"),
+                            onSelect: () => runInWindow(win, () => { splitTab(id, "right"); }),
+                          },
+                          {
+                            label: tr("向下拆分 — 上下显示", "Split down — stacked"),
+                            onSelect: () => runInWindow(win, () => { splitTab(id, "down"); }),
+                          },
+                          { type: "separator" },
+                          {
+                            label: tr("移至新窗口", "Move to new window"),
+                            onSelect: () => runInWindow(win, () => { moveTabToNewWindow(id, win); }),
+                          },
+                          ...(!win.isMain
+                            ? [
+                                {
+                                  label: tr("移至主窗口", "Move to main window"),
+                                  onSelect: () =>
+                                    runInWindow(win, () => { moveTabToMainWindow(id, win); }),
+                                },
+                              ]
+                            : []),
+                          { type: "separator" },
+                          {
+                            label: tr("关闭标签页", "Close tab"),
+                            onSelect: () => runInWindow(win, () => { closeTab(id); }),
+                          },
+                        ],
+                        ev.pagePosition,
+                      );
+                    }}
                     class={
-                      activeTabId() === tab().id
-                        ? "h-[30px] pl-1.5 pr-1 flex-row items-center gap-1 rounded-md bg-card border border-border/80"
+                      isActiveInPane()
+                        ? isFocused()
+                          ? "h-[30px] pl-1.5 pr-1 flex-row items-center gap-1 rounded-md bg-card border border-border/80"
+                          : "h-[30px] pl-1.5 pr-1 flex-row items-center gap-1 rounded-md bg-card/70 border border-border/60"
                         : "h-[30px] pl-1.5 pr-1 flex-row items-center gap-1 rounded-md hover:bg-accent border border-transparent"
                     }
                   >
                     <Button
                       testID={`workbench-tab-${tab().id}`}
                       accessibilityLabel={title() || "Untitled"}
-                      onPress={() => activateTab(tab().id)}
+                      onPress={() => activateTabInPane(paneId(), tab().id)}
                       class="h-7 flex-row items-center gap-1.5"
                     >
                       <ProtocolBadge color={badge().color} label={badge().label} />
                       <Text
                         style={{ maxWidth: Math.min(240, Math.max(80, strip.width() - 124)) }}
                         class={
-                          activeTabId() === tab().id
+                          isActiveInPane()
                             ? "text-xs font-medium text-foreground line-clamp-1"
                             : "text-xs font-medium text-muted-foreground line-clamp-1"
                         }
@@ -527,7 +708,11 @@ export function MainWorkbench() {
                       </If>
                     </Button>
                     <Button
-                      testID={activeTabId() === tab().id ? "close-active-tab-btn" : `close-tab-${tab().id}`}
+                      testID={
+                        isFocused() && isActiveInPane()
+                          ? "close-active-tab-btn"
+                          : `close-tab-${tab().id}`
+                      }
                       accessibilityLabel={tr(`关闭标签「${title()}」`, `Close tab "${title()}"`)}
                       onPress={() => closeTab(tab().id)}
                       class="size-5 rounded hover:bg-muted focus-visible:bg-muted items-center justify-center"
@@ -540,79 +725,123 @@ export function MainWorkbench() {
             </Each>
           </View>
         </Scroll>
-        <If when={project()}><EnvironmentSwitcher /></If>
+        <If when={showEnvSwitcher()}><EnvironmentSwitcher /></If>
       </View>
 
-      {/* Active Tab (or Side-by-Side Split Tabs) */}
-      <If
-        when={activeWorkbenchTab()}
-        else={
-          <View class="flex-1 items-center justify-center gap-3 p-6">
-            <View class="items-center gap-3">
-              <Text class="text-lg font-bold text-foreground">
-                {tr("当前没有打开的标签页", "No open tabs")}
+      {/* Active Tab Content + Drag-to-Split Overlay */}
+      <View
+        class="flex-1 min-h-0 min-w-0 overflow-hidden"
+        canDrop={(v) => Boolean(asTabDragPayload(v, win.id))}
+        onDragOver={(e) => {
+          if (!asTabDragPayload(e.value, win.id)) return;
+          const split =
+            e.width > 0 && e.height > 0 ? splitAt(e.x / e.width, e.y / e.height) : null;
+          const cur = dropTarget();
+          if (!cur.active || cur.split !== split) {
+            dropTarget.set({ active: true, split });
+          }
+        }}
+        onDragLeave={() => dropTarget.set({ active: false, split: null })}
+        onDrop={(e) => {
+          const drag = asTabDragPayload(e.value, win.id);
+          const split = dropTarget().split;
+          dropTarget.set({ active: false, split: null });
+          if (drag) {
+            runInWindow(win, () => moveTabInPane(drag.tabId, paneId(), { split }));
+          }
+        }}
+      >
+        <If when={activePaneTab()} else={<EmptyWorkbenchState />}>
+          {(tab) => <WorkbenchPane tab={tab} />}
+        </If>
+
+        <If when={dropTarget().active}>
+          <View
+            style={{ pointerEvents: "none" }}
+            class={
+              dropTarget().split === "left"
+                ? "absolute top-0 bottom-0 left-0 right-1/2 bg-primary/15 border-2 border-primary items-center justify-center"
+                : dropTarget().split === "right"
+                  ? "absolute top-0 bottom-0 left-1/2 right-0 bg-primary/15 border-2 border-primary items-center justify-center"
+                  : dropTarget().split === "up"
+                    ? "absolute top-0 bottom-1/2 left-0 right-0 bg-primary/15 border-2 border-primary items-center justify-center"
+                    : dropTarget().split === "down"
+                      ? "absolute top-1/2 bottom-0 left-0 right-0 bg-primary/15 border-2 border-primary items-center justify-center"
+                      : "absolute inset-0 bg-primary/15 border-2 border-primary items-center justify-center"
+            }
+          >
+            <View class="px-3 py-1.5 rounded-md bg-popover border border-border shadow-md">
+              <Text class="text-xs font-medium text-popover-foreground">
+                {dropLabelForSplit(dropTarget().split)}
               </Text>
-              <Text class="text-xs text-muted-foreground">
-                {tr(
-                  `从左侧选择接口或模型，按 ⌘N 新建速调，或按 ⌘W 关闭当前项目「${project()?.name}」`,
-                  `Select an endpoint or model from the sidebar, press ⌘N for Scratchpad, or press ⌘W to close "${project()?.name}"`,
-                )}
-              </Text>
-              <View class="flex-row items-center gap-2">
-                <Button
-                  onPress={() => scratchpadModalOpen.set(true)}
-                  class="px-3.5 py-1.5 rounded bg-primary items-center justify-center"
-                >
-                  <Text class="text-xs font-semibold text-primary-foreground">
-                    {tr("⚡ 新建多协议速调 ⌘N", "⚡ New Scratchpad ⌘N")}
-                  </Text>
-                </Button>
-                <Button
-                  testID="empty-close-project-btn"
-                  onPress={() => handleProgressiveClose()}
-                  class="px-3 py-1.5 rounded bg-secondary hover:bg-destructive/15 border border-border"
-                >
-                  <Text class="text-xs text-secondary-foreground">
-                    {tr("关闭当前项目 ⌘W", "Close Project ⌘W")}
-                  </Text>
-                </Button>
-              </View>
-              <View class="flex-row gap-2 pt-1">
-                {(["http", "ws", "aisse", "mcp", "grpc"] as const).map((k) => (
-                  <Button
-                    onPress={() => createScratchpadTab(k)}
-                    class="px-3 py-1.5 rounded bg-card border border-border hover:border-primary"
-                  >
-                    <Text class="text-xs font-mono text-foreground">+ {k.toUpperCase()}</Text>
-                  </Button>
-                ))}
-              </View>
             </View>
           </View>
-        }
-      >
-        {(mainTab) => (
-          <If
-            when={splitRightTab()}
-            else={<WorkbenchPane tab={mainTab} />}
-          >
-            {(rightTab) => (
+        </If>
+      </View>
+    </View>
+  );
+}
+
+function RenderLayoutNode(props: { node: () => LayoutNode; envPaneId: () => number }) {
+  const paneNode = () => {
+    const n = props.node();
+    return n.kind === "pane" ? n.pane : null;
+  };
+  const splitNode = () => {
+    const n = props.node();
+    return n.kind === "split" ? n : null;
+  };
+  return (
+    <View class="flex-1 min-h-0 min-w-0 overflow-hidden">
+      <If when={paneNode()}>
+        {(pane) => (
+          <Each of={[pane().id]} key={(id) => id}>
+            {() => <EditorPaneView pane={pane} envPaneId={props.envPaneId} />}
+          </Each>
+        )}
+      </If>
+      <If when={splitNode()}>
+        {(split) => (
+          <Each of={[split().id]} key={(id) => id}>
+            {() => (
               <ResizablePanelGroup
-                axis="horizontal"
-                class="flex-1 min-h-0"
+                testID={`workbench-split-${split().id}`}
+                axis={split().axis}
+                class="flex-1 min-h-0 min-w-0"
                 handleClass="bg-transparent hover:bg-primary/40"
               >
-                <ResizablePanel size={500} minSize={320} class="flex-col min-w-0 min-h-0 overflow-hidden">
-                  <WorkbenchPane tab={mainTab} />
+                <ResizablePanel
+                  size={500}
+                  minSize={split().axis === "horizontal" ? 280 : 180}
+                  class="flex-col min-w-0 min-h-0 overflow-hidden"
+                >
+                  <RenderLayoutNode node={() => split().first} envPaneId={props.envPaneId} />
                 </ResizablePanel>
-                <ResizablePanel minSize={320} class="flex-col min-w-0 min-h-0 overflow-hidden border-l border-border">
-                  <WorkbenchPane tab={rightTab} />
+                <ResizablePanel
+                  minSize={split().axis === "horizontal" ? 280 : 180}
+                  class={
+                    split().axis === "horizontal"
+                      ? "flex-col min-w-0 min-h-0 overflow-hidden border-l border-border"
+                      : "flex-col min-w-0 min-h-0 overflow-hidden border-t border-border"
+                  }
+                >
+                  <RenderLayoutNode node={() => split().second} envPaneId={props.envPaneId} />
                 </ResizablePanel>
               </ResizablePanelGroup>
             )}
-          </If>
+          </Each>
         )}
       </If>
+    </View>
+  );
+}
+
+export function MainWorkbench() {
+  const layout = computed(() => workspacePaneLayout());
+  const envPaneId = computed(() => topRightPaneId(layout().root));
+  return (
+    <View class="flex-1 flex-col bg-background overflow-hidden">
+      <RenderLayoutNode node={() => layout().root} envPaneId={envPaneId} />
     </View>
   );
 }

@@ -7,21 +7,25 @@ import { tr } from "../i18n";
 import { resolveShortcut } from "../state/shortcuts";
 import {
   activeTab,
+  activeWorkbenchTab,
   checkExternalProjectChanges,
   commandOpen,
   createScratchpadTab,
+  duplicateTab,
   envModalOpen,
   globalSettings,
   handleProgressiveClose,
   hasScratchpads,
   isHome,
   importCurlCommand,
+  moveTabToNewWindow,
   openEndpointTab,
   openExportModal,
   openFolderSettingsTab,
   openGlobalSettings,
   openImportModal,
   openNewFolderModal,
+  openNewWindow,
   openProjectHub,
   openProjectSettingsTab,
   openProjects,
@@ -31,6 +35,7 @@ import {
   setTabMode,
   showHome,
   showScratchpads,
+  splitTab,
   switchEnvironment,
   switchProject,
   unopenedRecentProjects,
@@ -93,7 +98,14 @@ export function CommandPalette() {
       { id: "mode:debug", label: tr("视图模式: ⚡ 纯调试模式 (Zen Debug)", "View Mode: ⚡ Zen Debug"), keywords: ["mode", "debug", "调试"], group: tr("工作台视图", "Workbench Views"), shortcut: "mod+3" },
       { id: "mode:doc", label: tr("视图模式: 📖 纯文档模式 (Doc Studio)", "View Mode: 📖 Doc Studio"), keywords: ["mode", "doc", "文档"], group: tr("工作台视图", "Workbench Views"), shortcut: "mod+4" },
     );
+    if (activeWorkbenchTab()) items.push(
+      { id: "action:duplicate-tab", label: tr("复制当前标签页", "Duplicate tab"), keywords: ["duplicate", "tab", "copy", "复制", "标签页"], group: tr("工作台视图", "Workbench Views") },
+      { id: "action:split-right", label: tr("向右拆分 — 并排显示", "Split right — side by side"), keywords: ["split", "right", "side", "向右", "分屏"], group: tr("工作台视图", "Workbench Views") },
+      { id: "action:split-down", label: tr("向下拆分 — 上下显示", "Split down — stacked"), keywords: ["split", "down", "stacked", "向下", "分屏"], group: tr("工作台视图", "Workbench Views") },
+      { id: "action:move-tab-window", label: tr("将当前标签页移至新窗口", "Move tab to new window"), keywords: ["window", "detach", "move", "新窗口", "移至"], group: tr("工作台视图", "Workbench Views") },
+    );
     items.push(
+      { id: "action:new-window", label: tr("新建独立窗口", "New Window"), keywords: ["window", "new", "新窗口"], group: tr("快捷操作", "Quick Actions") },
       { id: "action:new-scratchpad", label: tr("新建多协议速调请求 (选择协议)...", "New Multi-Protocol Scratchpad (Pick Protocol)..."), keywords: ["new", "scratchpad", "速调"], group: tr("快捷操作", "Quick Actions"), shortcut: "mod+n" },
       { id: "action:new-http", label: tr("新建 Scratchpad HTTP 速调", "New HTTP Scratchpad"), keywords: ["http", "scratchpad", "速调"], group: tr("快捷操作", "Quick Actions") },
       { id: "action:new-ws", label: tr("新建 Scratchpad WebSocket 速调", "New WebSocket Scratchpad"), keywords: ["ws", "websocket", "scratchpad"], group: tr("快捷操作", "Quick Actions") },
@@ -172,6 +184,30 @@ export function CommandPalette() {
     }
     if (id === "action:new-folder") {
       openNewFolderModal("collections");
+      return;
+    }
+    if (id === "action:duplicate-tab") {
+      const cur = activeWorkbenchTab();
+      if (cur) duplicateTab(cur.id);
+      return;
+    }
+    if (id === "action:split-right") {
+      const cur = activeWorkbenchTab();
+      if (cur) splitTab(cur.id, "right");
+      return;
+    }
+    if (id === "action:split-down") {
+      const cur = activeWorkbenchTab();
+      if (cur) splitTab(cur.id, "down");
+      return;
+    }
+    if (id === "action:move-tab-window") {
+      const cur = activeWorkbenchTab();
+      if (cur) moveTabToNewWindow(cur.id);
+      return;
+    }
+    if (id === "action:new-window") {
+      openNewWindow("home");
       return;
     }
     if (id === "action:new-scratchpad") scratchpadModalOpen.set(true);

@@ -3,7 +3,20 @@
 //! 4-Mode Spec×Debug state, 3-layer SQLite Working Drafts, Unary results,
 //! 16ms-coalesced StreamSessions, AI SSE × MCP tool bridge, and Modals.
 
-import { batch, colorScheme, computed, linkedSignal, setColorScheme, setFontScale, signal, type Signal } from "nsh";
+import {
+  batch,
+  colorScheme,
+  computed,
+  context,
+  linkedSignal,
+  setColorScheme,
+  setFontScale,
+  signal,
+  untracked,
+  type Accessor,
+  type Signal,
+} from "nsh";
+import { focusedWindow, isAvailable } from "nsh/desktop";
 import { setLocale } from "nsh/i18n";
 import {
   EngineApi,
@@ -40,7 +53,23 @@ import { runUserScript } from "../pipeline/scriptRunner";
 import { setAppLanguage, tr } from "../i18n";
 import { DEFAULT_SHORTCUTS } from "./shortcuts";
 import { hasSelectedAncestor, parentFolderPathOf } from "./folders";
+import {
+  collapseAllSplitsToSinglePane,
+  createInitialLayout,
+  findPane,
+  insertTabIntoPane,
+  listPanes,
+  moveTabInLayout,
+  ownerPaneIdOfTab,
+  replaceTabIdsInLayout,
+  splitPaneWithNewTab,
+  syncLayoutWithTabIds,
+  type LayoutNode,
+  type PaneLayoutState,
+  type SplitDirection,
+} from "./paneLayout";
 export { parentFolderPathOf } from "./folders";
+export type { EditorPane, LayoutNode, PaneLayoutState, SplitDirection } from "./paneLayout";
 
 export type WorkbenchMode = "blended" | "split" | "debug" | "doc";
 export type SidebarSection = "collections" | "schemas" | "runner" | "history";
@@ -94,7 +123,7 @@ export type FolderSettingsSubTab = "overview" | "endpoints" | "auth" | "params" 
 
 export interface ProjectSettingsTab {
   kind: "project";
-  id: "project:settings";
+  id: string;
   settings: ProjectSettingsDoc;
   subTab: ProjectSettingsSubTab;
   showYaml: boolean;
@@ -173,20 +202,74 @@ export interface ToastNotice {
 }
 
 // ---------------------------------------------------------------------------
-// Global Reactive Signals
+// Global Reactive Signals & Multi-Window Sessions
 // ---------------------------------------------------------------------------
+
+interface SharedProjectRecord {
+  project: Signal<ProjectData | null>;
+  activeEnvId: Signal<string>;
+  historyEntries: Signal<HistoryEntry[]>;
+  importHistoryEntries: Signal<ImportHistoryEntry[]>;
+  fingerprint: string;
+  environmentVersion: number;
+}
+
+const sharedProjects = new Map<string, SharedProjectRecord>();
+
+function getOrCreateSharedProject(rootPath: string): SharedProjectRecord {
+  let rec = sharedProjects.get(rootPath);
+  if (!rec) {
+    rec = {
+      project: signal<ProjectData | null>(null),
+      activeEnvId: signal<string>("staging"),
+      historyEntries: signal<HistoryEntry[]>([]),
+      importHistoryEntries: signal<ImportHistoryEntry[]>([]),
+      fingerprint: "",
+      environmentVersion: 0,
+    };
+    sharedProjects.set(rootPath, rec);
+  }
+  return rec;
+}
+
+function pruneSharedProjectIfUnused(rootPath: string) {
+  if (!rootPath || rootPath === "home" || rootPath === "scratchpads") return;
+  for (const win of windowSessionMap.values()) {
+    if (win.closed) continue;
+    if (win.workspaces().some((w) => !w.closed && w.key === rootPath)) return;
+  }
+  sharedProjects.delete(rootPath);
+}
 
 // A workspace owns its live requests as well as its UI state. Async operations
 // capture this object before awaiting so they can finish in a background project.
-function createWorkspace(key: string) {
+function createWorkspace(key: string, windowId: string) {
+  const shared =
+    key !== "home" && key !== "scratchpads" ? getOrCreateSharedProject(key) : null;
+  let localFingerprint = "";
+  let localEnvVersion = 0;
+
   return {
     key,
+    windowId,
     sessions: new Map<string, StreamSession>(),
-    fingerprint: "",
-    environmentVersion: 0,
+    get fingerprint() {
+      return shared ? shared.fingerprint : localFingerprint;
+    },
+    set fingerprint(v: string) {
+      if (shared) shared.fingerprint = v;
+      else localFingerprint = v;
+    },
+    get environmentVersion() {
+      return shared ? shared.environmentVersion : localEnvVersion;
+    },
+    set environmentVersion(v: number) {
+      if (shared) shared.environmentVersion = v;
+      else localEnvVersion = v;
+    },
     closed: false,
-    project: signal<ProjectData | null>(null),
-    activeEnvId: signal<string>("staging"),
+    project: shared ? shared.project : signal<ProjectData | null>(null),
+    activeEnvId: shared ? shared.activeEnvId : signal<string>("staging"),
     sidebar: {
       userExpandedIds: signal<string[] | null>(null),
       schemaFilter: signal<string>(""),
@@ -201,11 +284,11 @@ function createWorkspace(key: string) {
     sidebarFilter: signal<string>(""),
     openTabs: signal<WorkbenchTab[]>([]),
     activeTabId: signal<string>(""),
-    splitRightTabId: signal<string | null>(null),
+    layoutState: signal<PaneLayoutState>(createInitialLayout()),
     unaryResults: signal<Record<string, UnaryResult>>({}),
     streamStates: signal<Record<string, StreamTabState>>({}),
-    historyEntries: signal<HistoryEntry[]>([]),
-    importHistoryEntries: signal<ImportHistoryEntry[]>([]),
+    historyEntries: shared ? shared.historyEntries : signal<HistoryEntry[]>([]),
+    importHistoryEntries: shared ? shared.importHistoryEntries : signal<ImportHistoryEntry[]>([]),
     runnerReport: signal<CollectionRunReport | null>(null),
     runnerBusy: signal<boolean>(false),
     editingEndpoints: signal<boolean>(false),
@@ -221,32 +304,388 @@ function createWorkspace(key: string) {
 }
 
 type Workspace = ReturnType<typeof createWorkspace>;
+
 function requestTab(owner: Workspace, id: string) {
   const tab = owner.openTabs().find((t) => t.id === id);
   return tab && isRequest(tab) ? tab : undefined;
 }
 
-function requestByPath(owner: Workspace, path?: string) {
-  return owner.openTabs().find((t): t is OpenTab => isRequest(t) && !t.isScratchpad && t.relPath === path);
+function getSyncedLayout(owner: Workspace): PaneLayoutState {
+  return syncLayoutWithTabIds(
+    owner.layoutState(),
+    owner.openTabs().map((t) => t.id),
+    owner.activeTabId(),
+  );
 }
 
-const home = createWorkspace("home");
-const scratchpads = createWorkspace("scratchpads");
-const current = signal(home);
-const workspaces = signal<Workspace[]>([]);
+function syncOwnerLayout(owner: Workspace) {
+  const next = getSyncedLayout(owner);
+  owner.layoutState.set(next);
+  const focused = findPane(next.root, next.focusedPaneId);
+  const resolvedActive = focused?.activeTabId ?? "";
+  if (owner.activeTabId() !== resolvedActive) {
+    owner.activeTabId.set(resolvedActive);
+  }
+}
 
-// Restarting closes every project, including inactive tabs and scratchpads.
+function findPreferredTab<T extends WorkbenchTab>(
+  owner: Workspace,
+  predicate: (tab: WorkbenchTab) => tab is T,
+): T | undefined {
+  const layout = getSyncedLayout(owner);
+  const focused = findPane(layout.root, layout.focusedPaneId);
+  if (focused) {
+    const inFocused = owner
+      .openTabs()
+      .find((t): t is T => predicate(t) && focused.tabIds.includes(t.id));
+    if (inFocused) return inFocused;
+  }
+  return owner.openTabs().find(predicate);
+}
+
+function requestByPath(owner: Workspace, path?: string) {
+  if (!path) return undefined;
+  return findPreferredTab(
+    owner,
+    (t): t is OpenTab => isRequest(t) && !t.isScratchpad && t.relPath === path,
+  );
+}
+
+function selectedTab(owner: Workspace) {
+  const id = owner.activeTabId();
+  return owner.openTabs().find((tab) => tab.id === id) ?? owner.openTabs()[0] ?? null;
+}
+
+const CANONICAL_PROTOCOLS: ProtocolKind[] = ["http", "ws", "aisse", "mcp", "grpc"];
+
+function extractProjectProtocols(p: ProjectData | null): ProtocolKind[] {
+  if (!p?.endpoints?.length) return [];
+  const present = new Set((p.endpoints ?? []).map((e) => e.kind ?? "http"));
+  return CANONICAL_PROTOCOLS.filter((k) => present.has(k));
+}
+
+export const recentProjects = signal<RecentProject[]>([]);
+export const knownProjectProtocols = signal<Record<string, ProtocolKind[]>>({});
+
+export type HomeImportFormat = "openapi" | "postman" | "mcp" | "curl";
+
+export interface HomeWorkspaceItem {
+  rootPath: string;
+  name: string;
+  envId: string;
+  envName: string;
+  envColor: string;
+  protocols: ProtocolKind[];
+  activeStreams: number;
+  endpointCount: number;
+  schemaCount: number;
+  tabCount: number;
+}
+
+export type CloseConfirmKind =
+  | "project"
+  | "app"
+  | "window"
+  | "schema"
+  | "request"
+  | "settings-tab"
+  | null;
+
+function createWindowSession(id: string, opts?: { isMain?: boolean; detachedTab?: boolean }) {
+  const homeWs = createWorkspace("home", id);
+  const scratchpadsWs = createWorkspace("scratchpads", id);
+  const cur = signal<Workspace>(homeWs);
+  const wsList = signal<Workspace[]>([]);
+  const closingWs = signal<Workspace | null>(null);
+  const closingOwner = signal<Workspace | null>(null);
+
+  const openProjectsSig = computed(() => wsList().map((w) => w.project()!));
+  const unopenedRecentSig = computed(() => {
+    const opened = new Set(openProjectsSig().map((p) => p.rootPath));
+    return recentProjects().filter((p) => p.rootPath && !opened.has(p.rootPath));
+  });
+  const workspaceKeySig = computed(() => cur().key);
+  const isHomeSig = computed(() => cur() === homeWs);
+  const hasScratchpadsSig = computed(() => scratchpadsWs.openTabs().length > 0);
+  const closingProjectSig = computed(() => closingWs()?.project());
+  const openTabsSig = computed(() => cur().openTabs().filter(isRequest));
+  const activeWorkbenchTabSig = computed(() => selectedTab(cur()));
+  const activeTabSig = computed(() => {
+    const tab = activeWorkbenchTabSig();
+    return tab && isRequest(tab) ? tab : null;
+  });
+  const activeEnvironmentSig = computed<EnvironmentDoc | null>(() => {
+    const p = cur().project();
+    if (!p) return null;
+    const envs = p.environments ?? [];
+    return envs.find((e) => e.id === cur().activeEnvId()) ?? envs[0] ?? null;
+  });
+  const openWorkspaceItemsSig = computed<HomeWorkspaceItem[]>(() => {
+    const list: HomeWorkspaceItem[] = [];
+    for (const w of wsList()) {
+      const p = w.project();
+      if (!p?.rootPath) continue;
+      const envId = w.activeEnvId();
+      const env =
+        (p.environments ?? []).find((e) => e.id === envId) ??
+        p.environments?.[0] ??
+        null;
+      let activeStreams = 0;
+      const states = w.streamStates();
+      for (const key of Object.keys(states)) {
+        const st = states[key]?.status;
+        if (st === "active" || st === "connecting") activeStreams += 1;
+      }
+      list.push({
+        rootPath: p.rootPath,
+        name: p.name || p.rootPath,
+        envId,
+        envName: env?.name || envId || "",
+        envColor: env?.color || "#64748b",
+        protocols: extractProjectProtocols(p),
+        activeStreams,
+        endpointCount: p.endpoints?.length ?? 0,
+        schemaCount: p.schemas?.length ?? 0,
+        tabCount: w.openTabs().length,
+      });
+    }
+    return list;
+  });
+  const scratchpadTabsSummarySig = computed(() => scratchpadsWs.openTabs().filter(isRequest));
+  const homeScratchpadsSig = computed(() =>
+    [scratchpadsWs, ...wsList()]
+      .flatMap((owner) =>
+        owner
+          .openTabs()
+          .filter(isRequest)
+          .filter((t) => t.isScratchpad)
+          .map((tab) => ({
+            tab,
+            workspace: owner.key,
+            projectName: owner.project()?.name,
+          })),
+      )
+      .sort((a, b) => b.tab.id.localeCompare(a.tab.id)),
+  );
+  const scratchpadStreamCountSig = computed<number>(() => {
+    let count = 0;
+    const states = scratchpadsWs.streamStates();
+    for (const key of Object.keys(states)) {
+      const st = states[key]?.status;
+      if (st === "active" || st === "connecting") count += 1;
+    }
+    return count;
+  });
+  const activeStreamCountSig = computed<number>(() => {
+    let count = 0;
+    const states = cur().streamStates();
+    for (const key of Object.keys(states)) {
+      if (states[key]?.status === "active" || states[key]?.status === "connecting") {
+        count += 1;
+      }
+    }
+    return count;
+  });
+
+  return {
+    id,
+    isMain: Boolean(opts?.isMain),
+    detachedTab: Boolean(opts?.detachedTab),
+    closed: false,
+    navigationVersion: 0,
+    home: homeWs,
+    scratchpads: scratchpadsWs,
+    current: cur,
+    workspaces: wsList,
+    lastProjectRoot: signal(""),
+    commandOpen: signal<boolean>(false),
+    envModalOpen: signal<boolean>(false),
+    settingsModalOpen: signal<boolean>(false),
+    settingsModalSection: signal<SettingsSection>("proxy"),
+    projectHubOpen: signal<boolean>(false),
+    projectHubTab: signal<"open" | "create">("open"),
+    projectHubImport: signal<HomeImportFormat | null>(null),
+    archiveModalTabId: signal<string | null>(null),
+    pendingCloseAfterArchiveTabId: signal<string | null>(null),
+    importModalOpen: signal<boolean>(false),
+    exportModalOpen: signal<boolean>(false),
+    importModalTab: signal<HomeImportFormat | "history">("curl"),
+    importTargetFolder: signal<string>("collections"),
+    newEndpointModalOpen: signal<boolean>(false),
+    newFolderModalOpen: signal<boolean>(false),
+    newFolderParentPath: signal<string>("collections"),
+    scratchpadModalOpen: signal<boolean>(false),
+    closeConfirmKind: signal<CloseConfirmKind>(null),
+    closingSchema: signal<SchemaTab | null>(null),
+    closingRequest: signal<OpenTab | null>(null),
+    closingSettingsTab: signal<ProjectSettingsTab | FolderSettingsTab | null>(null),
+    closingWorkspace: closingWs,
+    closingTabOwner: closingOwner,
+    diffModal: signal<DiffModalState>({
+      open: false,
+      title: "",
+      oldLabel: "Before",
+      newLabel: "After",
+      oldValue: "",
+      newValue: "",
+      language: "yaml",
+    }),
+    toasts: signal<ToastNotice[]>([]),
+    openTabs: openTabsSig,
+    openProjects: openProjectsSig,
+    unopenedRecentProjects: unopenedRecentSig,
+    workspaceKey: workspaceKeySig,
+    isHome: isHomeSig,
+    hasScratchpads: hasScratchpadsSig,
+    closingProject: closingProjectSig,
+    activeWorkbenchTab: activeWorkbenchTabSig,
+    activeTab: activeTabSig,
+    activeEnvironment: activeEnvironmentSig,
+    openWorkspaceItems: openWorkspaceItemsSig,
+    scratchpadTabsSummary: scratchpadTabsSummarySig,
+    homeScratchpads: homeScratchpadsSig,
+    scratchpadStreamCount: scratchpadStreamCountSig,
+    activeStreamCount: activeStreamCountSig,
+  };
+}
+
+export type WindowSession = ReturnType<typeof createWindowSession>;
+
+export const mainWindowSession = createWindowSession("main", { isMain: true });
+const windowSessionMap = new Map<string, WindowSession>([["main", mainWindowSession]]);
+export const secondaryWindowIds = signal<string[]>([]);
+const lastFocusedWindowSession = signal<WindowSession>(mainWindowSession);
+export const WindowScopeContext = context<WindowSession | null>(null);
+
+let activeActionWindow: WindowSession | null = null;
+let windowSeq = 0;
+let dupTabSeq = 0;
+
+interface DesktopWindowHandlers {
+  open: (win: WindowSession) => void;
+  close: (id: string) => void;
+  focus: (id: string) => void;
+}
+
+let desktopWindowHandlers: DesktopWindowHandlers | null = null;
+
+export function registerDesktopWindowHandlers(handlers: DesktopWindowHandlers) {
+  desktopWindowHandlers = handlers;
+}
+
+export function allWindowSessions(): WindowSession[] {
+  secondaryWindowIds();
+  return [...windowSessionMap.values()].filter((w) => !w.closed);
+}
+
+export function getWindowSession(id: string): WindowSession | undefined {
+  return windowSessionMap.get(id);
+}
+
+export function notifyWindowFocused(win: WindowSession) {
+  if (!win.closed) lastFocusedWindowSession.set(win);
+}
+
+export function focusedWindowSession(): WindowSession {
+  const cur = lastFocusedWindowSession();
+  return cur.closed ? mainWindowSession : cur;
+}
+
+export function runInWindow<T>(win: WindowSession, fn: () => T): T {
+  const prev = activeActionWindow;
+  activeActionWindow = win;
+  if (!win.closed) lastFocusedWindowSession.set(win);
+  try {
+    return fn();
+  } finally {
+    activeActionWindow = prev;
+  }
+}
+
+export function currentWindowSession(): WindowSession {
+  if (activeActionWindow && !activeActionWindow.closed) return activeActionWindow;
+  const fromCtx = WindowScopeContext();
+  if (fromCtx && !fromCtx.closed) return fromCtx;
+  const fw = untracked(() => (isAvailable ? focusedWindow() : null));
+  if (fw) {
+    const byFocus = windowSessionMap.get(fw.id);
+    if (byFocus && !byFocus.closed) return byFocus;
+  }
+  const last = untracked(lastFocusedWindowSession);
+  if (last && !last.closed) return last;
+  return mainWindowSession;
+}
+
+export function isMainWindow(): boolean {
+  return currentWindowSession().isMain;
+}
+
+export function currentWindowId(): string {
+  return currentWindowSession().id;
+}
+
+function findWindowForWorkspace(owner: Workspace): WindowSession {
+  const byId = windowSessionMap.get(owner.windowId);
+  if (byId && !byId.closed) return byId;
+  for (const win of windowSessionMap.values()) {
+    if (win.closed) continue;
+    if (win.home === owner || win.scratchpads === owner || win.workspaces().includes(owner)) {
+      return win;
+    }
+  }
+  return currentWindowSession();
+}
+
+function winScopedSignal<T>(pick: (win: WindowSession) => Signal<T>): Signal<T> {
+  const read = () => pick(currentWindowSession())();
+  read.set = (value: T) => pick(currentWindowSession()).set(value);
+  read.update = (mutate: (value: T) => T) => pick(currentWindowSession()).update(mutate);
+  return read;
+}
+
+function winScopedComputed<T>(pick: (win: WindowSession) => Accessor<T>): Accessor<T> {
+  return () => pick(currentWindowSession())();
+}
+
+const current = winScopedSignal((win) => win.current);
+const workspaces = winScopedSignal((win) => win.workspaces);
+
+// Restarting closes every project across every window, including inactive tabs and scratchpads.
 export const hasWorkInProgress = computed(() =>
-  [scratchpads, ...workspaces()].some((workspace) =>
-    workspace.runnerBusy() || workspace.editingEndpoints() ||
-    Object.values(workspace.streamStates()).some((stream) =>
-      stream.status === "active" || stream.status === "connecting"
-    ) ||
-    workspace.openTabs().some((tab) =>
-      tab.hasDraft || (isRequest(tab) ? tab.hasSpecEdits || tab.loading : tab.saving)
-    )
-  )
+  allWindowSessions().some((win) =>
+    [win.scratchpads, ...win.workspaces()].some((workspace) =>
+      workspace.runnerBusy() ||
+      workspace.editingEndpoints() ||
+      Object.values(workspace.streamStates()).some(
+        (stream) => stream.status === "active" || stream.status === "connecting",
+      ) ||
+      workspace.openTabs().some((tab) =>
+        tab.hasDraft || (isRequest(tab) ? tab.hasSpecEdits || tab.loading : tab.saving),
+      ),
+    ),
+  ),
 );
+
+function windowHasUnsavedOrActiveWork(win: WindowSession): boolean {
+  return [win.scratchpads, ...win.workspaces()].some(
+    (workspace) =>
+      workspace.runnerBusy() ||
+      workspace.editingEndpoints() ||
+      Object.values(workspace.streamStates()).some(
+        (stream) => stream.status === "active" || stream.status === "connecting",
+      ) ||
+      workspace.openTabs().some(
+        (tab) =>
+          (isRequest(tab) && (tab.isScratchpad || tab.hasSpecEdits || tab.loading)) ||
+          (!isRequest(tab) && (tab.hasDraft || tab.saving)),
+      ),
+  );
+}
+
+function windowHasZeroTabs(win: WindowSession): boolean {
+  if (win.scratchpads.openTabs().length > 0) return false;
+  return win.workspaces().every((w) => w.openTabs().length === 0);
+}
 
 // Preserve the signal interface used by the editors, tracking both the active
 // workspace and its individual fields (typing doesn't invalidate other projects).
@@ -273,9 +712,8 @@ export const sidebarState = {
 export const sidebarSection = scoped((w) => w.sidebarSection);
 export const sidebarFilter = scoped((w) => w.sidebarFilter);
 export const workbenchTabs = scoped((w) => w.openTabs);
-export const openTabs = computed(() => workbenchTabs().filter(isRequest));
+export const openTabs = winScopedComputed((win) => win.openTabs);
 export const activeTabId = scoped((w) => w.activeTabId);
-export const splitRightTabId = scoped((w) => w.splitRightTabId);
 export const unaryResults = scoped((w) => w.unaryResults);
 export const streamStates = scoped((w) => w.streamStates);
 export const historyEntries = scoped((w) => w.historyEntries);
@@ -290,52 +728,38 @@ export const terminalLines = scoped((w) => w.terminalLines);
 export const terminalResetVersion = scoped((w) => w.terminalResetVersion);
 export const newEndpointDefaultFolder = scoped((w) => w.newEndpointDefaultFolder);
 
-export const recentProjects = signal<RecentProject[]>([]);
-export const openProjects = computed(() => workspaces().map((w) => w.project()!));
-export const unopenedRecentProjects = computed(() => {
-  const opened = new Set(openProjects().map((p) => p.rootPath));
-  return recentProjects().filter((p) => p.rootPath && !opened.has(p.rootPath));
-});
-export const workspaceKey = computed(() => current().key);
-export const isHome = computed(() => current() === home);
-export const hasScratchpads = computed(() => scratchpads.openTabs().length > 0);
+export const openProjects = winScopedComputed((win) => win.openProjects);
+export const unopenedRecentProjects = winScopedComputed((win) => win.unopenedRecentProjects);
+export const workspaceKey = winScopedComputed((win) => win.workspaceKey);
+export const isHome = winScopedComputed((win) => win.isHome);
+export const hasScratchpads = winScopedComputed((win) => win.hasScratchpads);
 
-export const commandOpen = signal<boolean>(false);
-export const envModalOpen = signal<boolean>(false);
-export const settingsModalOpen = signal<boolean>(false);
-export const settingsModalSection = signal<SettingsSection>("proxy");
-export const projectHubOpen = signal<boolean>(false);
-export const projectHubTab = signal<"open" | "create">("open");
-export type HomeImportFormat = "openapi" | "postman" | "mcp" | "curl";
-export const projectHubImport = signal<HomeImportFormat | null>(null);
-export const lastProjectRoot = signal("");
-export const archiveModalTabId = signal<string | null>(null);
-export const pendingCloseAfterArchiveTabId = signal<string | null>(null);
-export const knownProjectProtocols = signal<Record<string, ProtocolKind[]>>({});
-export const importModalOpen = signal<boolean>(false);
-export const exportModalOpen = signal(false);
-export const importModalTab = signal<HomeImportFormat | "history">("curl");
-export const importTargetFolder = signal<string>("collections");
-export const newEndpointModalOpen = signal<boolean>(false);
-export const newFolderModalOpen = signal<boolean>(false);
-export const newFolderParentPath = signal<string>("collections");
-export const scratchpadModalOpen = signal<boolean>(false);
-export const closeConfirmKind = signal<
-  "project" | "app" | "schema" | "request" | "settings-tab" | null
->(null);
-export const closingSchema = signal<SchemaTab | null>(null);
-export const closingRequest = signal<OpenTab | null>(null);
-export const closingSettingsTab = signal<ProjectSettingsTab | FolderSettingsTab | null>(null);
-export const diffModal = signal<DiffModalState>({
-  open: false,
-  title: "",
-  oldLabel: "Before",
-  newLabel: "After",
-  oldValue: "",
-  newValue: "",
-  language: "yaml",
-});
-export const toasts = signal<ToastNotice[]>([]);
+export const commandOpen = winScopedSignal((win) => win.commandOpen);
+export const envModalOpen = winScopedSignal((win) => win.envModalOpen);
+export const settingsModalOpen = winScopedSignal((win) => win.settingsModalOpen);
+export const settingsModalSection = winScopedSignal((win) => win.settingsModalSection);
+export const projectHubOpen = winScopedSignal((win) => win.projectHubOpen);
+export const projectHubTab = winScopedSignal((win) => win.projectHubTab);
+export const projectHubImport = winScopedSignal((win) => win.projectHubImport);
+export const lastProjectRoot = winScopedSignal((win) => win.lastProjectRoot);
+export const archiveModalTabId = winScopedSignal((win) => win.archiveModalTabId);
+export const pendingCloseAfterArchiveTabId = winScopedSignal(
+  (win) => win.pendingCloseAfterArchiveTabId,
+);
+export const importModalOpen = winScopedSignal((win) => win.importModalOpen);
+export const exportModalOpen = winScopedSignal((win) => win.exportModalOpen);
+export const importModalTab = winScopedSignal((win) => win.importModalTab);
+export const importTargetFolder = winScopedSignal((win) => win.importTargetFolder);
+export const newEndpointModalOpen = winScopedSignal((win) => win.newEndpointModalOpen);
+export const newFolderModalOpen = winScopedSignal((win) => win.newFolderModalOpen);
+export const newFolderParentPath = winScopedSignal((win) => win.newFolderParentPath);
+export const scratchpadModalOpen = winScopedSignal((win) => win.scratchpadModalOpen);
+export const closeConfirmKind = winScopedSignal((win) => win.closeConfirmKind);
+export const closingSchema = winScopedSignal((win) => win.closingSchema);
+export const closingRequest = winScopedSignal((win) => win.closingRequest);
+export const closingSettingsTab = winScopedSignal((win) => win.closingSettingsTab);
+export const diffModal = winScopedSignal((win) => win.diffModal);
+export const toasts = winScopedSignal((win) => win.toasts);
 export const appAppearance = signal<"dark" | "light">(colorScheme());
 
 export function defaultGlobalSettings(): GlobalSettings {
@@ -374,21 +798,15 @@ export function defaultGlobalSettings(): GlobalSettings {
 export const globalSettings = signal<GlobalSettings>(defaultGlobalSettings());
 
 let toastSeq = 1;
-let navigationVersion = 0;
-const closingWorkspace = signal<Workspace | null>(null);
-const closingTabOwner = signal<Workspace | null>(null);
-export const closingProject = computed(() => closingWorkspace()?.project());
+const closingWorkspace = winScopedSignal((win) => win.closingWorkspace);
+const closingTabOwner = winScopedSignal((win) => win.closingTabOwner);
+export const closingProject = winScopedComputed((win) => win.closingProject);
 
 // ---------------------------------------------------------------------------
 // Derived Selectors
 // ---------------------------------------------------------------------------
 
-function selectedTab(owner: Workspace) {
-  const id = owner.activeTabId();
-  return owner.openTabs().find((tab) => tab.id === id) ?? owner.openTabs()[0] ?? null;
-}
-
-export const activeWorkbenchTab = computed(() => selectedTab(current()));
+export const activeWorkbenchTab = winScopedComputed((win) => win.activeWorkbenchTab);
 
 // A retained collection tree must only subscribe to the workspace it belongs to.
 export function collectionTreeSource() {
@@ -403,128 +821,74 @@ export function collectionTreeSource() {
 }
 
 // Request-only commands must never fall back to the first endpoint when a model is active.
-export const activeTab = computed(() => {
-  const tab = activeWorkbenchTab();
-  return tab && isRequest(tab) ? tab : null;
-});
+export const activeTab = winScopedComputed((win) => win.activeTab);
 
-export const splitRightTab = computed(() => {
-  const id = splitRightTabId();
-  if (!id || id === activeTabId()) return null;
-  return workbenchTabs().find((t) => t.id === id) ?? null;
-});
-
-export function activateTab(id: string) {
-  if (splitRightTabId() === id) splitRightTabId.set(activeTabId());
-  activeTabId.set(id);
+export function workspacePaneLayout(): PaneLayoutState {
+  const owner = current();
+  return getSyncedLayout(owner);
 }
 
-export const activeEnvironment = computed<EnvironmentDoc | null>(() => {
-  const p = project();
-  if (!p) return null;
-  const envs = p.environments ?? [];
-  return envs.find((e) => e.id === activeEnvId()) ?? envs[0] ?? null;
-});
-
-export interface HomeWorkspaceItem {
-  rootPath: string;
-  name: string;
-  envId: string;
-  envName: string;
-  envColor: string;
-  protocols: ProtocolKind[];
-  activeStreams: number;
-  endpointCount: number;
-  schemaCount: number;
-  tabCount: number;
-}
-
-const CANONICAL_PROTOCOLS: ProtocolKind[] = ["http", "ws", "aisse", "mcp", "grpc"];
-
-function extractProjectProtocols(p: ProjectData | null): ProtocolKind[] {
-  if (!p?.endpoints?.length) return [];
-  const present = new Set((p.endpoints ?? []).map((e) => e.kind ?? "http"));
-  return CANONICAL_PROTOCOLS.filter((k) => present.has(k));
-}
-
-export const openWorkspaceItems = computed<HomeWorkspaceItem[]>(() => {
-  const list: HomeWorkspaceItem[] = [];
-  for (const w of workspaces()) {
-    const p = w.project();
-    if (!p?.rootPath) continue;
-    const envId = w.activeEnvId();
-    const env =
-      (p.environments ?? []).find((e) => e.id === envId) ??
-      p.environments?.[0] ??
-      null;
-    let activeStreams = 0;
-    const states = w.streamStates();
-    for (const key of Object.keys(states)) {
-      const st = states[key]?.status;
-      if (st === "active" || st === "connecting") activeStreams += 1;
+export function focusPane(paneId: number, owner = current()) {
+  const synced = getSyncedLayout(owner);
+  const pane = findPane(synced.root, paneId);
+  if (!pane) return;
+  batch(() => {
+    owner.layoutState.set({ ...synced, focusedPaneId: paneId });
+    if (pane.activeTabId && owner.activeTabId() !== pane.activeTabId) {
+      owner.activeTabId.set(pane.activeTabId);
     }
-    list.push({
-      rootPath: p.rootPath,
-      name: p.name || p.rootPath,
-      envId,
-      envName: env?.name || envId || "",
-      envColor: env?.color || "#64748b",
-      protocols: extractProjectProtocols(p),
-      activeStreams,
-      endpointCount: p.endpoints?.length ?? 0,
-      schemaCount: p.schemas?.length ?? 0,
-      tabCount: w.openTabs().length,
-    });
+  });
+}
+
+export function activateTabInPane(paneId: number, tabId: string, owner = current()) {
+  const synced = getSyncedLayout(owner);
+  const pane = findPane(synced.root, paneId);
+  if (!pane || !pane.tabIds.includes(tabId)) {
+    activateTab(tabId, owner);
+    return;
   }
-  return list;
-});
+  const next = syncLayoutWithTabIds(
+    { ...synced, focusedPaneId: paneId },
+    owner.openTabs().map((t) => t.id),
+    tabId,
+  );
+  batch(() => {
+    owner.layoutState.set(next);
+    owner.activeTabId.set(tabId);
+  });
+}
 
-export const scratchpadTabsSummary = computed(() => scratchpads.openTabs().filter(isRequest));
+export function activateTab(id: string, owner = current()) {
+  const synced = getSyncedLayout(owner);
+  const next = syncLayoutWithTabIds(
+    synced,
+    owner.openTabs().map((t) => t.id),
+    id,
+  );
+  batch(() => {
+    owner.layoutState.set(next);
+    owner.activeTabId.set(id);
+  });
+}
 
-// Project scratchpads use their owner's environment. Keep the owner with each
-// shortcut so selecting a tab never moves it into a different project.
-export const homeScratchpads = computed(() =>
-  [scratchpads, ...workspaces()].flatMap((owner) =>
-    owner.openTabs().filter(isRequest).filter((t) => t.isScratchpad).map((tab) => ({
-      tab,
-      workspace: owner.key,
-      projectName: owner.project()?.name,
-    })),
-  ).sort((a, b) => b.tab.id.localeCompare(a.tab.id)),
-);
+export const activeEnvironment = winScopedComputed((win) => win.activeEnvironment);
+export const openWorkspaceItems = winScopedComputed((win) => win.openWorkspaceItems);
+export const scratchpadTabsSummary = winScopedComputed((win) => win.scratchpadTabsSummary);
+export const homeScratchpads = winScopedComputed((win) => win.homeScratchpads);
+export const homeHistory = winScopedSignal((win) => win.home.historyEntries);
 
-export const homeHistory = home.historyEntries;
-
-function refreshHomeHistory() {
-  if (!isHome()) return;
+function refreshHomeHistory(win = currentWindowSession()) {
+  if (win.current() !== win.home) return;
   try {
     // An empty project ID lists recent executions across projects and scratchpads.
-    homeHistory.set(WorkspaceApi.listHistory("", 4));
+    win.home.historyEntries.set(WorkspaceApi.listHistory("", 4));
   } catch {
-    homeHistory.set([]);
+    win.home.historyEntries.set([]);
   }
 }
 
-export const scratchpadStreamCount = computed<number>(() => {
-  let count = 0;
-  const states = scratchpads.streamStates();
-  for (const key of Object.keys(states)) {
-    const st = states[key]?.status;
-    if (st === "active" || st === "connecting") count += 1;
-  }
-  return count;
-});
-
-export const activeStreamCount = computed<number>(() => {
-  let count = 0;
-  const states = streamStates();
-  for (const key of Object.keys(states)) {
-    if (states[key]?.status === "active" || states[key]?.status === "connecting") {
-      count += 1;
-    }
-  }
-  return count;
-});
+export const scratchpadStreamCount = winScopedComputed((win) => win.scratchpadStreamCount);
+export const activeStreamCount = winScopedComputed((win) => win.activeStreamCount);
 
 // ---------------------------------------------------------------------------
 // Helpers & Notifications
@@ -533,11 +897,13 @@ export const activeStreamCount = computed<number>(() => {
 export function notify(title: string, kind: ToastNotice["kind"] = "info", owner = current()) {
   if (owner.closed) return;
   appendConsole(`[${kind}] ${title}`, owner);
-  if (owner !== current()) return;
+  const win = findWindowForWorkspace(owner);
+  if (win.closed || owner !== win.current()) return;
   const id = toastSeq++;
-  toasts.update((prev) => [...prev.slice(-3), { id, title, kind }]);
+  win.toasts.update((prev) => [...prev.slice(-3), { id, title, kind }]);
   setTimeout(() => {
-    toasts.update((prev) => prev.filter((t) => t.id !== id));
+    if (win.closed) return;
+    win.toasts.update((prev) => prev.filter((t) => t.id !== id));
   }, 3600);
 }
 
@@ -679,32 +1045,34 @@ function computeBodyDiagnostics(ep: EndpointDoc, owner = current()): SchemaDiagn
 // Project & Environment Initialization
 // ---------------------------------------------------------------------------
 
-function selectWorkspace(next: Workspace) {
-  navigationVersion++;
-  if (next === current()) return;
-  const pendingImport = projectHubOpen() && next.project() ? projectHubImport() : null;
+function selectWorkspace(next: Workspace, win = findWindowForWorkspace(next)) {
+  win.navigationVersion++;
+  if (next === win.current()) return;
+  const pendingImport = win.projectHubOpen() && next.project() ? win.projectHubImport() : null;
   batch(() => {
-    current.set(next);
-    if (next.project()) lastProjectRoot.set(next.key);
-    if (next === home) refreshHomeHistory();
-    else homeHistory.set([]);
-    toasts.set([]);
-    commandOpen.set(false);
-    archiveModalTabId.set(null);
-    pendingCloseAfterArchiveTabId.set(null);
-    projectHubOpen.set(false);
-    projectHubImport.set(null);
-    projectHubTab.set("open");
-    envModalOpen.set(false);
-    settingsModalOpen.set(false);
-    importModalOpen.set(false);
-    exportModalOpen.set(false);
-    importTargetFolder.set("collections");
-    newEndpointModalOpen.set(false);
-    newFolderModalOpen.set(false);
-    scratchpadModalOpen.set(false);
-    diffModal.update((m) => ({ ...m, open: false, onConfirm: undefined }));
-    if (pendingImport) openImportModal("collections", pendingImport);
+    win.current.set(next);
+    if (next.project()) win.lastProjectRoot.set(next.key);
+    if (next === win.home) refreshHomeHistory(win);
+    else win.home.historyEntries.set([]);
+    win.toasts.set([]);
+    win.commandOpen.set(false);
+    win.archiveModalTabId.set(null);
+    win.pendingCloseAfterArchiveTabId.set(null);
+    win.projectHubOpen.set(false);
+    win.projectHubImport.set(null);
+    win.projectHubTab.set("open");
+    win.envModalOpen.set(false);
+    win.settingsModalOpen.set(false);
+    win.importModalOpen.set(false);
+    win.exportModalOpen.set(false);
+    win.importTargetFolder.set("collections");
+    win.newEndpointModalOpen.set(false);
+    win.newFolderModalOpen.set(false);
+    win.scratchpadModalOpen.set(false);
+    win.diffModal.update((m) => ({ ...m, open: false, onConfirm: undefined }));
+    if (pendingImport) {
+      runInWindow(win, () => openImportModal("collections", pendingImport));
+    }
   });
 }
 
@@ -716,33 +1084,103 @@ export function openProjectHub(tab: "open" | "create" = "open", format: HomeImpo
 }
 
 export function openHomeImport(format: HomeImportFormat, rootPath?: string) {
-  const target = workspaces().find((w) => w.key === rootPath);
-  if (target) selectWorkspace(target);
+  const win = currentWindowSession();
+  const target = win.workspaces().find((w) => w.key === rootPath);
+  if (target) selectWorkspace(target, win);
   else if (format !== "curl") return openProjectHub("open", format);
   openImportModal("collections", format);
 }
 
 export function showHome() {
-  selectWorkspace(home);
+  const win = currentWindowSession();
+  selectWorkspace(win.home, win);
 }
 
 export function showScratchpads() {
-  selectWorkspace(scratchpads);
+  const win = currentWindowSession();
+  selectWorkspace(win.scratchpads, win);
 }
 
-export function openScratchpadFromHome(tabId?: string, workspace = scratchpads.key, send = false) {
-  const owner = workspace === scratchpads.key ? scratchpads : workspaces().find((w) => w.key === workspace);
+export function openScratchpadFromHome(
+  tabId?: string,
+  workspace = currentWindowSession().scratchpads.key,
+  send = false,
+) {
+  const win = currentWindowSession();
+  const owner =
+    workspace === win.scratchpads.key
+      ? win.scratchpads
+      : win.workspaces().find((w) => w.key === workspace);
   if (!owner) return;
-  selectWorkspace(owner);
+  selectWorkspace(owner, win);
   if (!tabId) return;
   const tab = requestTab(owner, tabId);
   if (!tab) return;
-  activateTab(tabId);
+  activateTab(tabId, owner);
   // executeActiveAction toggles connections. Never disconnect a running stream here.
   const state = owner.streamStates()[tabId]?.status;
   if (send && !tab.loading && state !== "active" && state !== "connecting") {
-    void executeActiveAction(tabId);
+    void runInWindow(win, () => executeActiveAction(tabId));
   }
+}
+
+function refreshWorkspaceTabsForProject(owner: Workspace, p: ProjectData, keepFolderTabs = false) {
+  owner.openTabs.update((tabs) => {
+    const next: WorkbenchTab[] = [];
+    for (const t of tabs) {
+      if (isSchemaTab(t)) {
+        const saved = p.schemas?.find((schema) => schema.relPath === t.schema.relPath);
+        next.push(
+          saved
+            ? !t.hasDraft
+              ? { ...t, schema: deepClone(saved), originalSchema: deepClone(saved) }
+              : { ...t, originalSchema: deepClone(saved) }
+            : t,
+        );
+        continue;
+      }
+      if (isProjectSettingsTab(t)) {
+        next.push(!t.hasDraft ? { ...t, settings: extractProjectSettingsDoc(p) } : t);
+        continue;
+      }
+      if (isFolderSettingsTab(t)) {
+        const saved = p.folders?.find((f) => f.relPath === t.folderPath);
+        if (saved) {
+          next.push(!t.hasDraft ? { ...t, folder: deepClone(saved) } : t);
+        } else if (
+          keepFolderTabs || t.hasDraft ||
+          (p.endpoints ?? []).some((e) => e.folderPath === t.folderPath)
+        ) {
+          next.push(t);
+        }
+        continue;
+      }
+      const fresh = !t.isScratchpad
+        ? p.endpoints?.find((e) => e.relPath === t.relPath)
+        : undefined;
+      let ep = t.endpoint;
+      if (fresh && !t.hasDraft && !t.hasSpecEdits) {
+        const chosen = fresh.cases?.find((c) => c.id === t.activeCaseId);
+        ep = chosen ? applyCaseToEndpoint(fresh, chosen) : deepClone(fresh);
+      } else if (fresh?.bodySchemaRef && fresh.bodySchemaRef === ep.bodySchemaRef) {
+        ep = { ...ep, bodySchemaJson: fresh.bodySchemaJson };
+      }
+      if ((ep.kind ?? "http") === "http" || ep.kind === "ws") {
+        ep = { ...ep, pathParams: ensurePathParams(ep.path ?? "", ep.pathParams) };
+      }
+      next.push({
+        ...t,
+        endpoint: ep,
+        resolvedUrl: computeResolvedUrl(ep, owner),
+        diagnostics: computeBodyDiagnostics(ep, owner),
+      });
+    }
+    if (owner.activeTabId() && !next.some((t) => t.id === owner.activeTabId())) {
+      owner.activeTabId.set(next[next.length - 1]?.id ?? "");
+    }
+    return next;
+  });
+  syncOwnerLayout(owner);
 }
 
 function applyLoadedProject(owner: Workspace, p: ProjectData, keepFolderTabs = false) {
@@ -767,91 +1205,46 @@ function applyLoadedProject(owner: Workspace, p: ProjectData, keepFolderTabs = f
     } catch {
       // A project can still be opened without local history.
     }
-    owner.openTabs.update((tabs) => {
-      const next: WorkbenchTab[] = [];
-      for (const t of tabs) {
-        if (isSchemaTab(t)) {
-          const saved = p.schemas?.find((schema) => schema.relPath === t.schema.relPath);
-          next.push(
-            saved
-              ? !t.hasDraft
-                ? { ...t, schema: deepClone(saved), originalSchema: deepClone(saved) }
-                : { ...t, originalSchema: deepClone(saved) }
-              : t,
-          );
-          continue;
-        }
-        if (isProjectSettingsTab(t)) {
-          next.push(!t.hasDraft ? { ...t, settings: extractProjectSettingsDoc(p) } : t);
-          continue;
-        }
-        if (isFolderSettingsTab(t)) {
-          const saved = p.folders?.find((f) => f.relPath === t.folderPath);
-          if (saved) {
-            next.push(!t.hasDraft ? { ...t, folder: deepClone(saved) } : t);
-          } else if (
-            keepFolderTabs || t.hasDraft ||
-            (p.endpoints ?? []).some((e) => e.folderPath === t.folderPath)
-          ) {
-            next.push(t);
-          }
-          continue;
-        }
-        const fresh = !t.isScratchpad
-          ? p.endpoints?.find((e) => e.relPath === t.relPath)
-          : undefined;
-        let ep = t.endpoint;
-        if (fresh && !t.hasDraft && !t.hasSpecEdits) {
-          const chosen = fresh.cases?.find((c) => c.id === t.activeCaseId);
-          ep = chosen ? applyCaseToEndpoint(fresh, chosen) : deepClone(fresh);
-        } else if (fresh?.bodySchemaRef && fresh.bodySchemaRef === ep.bodySchemaRef) {
-          ep = { ...ep, bodySchemaJson: fresh.bodySchemaJson };
-        }
-        if ((ep.kind ?? "http") === "http" || ep.kind === "ws") {
-          ep = { ...ep, pathParams: ensurePathParams(ep.path ?? "", ep.pathParams) };
-        }
-        next.push({
-          ...t,
-          endpoint: ep,
-          resolvedUrl: computeResolvedUrl(ep, owner),
-          diagnostics: computeBodyDiagnostics(ep, owner),
-        });
+    const matching = new Set<Workspace>([owner]);
+    for (const win of allWindowSessions()) {
+      for (const ws of win.workspaces()) {
+        if (!ws.closed && ws.key === p.rootPath) matching.add(ws);
       }
-      if (owner.activeTabId() && !next.some((t) => t.id === owner.activeTabId())) {
-        owner.activeTabId.set(next[next.length - 1]?.id ?? "");
-      }
-      if (owner.splitRightTabId() && !next.some((t) => t.id === owner.splitRightTabId())) {
-        owner.splitRightTabId.set(null);
-      }
-      return next;
-    });
+    }
+    for (const ws of matching) {
+      refreshWorkspaceTabsForProject(ws, p, keepFolderTabs);
+    }
   });
 }
 
 async function openProject(
   load: () => Promise<ProjectData>,
   failure: string,
+  win = currentWindowSession(),
 ): Promise<boolean> {
-  const version = ++navigationVersion;
+  const version = ++win.navigationVersion;
   try {
     const p = await load();
+    if (win.closed) return false;
     if (!p.rootPath) throw new Error(tr("项目目录为空", "Project directory is empty"));
     // The Rust loader returns a canonical path, including for symlinks.
-    const existing = workspaces().find((w) => w.key === p.rootPath);
-    const owner = existing ?? createWorkspace(p.rootPath);
+    const existing = win.workspaces().find((w) => w.key === p.rootPath);
+    const owner = existing ?? createWorkspace(p.rootPath, win.id);
     batch(() => {
       if (!existing) {
         applyLoadedProject(owner, p);
-        workspaces.update((all) => [...all, owner]);
+        win.workspaces.update((all) => [...all, owner]);
         const first = p.endpoints?.find((e) => e.kind === "http") ?? p.endpoints?.[0];
         if (first) openEndpointTab(first, "", owner);
       }
       // A slow load must never steal focus from a later selection.
-      if (version === navigationVersion) selectWorkspace(owner);
+      if (version === win.navigationVersion) selectWorkspace(owner, win);
     });
     return true;
   } catch (err) {
-    notify(`${failure}: ${String(err)}`, "error");
+    if (!win.closed) {
+      runInWindow(win, () => notify(`${failure}: ${String(err)}`, "error"));
+    }
     return false;
   }
 }
@@ -866,68 +1259,122 @@ export function bootstrapWorkspace() {
   return openProject(
     () => WorkspaceApi.initDefaultProject(),
     tr("加载工作区失败", "Failed to load workspace"),
+    mainWindowSession,
   );
 }
 
-export async function switchProject(rootPath: string): Promise<boolean> {
+export async function switchProject(rootPath: string, win = currentWindowSession()): Promise<boolean> {
   const target = rootPath.trim();
-  if (!target) return false;
-  const existing = workspaces().find((w) => w.key === target);
+  if (!target || win.closed) return false;
+  const existing = win.workspaces().find((w) => w.key === target);
   if (existing) {
-    selectWorkspace(existing);
+    selectWorkspace(existing, win);
     return true;
   }
   return openProject(
     () => WorkspaceApi.loadProject(target, null),
     tr("打开项目失败", "Failed to open project"),
+    win,
   );
 }
 
-export function createNewProjectAt(rootPath: string, name: string): Promise<boolean> {
+export function createNewProjectAt(rootPath: string, name: string, win = currentWindowSession()): Promise<boolean> {
   return openProject(
     () => WorkspaceApi.createProject(rootPath, name),
     tr("创建项目失败", "Failed to create project"),
+    win,
   );
 }
 
 export function requestCloseProject(rootPath: string) {
-  const owner = workspaces().find((w) => w.key === rootPath);
+  const win = currentWindowSession();
+  const owner = win.workspaces().find((w) => w.key === rootPath);
   if (!owner) return;
-  closingWorkspace.set(owner);
-  closeConfirmKind.set("project");
+  win.closingWorkspace.set(owner);
+  win.closeConfirmKind.set("project");
 }
 
 export function dismissClose() {
-  closeConfirmKind.set(null);
-  closingWorkspace.set(null);
-  closingSchema.set(null);
-  closingRequest.set(null);
-  closingSettingsTab.set(null);
-  closingTabOwner.set(null);
+  const win = currentWindowSession();
+  win.closeConfirmKind.set(null);
+  win.closingWorkspace.set(null);
+  win.closingSchema.set(null);
+  win.closingRequest.set(null);
+  win.closingSettingsTab.set(null);
+  win.closingTabOwner.set(null);
 }
 
 export function confirmCloseProject() {
-  const owner = closingWorkspace();
+  const win = currentWindowSession();
+  const owner = win.closingWorkspace();
   if (!owner) return;
-  const index = workspaces().indexOf(owner);
-  const remaining = workspaces().filter((w) => w !== owner);
+  const index = win.workspaces().indexOf(owner);
+  const remaining = win.workspaces().filter((w) => w !== owner);
   owner.closed = true;
-  for (const tabId of owner.sessions.keys()) stopStream(tabId, owner);
+  for (const tabId of [...owner.sessions.keys()]) stopStream(tabId, owner);
   batch(() => {
     dismissClose();
-    workspaces.set(remaining);
-    if (owner === current()) {
-      selectWorkspace(remaining[index] ?? remaining[index - 1] ?? home);
+    win.workspaces.set(remaining);
+    if (owner === win.current()) {
+      selectWorkspace(remaining[index] ?? remaining[index - 1] ?? win.home, win);
     }
   });
+  pruneSharedProjectIfUnused(owner.key);
+  if (!win.isMain && win.detachedTab && remaining.length === 0 && !win.scratchpads.openTabs().length) {
+    closeSecondaryWindow(win.id);
+  }
+}
+
+export function cleanupClosedWindowSession(windowId: string) {
+  const win = windowSessionMap.get(windowId);
+  if (!win || win.isMain || win.closed) return;
+  win.closed = true;
+  const affectedRoots = new Set<string>();
+  for (const ws of [win.scratchpads, ...win.workspaces()]) {
+    ws.closed = true;
+    affectedRoots.add(ws.key);
+    for (const tabId of [...ws.sessions.keys()]) stopStream(tabId, ws);
+  }
+  windowSessionMap.delete(windowId);
+  secondaryWindowIds.update((ids) => ids.filter((id) => id !== windowId));
+  if (lastFocusedWindowSession() === win) {
+    lastFocusedWindowSession.set(mainWindowSession);
+  }
+  for (const root of affectedRoots) pruneSharedProjectIfUnused(root);
+}
+
+function closeSecondaryWindow(windowId: string) {
+  const win = windowSessionMap.get(windowId);
+  if (!win || win.isMain) return;
+  cleanupClosedWindowSession(windowId);
+  desktopWindowHandlers?.close(windowId);
+}
+
+export function requestCloseCurrentWindow(win = currentWindowSession()) {
+  if (win.isMain) {
+    win.closeConfirmKind.set("app");
+    return;
+  }
+  if (windowHasUnsavedOrActiveWork(win)) {
+    win.closeConfirmKind.set("window");
+    return;
+  }
+  closeSecondaryWindow(win.id);
+}
+
+export function confirmCloseSecondaryWindow(win = currentWindowSession()) {
+  if (win.isMain) return;
+  runInWindow(win, dismissClose);
+  closeSecondaryWindow(win.id);
 }
 
 export function handleProgressiveClose() {
-  if (closeConfirmKind() !== null) return;
-  const tab = activeWorkbenchTab();
-  if (tab) closeTab(tab.id);
-  else if (project()) requestCloseProject(current().key);
-  else closeConfirmKind.set("app");
+  const win = currentWindowSession();
+  if (win.closeConfirmKind() !== null) return;
+  const tab = win.activeWorkbenchTab();
+  if (tab) closeTab(tab.id, win.current());
+  else if (win.current().project()) requestCloseProject(win.current().key);
+  else requestCloseCurrentWindow(win);
 }
 
 export async function switchEnvironment(envId: string) {
@@ -1045,8 +1492,7 @@ export function openEndpointTab(ep: EndpointDoc, caseId = "", owner = current())
   const relPath = ep.relPath ?? "";
   const existing = requestByPath(owner, relPath);
   if (existing) {
-    if (owner === current()) activateTab(existing.id);
-    else activeTabId.set(existing.id);
+    activateTab(existing.id, owner);
     if (owner === current() && caseId && existing.activeCaseId !== caseId) {
       selectTabCase(existing.id, caseId);
     }
@@ -1106,6 +1552,7 @@ export function openEndpointTab(ep: EndpointDoc, caseId = "", owner = current())
   batch(() => {
     openTabs.update((prev) => [...prev, tab]);
     activeTabId.set(tabId);
+    syncOwnerLayout(owner);
   });
 
   if (effective.kind === "grpc") {
@@ -1184,8 +1631,10 @@ export function createScratchpadTab(
   };
 
   batch(() => {
-    workbenchTabs.update((prev) => [...prev, tab]);
-    activeTabId.set(id);
+    const owner = current();
+    owner.openTabs.update((prev) => [...prev, tab]);
+    owner.activeTabId.set(id);
+    syncOwnerLayout(owner);
   });
   return id;
 }
@@ -1287,7 +1736,8 @@ export async function saveAndCloseRequestTab() {
 }
 
 function removeTab(tabId: string, owner: Workspace) {
-  const { openTabs, activeTabId, splitRightTabId } = owner;
+  const { openTabs, activeTabId } = owner;
+  const win = findWindowForWorkspace(owner);
   stopStream(tabId, owner);
   owner.unaryResults.update((prev) => {
     if (!(tabId in prev)) return prev;
@@ -1301,35 +1751,389 @@ function removeTab(tabId: string, owner: Workspace) {
     delete next[tabId];
     return next;
   });
-  openTabs.update((prev) => {
-    const next = prev.filter((t) => t.id !== tabId);
-    if (activeTabId() === tabId) {
-      activeTabId.set(next[next.length - 1]?.id ?? "");
-    }
-    if (splitRightTabId() === tabId || splitRightTabId() === activeTabId()) {
-      splitRightTabId.set(null);
-    }
-    return next;
+  batch(() => {
+    openTabs.update((prev) => {
+      const next = prev.filter((t) => t.id !== tabId);
+      const nextLayout = syncLayoutWithTabIds(
+        owner.layoutState(),
+        next.map((t) => t.id),
+        activeTabId() === tabId ? "" : activeTabId(),
+      );
+      owner.layoutState.set(nextLayout);
+      const focused = findPane(nextLayout.root, nextLayout.focusedPaneId);
+      activeTabId.set(focused?.activeTabId ?? next[next.length - 1]?.id ?? "");
+      return next;
+    });
   });
-  if (owner === scratchpads && owner === current() && !openTabs().length) showHome();
+  if (!win.isMain && win.detachedTab && windowHasZeroTabs(win)) {
+    closeSecondaryWindow(win.id);
+    return;
+  }
+  if (owner === win.scratchpads && owner === win.current() && !openTabs().length) {
+    selectWorkspace(win.home, win);
+  }
+}
+
+function makeDuplicateTabId(baseId: string): string {
+  const hashIdx = baseId.indexOf("#dup_");
+  const root = hashIdx >= 0 ? baseId.slice(0, hashIdx) : baseId;
+  return `${root}#dup_${++dupTabSeq}`;
+}
+
+export function duplicateTab(tabId = activeTabId(), owner = current()): string | null {
+  const tabs = owner.openTabs();
+  const idx = tabs.findIndex((t) => t.id === tabId);
+  if (idx < 0) return null;
+  const src = tabs[idx];
+  const newId = makeDuplicateTabId(src.id);
+  const cloned: WorkbenchTab = isRequest(src)
+    ? {
+        ...deepClone(src),
+        id: newId,
+        loading: false,
+      }
+    : isSchemaTab(src)
+      ? {
+          ...deepClone(src),
+          id: newId,
+          saving: false,
+        }
+      : {
+          ...deepClone(src),
+          id: newId,
+          saving: false,
+        };
+
+  const synced = getSyncedLayout(owner);
+  const sourcePaneId = ownerPaneIdOfTab(synced.root, tabId) ?? synced.focusedPaneId;
+
+  batch(() => {
+    owner.openTabs.update((prev) => {
+      const i = prev.findIndex((t) => t.id === tabId);
+      const next = [...prev];
+      if (i >= 0) next.splice(i + 1, 0, cloned);
+      else next.push(cloned);
+      return next;
+    });
+    const prevUnary = owner.unaryResults()[tabId];
+    if (prevUnary) {
+      owner.unaryResults.update((prev) => ({ ...prev, [newId]: deepClone(prevUnary) }));
+    }
+    const prevStream = owner.streamStates()[tabId];
+    if (prevStream) {
+      const snap = deepClone(prevStream);
+      if (snap.status === "active" || snap.status === "connecting") {
+        snap.status = "idle";
+      }
+      owner.streamStates.update((prev) => ({ ...prev, [newId]: snap }));
+    }
+    const nextLayout = insertTabIntoPane(synced, newId, sourcePaneId, { afterTabId: tabId });
+    owner.layoutState.set(nextLayout);
+    owner.activeTabId.set(newId);
+  });
+  return newId;
+}
+
+export function splitTab(
+  tabId: string,
+  direction: SplitDirection = "right",
+  owner = current(),
+): string | null {
+  const synced = getSyncedLayout(owner);
+  const sourcePaneId = ownerPaneIdOfTab(synced.root, tabId);
+  if (sourcePaneId === null) return null;
+  const newId = duplicateTab(tabId, owner);
+  if (!newId) return null;
+  batch(() => {
+    const nextLayout = splitPaneWithNewTab(getSyncedLayout(owner), sourcePaneId, newId, direction);
+    owner.layoutState.set(nextLayout);
+    owner.activeTabId.set(newId);
+  });
+  return newId;
+}
+
+export function moveTabInPane(
+  tabId: string,
+  targetPaneId: number,
+  options?: { beforeTabId?: string | null; split?: SplitDirection | null },
+  owner = current(),
+) {
+  const synced = getSyncedLayout(owner);
+  const nextLayout = moveTabInLayout(synced, tabId, targetPaneId, options);
+  const focused = findPane(nextLayout.root, nextLayout.focusedPaneId);
+  batch(() => {
+    owner.layoutState.set(nextLayout);
+    if (focused?.activeTabId) owner.activeTabId.set(focused.activeTabId);
+  });
 }
 
 export function toggleSplitRightTab() {
-  if (splitRightTabId()) {
-    splitRightTabId.set(null);
+  const owner = current();
+  const synced = getSyncedLayout(owner);
+  if (listPanes(synced.root).length > 1) {
+    const collapsed = collapseAllSplitsToSinglePane(synced, owner.activeTabId());
+    batch(() => {
+      owner.layoutState.set(collapsed);
+      const focused = findPane(collapsed.root, collapsed.focusedPaneId);
+      if (focused?.activeTabId) owner.activeTabId.set(focused.activeTabId);
+    });
     return;
   }
-  const tabs = workbenchTabs();
-  const cur = activeTabId();
-  const other = tabs.find((t) => t.id !== cur);
+  const cur = owner.activeTabId();
+  const other = owner.openTabs().find((t) => t.id !== cur);
   if (other) {
-    splitRightTabId.set(other.id);
-  } else {
-    notify(
-      tr("再打开一个标签页即可左右分屏对照", "Open another tab to compare side-by-side"),
-      "info",
-    );
+    const sourcePaneId = synced.focusedPaneId;
+    const split = splitPaneWithNewTab(synced, sourcePaneId, other.id, "right");
+    batch(() => {
+      // Keep focus on the active tab's pane so toggling back restores the exact same active tab.
+      owner.layoutState.set({ ...split, focusedPaneId: sourcePaneId });
+      owner.activeTabId.set(cur);
+    });
+    return;
   }
+  if (cur) {
+    splitTab(cur, "right", owner);
+  }
+}
+
+interface TransferredTabPayload {
+  tab: WorkbenchTab;
+  unary?: UnaryResult;
+  stream?: StreamTabState;
+  session?: StreamSession;
+}
+
+function takeTabTransfer(owner: Workspace, tabId: string): TransferredTabPayload | null {
+  const tab = owner.openTabs().find((t) => t.id === tabId);
+  if (!tab) return null;
+  const unary = owner.unaryResults()[tabId];
+  const stream = owner.streamStates()[tabId];
+  const session = owner.sessions.get(tabId);
+  if (session) owner.sessions.delete(tabId);
+  batch(() => {
+    if (unary !== undefined) {
+      owner.unaryResults.update((prev) => {
+        const next = { ...prev };
+        delete next[tabId];
+        return next;
+      });
+    }
+    if (stream !== undefined) {
+      owner.streamStates.update((prev) => {
+        const next = { ...prev };
+        delete next[tabId];
+        return next;
+      });
+    }
+    owner.openTabs.update((prev) => {
+      const next = prev.filter((t) => t.id !== tabId);
+      const nextLayout = syncLayoutWithTabIds(
+        owner.layoutState(),
+        next.map((t) => t.id),
+        owner.activeTabId() === tabId ? "" : owner.activeTabId(),
+      );
+      owner.layoutState.set(nextLayout);
+      const focused = findPane(nextLayout.root, nextLayout.focusedPaneId);
+      owner.activeTabId.set(focused?.activeTabId ?? next[next.length - 1]?.id ?? "");
+      return next;
+    });
+  });
+  return { tab, unary, stream, session };
+}
+
+function receiveTabTransfer(owner: Workspace, payload: TransferredTabPayload): string {
+  const existingIds = new Set(owner.openTabs().map((t) => t.id));
+  const nextId = existingIds.has(payload.tab.id)
+    ? makeDuplicateTabId(payload.tab.id)
+    : payload.tab.id;
+  const tab: WorkbenchTab =
+    nextId === payload.tab.id ? payload.tab : { ...payload.tab, id: nextId };
+  const synced = getSyncedLayout(owner);
+  batch(() => {
+    owner.openTabs.update((prev) => [...prev, tab]);
+    if (payload.unary !== undefined) {
+      owner.unaryResults.update((prev) => ({ ...prev, [nextId]: payload.unary! }));
+    }
+    if (payload.stream !== undefined) {
+      owner.streamStates.update((prev) => ({ ...prev, [nextId]: payload.stream! }));
+    }
+    const nextLayout = insertTabIntoPane(synced, nextId, synced.focusedPaneId);
+    owner.layoutState.set(nextLayout);
+    owner.activeTabId.set(nextId);
+  });
+  if (payload.session) {
+    attachStreamPump(owner, nextId, payload.session);
+  }
+  return nextId;
+}
+
+function createAndRegisterSecondaryWindow(opts?: { detachedTab?: boolean }): WindowSession {
+  const id = `window-${++windowSeq}`;
+  const win = createWindowSession(id, { isMain: false, detachedTab: opts?.detachedTab });
+  windowSessionMap.set(id, win);
+  secondaryWindowIds.update((ids) => [...ids, id]);
+  return win;
+}
+
+export function moveTabToNewWindow(
+  tabId: string,
+  sourceWin = currentWindowSession(),
+): string | null {
+  const srcOwner = sourceWin.current();
+  const payload = takeTabTransfer(srcOwner, tabId);
+  if (!payload) return null;
+
+  const destWin = createAndRegisterSecondaryWindow({ detachedTab: true });
+  batch(() => {
+    if (srcOwner === sourceWin.scratchpads) {
+      receiveTabTransfer(destWin.scratchpads, payload);
+      selectWorkspace(destWin.scratchpads, destWin);
+    } else {
+      const destOwner = createWorkspace(srcOwner.key, destWin.id);
+      destWin.workspaces.set([destOwner]);
+      receiveTabTransfer(destOwner, payload);
+      selectWorkspace(destOwner, destWin);
+    }
+  });
+  desktopWindowHandlers?.open(destWin);
+  notifyWindowFocused(destWin);
+
+  if (!sourceWin.isMain && sourceWin.detachedTab && windowHasZeroTabs(sourceWin)) {
+    closeSecondaryWindow(sourceWin.id);
+  } else if (
+    srcOwner === sourceWin.scratchpads &&
+    srcOwner === sourceWin.current() &&
+    !srcOwner.openTabs().length
+  ) {
+    selectWorkspace(sourceWin.home, sourceWin);
+  }
+  return destWin.id;
+}
+
+export function moveTabToMainWindow(
+  tabId: string,
+  sourceWin = currentWindowSession(),
+) {
+  if (sourceWin.isMain) return;
+  const srcOwner = sourceWin.current();
+  const payload = takeTabTransfer(srcOwner, tabId);
+  if (!payload) return;
+
+  batch(() => {
+    if (srcOwner === sourceWin.scratchpads) {
+      receiveTabTransfer(mainWindowSession.scratchpads, payload);
+      selectWorkspace(mainWindowSession.scratchpads, mainWindowSession);
+    } else {
+      let target = mainWindowSession.workspaces().find((w) => w.key === srcOwner.key);
+      if (!target) {
+        target = createWorkspace(srcOwner.key, mainWindowSession.id);
+        mainWindowSession.workspaces.update((all) => [...all, target!]);
+      }
+      receiveTabTransfer(target, payload);
+      selectWorkspace(target, mainWindowSession);
+    }
+  });
+  desktopWindowHandlers?.focus("main");
+  notifyWindowFocused(mainWindowSession);
+
+  if (windowHasZeroTabs(sourceWin) && (sourceWin.detachedTab || !sourceWin.workspaces().some((w) => w.openTabs().length > 0))) {
+    closeSecondaryWindow(sourceWin.id);
+  }
+}
+
+export async function openProjectInNewWindow(rootPath: string): Promise<string | null> {
+  const target = rootPath.trim();
+  if (!target) return null;
+  const destWin = createAndRegisterSecondaryWindow({ detachedTab: false });
+  desktopWindowHandlers?.open(destWin);
+  notifyWindowFocused(destWin);
+  const ok = await runInWindow(destWin, () => switchProject(target, destWin));
+  if (!ok) {
+    closeSecondaryWindow(destWin.id);
+    return null;
+  }
+  return destWin.id;
+}
+
+export function moveProjectToNewWindow(
+  rootPath: string,
+  sourceWin = currentWindowSession(),
+): string | null {
+  const owner = sourceWin.workspaces().find((w) => w.key === rootPath);
+  if (!owner) {
+    void openProjectInNewWindow(rootPath);
+    return null;
+  }
+  const index = sourceWin.workspaces().indexOf(owner);
+  const remaining = sourceWin.workspaces().filter((w) => w !== owner);
+  const destWin = createAndRegisterSecondaryWindow({ detachedTab: false });
+
+  batch(() => {
+    sourceWin.workspaces.set(remaining);
+    if (owner === sourceWin.current()) {
+      selectWorkspace(remaining[index] ?? remaining[index - 1] ?? sourceWin.home, sourceWin);
+    }
+    owner.windowId = destWin.id;
+    destWin.workspaces.set([owner]);
+    selectWorkspace(owner, destWin);
+  });
+
+  desktopWindowHandlers?.open(destWin);
+  notifyWindowFocused(destWin);
+
+  if (!sourceWin.isMain && remaining.length === 0 && !sourceWin.scratchpads.openTabs().length) {
+    closeSecondaryWindow(sourceWin.id);
+  }
+  return destWin.id;
+}
+
+export function moveProjectToMainWindow(
+  rootPath: string,
+  sourceWin = currentWindowSession(),
+) {
+  if (sourceWin.isMain) return;
+  const owner = sourceWin.workspaces().find((w) => w.key === rootPath);
+  if (!owner) return;
+  const index = sourceWin.workspaces().indexOf(owner);
+  const remaining = sourceWin.workspaces().filter((w) => w !== owner);
+
+  batch(() => {
+    sourceWin.workspaces.set(remaining);
+    if (owner === sourceWin.current()) {
+      selectWorkspace(remaining[index] ?? remaining[index - 1] ?? sourceWin.home, sourceWin);
+    }
+    const existingInMain = mainWindowSession.workspaces().find((w) => w.key === owner.key);
+    if (existingInMain) {
+      const tabIds = owner.openTabs().map((t) => t.id);
+      for (const id of tabIds) {
+        const payload = takeTabTransfer(owner, id);
+        if (payload) receiveTabTransfer(existingInMain, payload);
+      }
+      owner.closed = true;
+      selectWorkspace(existingInMain, mainWindowSession);
+    } else {
+      owner.windowId = mainWindowSession.id;
+      mainWindowSession.workspaces.update((all) => [...all, owner]);
+      selectWorkspace(owner, mainWindowSession);
+    }
+  });
+
+  desktopWindowHandlers?.focus("main");
+  notifyWindowFocused(mainWindowSession);
+
+  if (remaining.length === 0 && !sourceWin.scratchpads.openTabs().length) {
+    closeSecondaryWindow(sourceWin.id);
+  }
+}
+
+export function openNewWindow(mode: "home" | "hub" = "home"): string {
+  const destWin = createAndRegisterSecondaryWindow({ detachedTab: false });
+  if (mode === "hub") {
+    destWin.projectHubOpen.set(true);
+  }
+  desktopWindowHandlers?.open(destWin);
+  notifyWindowFocused(destWin);
+  return destWin.id;
 }
 
 export function setTabMode(tabId: string, mode: WorkbenchMode) {
@@ -1677,8 +2481,9 @@ export async function archiveScratchpadToProject(
   customName = "",
   targetRoot?: string,
 ) {
-  const owner = current();
-  const target = owner === scratchpads ? workspaces().find((w) => w.key === targetRoot) : owner;
+  const win = currentWindowSession();
+  const owner = win.current();
+  const target = owner === win.scratchpads ? win.workspaces().find((w) => w.key === targetRoot) : owner;
   const p = target?.project();
   const tab = requestTab(owner, tabId);
   if (!target || !p?.rootPath || !tab) return;
@@ -1765,12 +2570,14 @@ function moveEndpointTabs(owner: Workspace, paths: Set<string>, folder: string) 
   owner.openTabs.update((tabs) => tabs.map((tab) => {
     if (!isRequest(tab) || !paths.has(tab.relPath)) return tab;
     const relPath = folder + tab.relPath.slice(tab.relPath.lastIndexOf("/"));
-    const id = `tab:${relPath}`;
+    const hashIdx = tab.id.indexOf("#");
+    const suffix = hashIdx >= 0 ? tab.id.slice(hashIdx) : "";
+    const id = `tab:${relPath}${suffix}`;
     moved.set(tab.id, id);
     return { ...tab, id, relPath, endpoint: { ...tab.endpoint, relPath, folderPath: folder } };
   }));
   owner.activeTabId.update((id) => moved.get(id) ?? id);
-  owner.splitRightTabId.update((id) => id ? moved.get(id) ?? id : null);
+  owner.layoutState.update((st) => replaceTabIdsInLayout(st, moved));
   const rekey = <T>(values: Record<string, T>) => {
     const next = { ...values };
     for (const [from, to] of moved) {
@@ -2009,14 +2816,18 @@ export function canDiscardSchemaEdits(tab: SchemaTab): boolean {
 }
 
 export function openSchemaTab(schema?: SchemaDoc) {
-  const p = project();
+  const owner = current();
+  const p = owner.project();
   if (!p) return openProjectHub();
-  const models = workbenchTabs().filter(isSchemaTab);
+  const models = owner.openTabs().filter(isSchemaTab);
   if (schema?.relPath) {
-    const existing = models.find(
-      (t) => t.schema.relPath === schema.relPath || t.originalSchema.relPath === schema.relPath,
+    const existing = findPreferredTab(
+      owner,
+      (t): t is SchemaTab =>
+        isSchemaTab(t) &&
+        (t.schema.relPath === schema.relPath || t.originalSchema.relPath === schema.relPath),
     );
-    if (existing) return activateTab(existing.id);
+    if (existing) return activateTab(existing.id, owner);
   }
   const names = new Set([...(p.schemas ?? []), ...models.map((t) => t.schema)].map((s) => s.name));
   let number = (p.schemas?.length ?? 0) + 1;
@@ -2195,15 +3006,15 @@ export function openProjectSettingsTab(subTab?: ProjectSettingsSubTab) {
   const owner = current();
   const p = owner.project();
   if (!p) return openProjectHub();
-  const existing = owner.openTabs().find(isProjectSettingsTab);
+  const existing = findPreferredTab(owner, isProjectSettingsTab);
   if (existing) {
     batch(() => {
       if (subTab && existing.subTab !== subTab) {
         owner.openTabs.update((tabs) =>
-          tabs.map((t) => (isProjectSettingsTab(t) ? { ...t, subTab } : t)),
+          tabs.map((t) => (isProjectSettingsTab(t) && t.id === existing.id ? { ...t, subTab } : t)),
         );
       }
-      activateTab(existing.id);
+      activateTab(existing.id, owner);
     });
     return;
   }
@@ -2219,51 +3030,76 @@ export function openProjectSettingsTab(subTab?: ProjectSettingsSubTab) {
   };
   batch(() => {
     owner.openTabs.update((tabs) => [...tabs, tab]);
-    activateTab(tab.id);
+    activateTab(tab.id, owner);
   });
 }
 
-export function editProjectSettingsTab(mutator: (prev: ProjectSettingsDoc) => ProjectSettingsDoc) {
-  workbenchTabs.update((tabs) =>
+function resolveProjectSettingsTabId(owner: Workspace, tabId?: string): string | undefined {
+  if (tabId) return tabId;
+  const active = owner.openTabs().find((t) => isProjectSettingsTab(t) && t.id === owner.activeTabId());
+  return active?.id ?? owner.openTabs().find(isProjectSettingsTab)?.id;
+}
+
+export function editProjectSettingsTab(
+  mutator: (prev: ProjectSettingsDoc) => ProjectSettingsDoc,
+  tabId?: string,
+) {
+  const owner = current();
+  const targetId = resolveProjectSettingsTabId(owner, tabId);
+  if (!targetId) return;
+  owner.openTabs.update((tabs) =>
     tabs.map((t) =>
-      isProjectSettingsTab(t)
+      isProjectSettingsTab(t) && t.id === targetId
         ? { ...t, settings: mutator(deepClone(t.settings)), hasDraft: true, error: "" }
         : t,
     ),
   );
 }
 
-export function setProjectSettingsSubTab(subTab: ProjectSettingsSubTab) {
-  workbenchTabs.update((tabs) =>
-    tabs.map((t) => (isProjectSettingsTab(t) ? { ...t, subTab } : t)),
+export function setProjectSettingsSubTab(subTab: ProjectSettingsSubTab, tabId?: string) {
+  const owner = current();
+  const targetId = resolveProjectSettingsTabId(owner, tabId);
+  if (!targetId) return;
+  owner.openTabs.update((tabs) =>
+    tabs.map((t) => (isProjectSettingsTab(t) && t.id === targetId ? { ...t, subTab } : t)),
   );
 }
 
-export function toggleProjectSettingsYaml() {
-  workbenchTabs.update((tabs) =>
-    tabs.map((t) => (isProjectSettingsTab(t) ? { ...t, showYaml: !t.showYaml } : t)),
-  );
-}
-
-export function resetProjectSettingsDraft() {
-  const p = project();
-  if (!p) return;
-  workbenchTabs.update((tabs) =>
+export function toggleProjectSettingsYaml(tabId?: string) {
+  const owner = current();
+  const targetId = resolveProjectSettingsTabId(owner, tabId);
+  if (!targetId) return;
+  owner.openTabs.update((tabs) =>
     tabs.map((t) =>
-      isProjectSettingsTab(t)
+      isProjectSettingsTab(t) && t.id === targetId ? { ...t, showYaml: !t.showYaml } : t,
+    ),
+  );
+}
+
+export function resetProjectSettingsDraft(tabId?: string) {
+  const owner = current();
+  const p = owner.project();
+  const targetId = resolveProjectSettingsTabId(owner, tabId);
+  if (!p || !targetId) return;
+  owner.openTabs.update((tabs) =>
+    tabs.map((t) =>
+      isProjectSettingsTab(t) && t.id === targetId
         ? { ...t, settings: extractProjectSettingsDoc(p), hasDraft: false, error: "" }
         : t,
     ),
   );
 }
 
-export async function saveProjectSettingsTab(owner = current()): Promise<boolean> {
+export async function saveProjectSettingsTab(owner = current(), tabId?: string): Promise<boolean> {
   const p = owner.project();
-  const tab = owner.openTabs().find(isProjectSettingsTab);
+  const targetId = resolveProjectSettingsTabId(owner, tabId);
+  const tab = owner.openTabs().find((t): t is ProjectSettingsTab => isProjectSettingsTab(t) && t.id === targetId);
   if (!p?.rootPath || !tab || tab.saving) return false;
   if (!tab.hasDraft) return true;
   const patchTab = (update: (t: ProjectSettingsTab) => ProjectSettingsTab) =>
-    owner.openTabs.update((tabs) => tabs.map((t) => (isProjectSettingsTab(t) ? update(t) : t)));
+    owner.openTabs.update((tabs) =>
+      tabs.map((t) => (isProjectSettingsTab(t) && t.id === tab.id ? update(t) : t)),
+    );
   const name = tab.settings.name?.trim() ?? "";
   if (!name) {
     patchTab((t) => ({
@@ -2356,15 +3192,18 @@ export function openFolderSettingsTab(folderPath: string, subTab?: FolderSetting
   const clean = folderPath.replace(/^\/+|\/+$/g, "");
   if (!clean) return;
   const tabId = `folder:${clean}`;
-  const existing = owner.openTabs().find((t): t is FolderSettingsTab => isFolderSettingsTab(t) && t.id === tabId);
+  const existing = findPreferredTab(
+    owner,
+    (t): t is FolderSettingsTab => isFolderSettingsTab(t) && t.folderPath === clean,
+  );
   if (existing) {
     batch(() => {
       if (subTab && existing.subTab !== subTab) {
         owner.openTabs.update((tabs) =>
-          tabs.map((t) => (isFolderSettingsTab(t) && t.id === tabId ? { ...t, subTab } : t)),
+          tabs.map((t) => (isFolderSettingsTab(t) && t.id === existing.id ? { ...t, subTab } : t)),
         );
       }
-      activateTab(existing.id);
+      activateTab(existing.id, owner);
     });
     return;
   }
@@ -3038,6 +3877,10 @@ export async function startStreamForTab(tabId: string, bodyOverride?: string, ow
     return;
   }
 
+  attachStreamPump(owner, tabId, session);
+}
+
+function attachStreamPump(owner: Workspace, tabId: string, session: StreamSession) {
   owner.sessions.set(tabId, session);
 
   // Consume 16ms-coalesced batches until stream closes
@@ -3103,10 +3946,11 @@ export async function startStreamForTab(tabId: string, bodyOverride?: string, ow
       if (owner.sessions.get(tabId) === session) {
         owner.sessions.delete(tabId);
       }
-      refreshHomeHistory();
-      if (p?.id && !owner.closed) {
+      refreshHomeHistory(findWindowForWorkspace(owner));
+      const pid = owner.project()?.id;
+      if (pid && !owner.closed) {
         try {
-          owner.historyEntries.set(WorkspaceApi.listHistory(p.id, 80));
+          owner.historyEntries.set(WorkspaceApi.listHistory(pid, 80));
         } catch {
           // ignore
         }
@@ -3634,13 +4478,17 @@ export function replayHistoryEntry(
         owner.openTabs.update((prev) => [...prev, tab]);
       }
 
-      if (owner === current()) activateTab(tabId);
-      else owner.activeTabId.set(tabId);
+      const targetId = existing?.id ?? tabId;
+      if (owner === current()) activateTab(targetId, owner);
+      else {
+        owner.activeTabId.set(targetId);
+        syncOwnerLayout(owner);
+      }
 
       if (replay.unaryResult) {
         owner.unaryResults.update((prev) => ({
           ...prev,
-          [tabId]: replay.unaryResult!,
+          [targetId]: replay.unaryResult!,
         }));
       } else {
         owner.unaryResults.update((prev) => {

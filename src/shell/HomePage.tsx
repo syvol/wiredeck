@@ -14,19 +14,24 @@ import {
   windowSize,
 } from "nsh";
 import { Button, Tooltip } from "nsh/base";
+import { Menu } from "nsh/desktop";
 import type { ProtocolKind } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
 import { tr } from "../i18n";
 import {
+  currentWindowSession,
   hasScratchpads,
   knownProjectProtocols,
   lastProjectRoot,
+  moveProjectToNewWindow,
   notify,
   openHomeImport,
   openProjectHub,
+  openProjectInNewWindow,
   openScratchpadFromHome,
   openWorkspaceItems,
   requestCloseProject,
+  runInWindow,
   scratchpadStreamCount,
   scratchpadTabsSummary,
   switchProject,
@@ -144,6 +149,7 @@ function Stat(props: { icon: TitleIconName; label: string; value: number }) {
 }
 
 function ActiveWorkspaces() {
+  const win = currentWindowSession();
   const expanded = signal(false);
   const visible = computed(() => expanded() ? openWorkspaceItems() : openWorkspaceItems().slice(0, 2));
   return (
@@ -161,14 +167,37 @@ function ActiveWorkspaces() {
       </View>
       <Each of={visible()} key={(item) => item.rootPath}>
         {(item, index) => (
-          <View class="group rounded-xl bg-background border border-border/50 hover:border-primary/50">
+          <View
+            onContextMenu={(ev) => {
+              const path = item().rootPath;
+              void Menu.popup(
+                [
+                  {
+                    label: tr("移至新窗口", "Move to new window"),
+                    onSelect: () => runInWindow(win, () => moveProjectToNewWindow(path, win)),
+                  },
+                  {
+                    label: tr("在新窗口打开", "Open in new window"),
+                    onSelect: () => runInWindow(win, () => void openProjectInNewWindow(path)),
+                  },
+                  { type: "separator" },
+                  {
+                    label: tr("关闭项目", "Close project"),
+                    onSelect: () => runInWindow(win, () => requestCloseProject(path)),
+                  },
+                ],
+                ev.pagePosition,
+              );
+            }}
+            class="group rounded-xl bg-background border border-border/50 hover:border-primary/50"
+          >
             <Button
               testID={`home-open-item-${index()}`}
               accessibilityLabel={tr(`切换到项目 ${item().name}`, `Switch to project ${item().name}`)}
               onPress={() => void switchProject(item().rootPath)}
               class="px-4 py-3.5 gap-3 rounded-xl focus-visible:bg-accent/50"
             >
-              <View class="flex-row items-center gap-3 pr-6">
+              <View class="flex-row items-center gap-3 pr-14">
                 <View class="size-10 rounded-xl items-center justify-center bg-primary/10 shrink-0">
                   <TitleIcon name="folder" size={22} color={token("primary")} />
                 </View>
@@ -194,6 +223,19 @@ function ActiveWorkspaces() {
                 <View class="flex-1" />
                 <ProtocolDots kinds={item().protocols} />
               </View>
+            </Button>
+            <Button
+              testID={`home-window-item-${index()}`}
+              accessibilityLabel={tr(`将「${item().name}」移至新窗口`, `Move "${item().name}" to new window`)}
+              tooltip={
+                <Tooltip placement="top" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
+                  <Text class="text-xs text-popover-foreground">{tr("移至新窗口", "Move to new window")}</Text>
+                </Tooltip>
+              }
+              onPress={() => runInWindow(win, () => moveProjectToNewWindow(item().rootPath, win))}
+              class="absolute top-[22px] right-9 size-6 rounded-md items-center justify-center opacity-50 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent"
+            >
+              <TitleIcon name="externalWindow" size={14} />
             </Button>
             <Button
               testID={`home-close-item-${index()}`}
@@ -262,29 +304,63 @@ function RecentProjects(props: { now: number; dragging: boolean }) {
         <View class="gap-1">
           <Each of={visible()} key={(rp) => rp.rootPath ?? rp.id ?? ""}>
             {(rp, index) => (
-              <Button
-                testID={`home-recent-item-${index()}`}
-                accessibilityLabel={tr(`打开最近项目 ${rp().name || rp().rootPath}`, `Open recent project ${rp().name || rp().rootPath}`)}
-                onPress={() => void switchProject(rp().rootPath ?? "")}
-                class="flex-row items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-muted focus-visible:bg-accent"
+              <View
+                onContextMenu={(ev) => {
+                  const path = rp().rootPath;
+                  if (!path) return;
+                  void Menu.popup(
+                    [
+                      {
+                        label: tr("打开项目", "Open project"),
+                        onSelect: () => void switchProject(path),
+                      },
+                      {
+                        label: tr("在新窗口打开", "Open in new window"),
+                        onSelect: () => void openProjectInNewWindow(path),
+                      },
+                    ],
+                    ev.pagePosition,
+                  );
+                }}
+                class="group flex-row items-center gap-1 rounded-lg hover:bg-muted"
               >
-                <TitleIcon name="folder" size={19} />
-                <View class="min-w-0 flex-1 gap-1">
-                  <View class="flex-row items-center gap-2">
-                    <Text class="text-[13px] font-medium text-foreground shrink line-clamp-1">{rp().name || rp().rootPath}</Text>
-                    <If when={windowSize().width > 1080}>
-                      <ProtocolDots kinds={knownProjectProtocols()[rp().rootPath ?? ""] ?? []} />
-                    </If>
+                <Button
+                  testID={`home-recent-item-${index()}`}
+                  accessibilityLabel={tr(`打开最近项目 ${rp().name || rp().rootPath}`, `Open recent project ${rp().name || rp().rootPath}`)}
+                  onPress={() => void switchProject(rp().rootPath ?? "")}
+                  class="flex-1 min-w-0 flex-row items-center gap-2.5 px-2 py-2 rounded-lg focus-visible:bg-accent"
+                >
+                  <TitleIcon name="folder" size={19} />
+                  <View class="min-w-0 flex-1 gap-1">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-[13px] font-medium text-foreground shrink line-clamp-1">{rp().name || rp().rootPath}</Text>
+                      <If when={windowSize().width > 1080}>
+                        <ProtocolDots kinds={knownProjectProtocols()[rp().rootPath ?? ""] ?? []} />
+                      </If>
+                    </View>
+                    <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>
+                      {rp().rootPath}
+                    </Text>
                   </View>
-                  <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>
-                    {rp().rootPath}
-                  </Text>
-                </View>
-                <If when={rp().activeEnv}>
-                  <EnvironmentBadge name={rp().activeEnv ?? ""} />
-                </If>
-                <Text class="text-[11px] text-muted-foreground shrink-0">{relativeTime(rp().lastOpenedAt, props.now)}</Text>
-              </Button>
+                  <If when={rp().activeEnv}>
+                    <EnvironmentBadge name={rp().activeEnv ?? ""} />
+                  </If>
+                  <Text class="text-[11px] text-muted-foreground shrink-0">{relativeTime(rp().lastOpenedAt, props.now)}</Text>
+                </Button>
+                <Button
+                  testID={`home-recent-window-${index()}`}
+                  accessibilityLabel={tr(`在新窗口打开 ${rp().name || rp().rootPath}`, `Open ${rp().name || rp().rootPath} in new window`)}
+                  tooltip={
+                    <Tooltip placement="top" class="bg-popover border border-border px-2 py-1 rounded-md shadow-md">
+                      <Text class="text-xs text-popover-foreground">{tr("在新窗口打开", "Open in new window")}</Text>
+                    </Tooltip>
+                  }
+                  onPress={() => void openProjectInNewWindow(rp().rootPath ?? "")}
+                  class="size-7 mr-1 rounded-md items-center justify-center opacity-50 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent shrink-0"
+                >
+                  <TitleIcon name="externalWindow" size={14} />
+                </Button>
+              </View>
             )}
           </Each>
         </View>

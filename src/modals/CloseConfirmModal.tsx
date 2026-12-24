@@ -15,6 +15,7 @@ import {
   closingSchema,
   closingSettingsTab,
   confirmCloseProject,
+  confirmCloseSecondaryWindow,
   discardRequestTab,
   discardSchemaTab,
   discardSettingsTab,
@@ -219,6 +220,38 @@ export function CloseConfirmModal() {
             >
               <Text class="text-xs font-semibold text-white">
                 {tr("确认关闭项目", "Close Project")}
+              </Text>
+            </Button>
+          </View>
+        </If>
+
+        <If when={closeConfirmKind() === "window"}>
+          <View class="gap-1.5">
+            <Text class="text-sm font-bold text-foreground">
+              {tr("确认关闭此窗口？", "Close this window?")}
+            </Text>
+            <Text class="text-xs text-muted-foreground">
+              {tr(
+                "关闭此窗口会断开其中的活动连接，并丢弃未归档的速调请求和未保存的文档修改。其他窗口不受影响。",
+                "Closing this window disconnects its active streams and discards unarchived scratchpads and unsaved spec edits. Other windows remain open.",
+              )}
+            </Text>
+          </View>
+          <View class="flex-row items-center justify-end gap-2 pt-1">
+            <Button
+              testID="close-confirm-cancel-btn"
+              onPress={dismissClose}
+              class="h-8 px-3 rounded bg-secondary hover:bg-accent border border-border items-center justify-center"
+            >
+              <Text class="text-xs text-secondary-foreground">{tr("取消", "Cancel")}</Text>
+            </Button>
+            <Button
+              testID="close-confirm-window-btn"
+              onPress={() => confirmCloseSecondaryWindow()}
+              class="h-8 px-4 rounded bg-destructive items-center justify-center"
+            >
+              <Text class="text-xs font-semibold text-white">
+                {tr("确认关闭窗口", "Close Window")}
               </Text>
             </Button>
           </View>

@@ -33,6 +33,7 @@ const paths = {
   plus: "M5 12h14M12 5v14",
   arrowRight: "M5 12h14M13 6l6 6-6 6",
   arrowUpRight: "M6 18 18 6M6 6h12v12",
+  externalWindow: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3",
   send: "m21 3-7 18-4-7-7-4zM10 14 21 3",
   pulse: "M2 12h5l3-9 4 18 3-9h5",
   stream: "M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4",

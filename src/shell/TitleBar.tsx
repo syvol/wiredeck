@@ -1,19 +1,26 @@
 import { computed, platform, Scroll, signal, Text, token, View, windowSize } from "nsh";
 import { Button, Popover, TitleBar, Tooltip } from "nsh/base";
+import { Menu } from "nsh/desktop";
 import { tr } from "../i18n";
 import { formatKeystroke, resolveShortcut } from "../state/shortcuts";
 import {
   checkExternalProjectChanges,
   commandOpen,
+  currentWindowSession,
   globalSettings,
   hasScratchpads,
   isHome,
+  moveProjectToMainWindow,
+  moveProjectToNewWindow,
   openGlobalSettings,
+  openNewWindow,
   openProjectHub,
+  openProjectInNewWindow,
   openProjectSettingsTab,
   openProjects,
   project,
   requestCloseProject,
+  runInWindow,
   scratchpadModalOpen,
   showHome,
   showScratchpads,
@@ -55,6 +62,7 @@ function ToolButton(props: {
 }
 
 function ProjectTabs() {
+  const win = currentWindowSession();
   const strip = createTabStrip(workspaceKey);
   const compact = computed(() => windowSize().width < 1100);
   return (
@@ -74,6 +82,54 @@ function ProjectTabs() {
             return (
               <View
                 ref={tabRef}
+                onContextMenu={(ev) => {
+                  void Menu.popup(
+                    [
+                      {
+                        label: tr("在新窗口打开", "Open in new window"),
+                        onSelect: () => runInWindow(win, () => void openProjectInNewWindow(path)),
+                      },
+                      {
+                        label: tr("移至新窗口", "Move to new window"),
+                        onSelect: () => runInWindow(win, () => moveProjectToNewWindow(path, win)),
+                      },
+                      ...(!win.isMain
+                        ? [
+                            {
+                              label: tr("移至主窗口", "Move to main window"),
+                              onSelect: () =>
+                                runInWindow(win, () => moveProjectToMainWindow(path, win)),
+                            },
+                          ]
+                        : []),
+                      { type: "separator" },
+                      {
+                        label: tr("项目设置", "Project Settings"),
+                        onSelect: () =>
+                          runInWindow(win, () => {
+                            void switchProject(path, win).then((ok) => {
+                              if (ok) runInWindow(win, () => openProjectSettingsTab());
+                            });
+                          }),
+                      },
+                      {
+                        label: tr("重新加载项目", "Reload Project"),
+                        onSelect: () =>
+                          runInWindow(win, () => {
+                            void switchProject(path, win).then((ok) => {
+                              if (ok) runInWindow(win, () => void checkExternalProjectChanges(true));
+                            });
+                          }),
+                      },
+                      { type: "separator" },
+                      {
+                        label: tr("关闭项目", "Close project"),
+                        onSelect: () => runInWindow(win, () => requestCloseProject(path)),
+                      },
+                    ],
+                    ev.pagePosition,
+                  );
+                }}
                 class={selected()
                   ? "h-[30px] flex-row items-center rounded-md bg-accent border border-primary/25 pr-1 shrink-0"
                   : "group h-[30px] flex-row items-center rounded-md hover:bg-accent/60 border border-transparent pr-1 shrink-0"}
@@ -126,6 +182,7 @@ function ProjectTabs() {
 }
 
 function ProjectMenu() {
+  const win = currentWindowSession();
   const open = signal(false);
   const close = () => open.set(false);
   return (
@@ -191,6 +248,12 @@ function ProjectMenu() {
                       <If when={selected()}><TitleIcon name="check" /></If>
                     </Button>
                     <ToolButton
+                      id={`move-project-window-${index()}`}
+                      icon="externalWindow"
+                      label={tr(`将「${item().name}」移至新窗口`, `Move "${item().name}" to new window`)}
+                      onPress={() => { close(); runInWindow(win, () => moveProjectToNewWindow(item().rootPath!, win)); }}
+                    />
+                    <ToolButton
                       id={`close-project-${index()}`}
                       icon="close"
                       label={tr(`关闭项目「${item().name}」`, `Close project "${item().name}"`)}
@@ -205,14 +268,22 @@ function ProjectMenu() {
             <Text class="px-2 py-1.5 text-[11px] text-muted-foreground">{tr("最近打开", "Recent")}</Text>
             <Each of={unopenedRecentProjects().slice(0, 5)} key={(p) => p.rootPath ?? ""}>
               {(item, index) => (
-                <Button
-                  testID={`recent-project-${index()}`}
-                  onPress={() => { close(); void switchProject(item().rootPath!); }}
-                  class="px-2 py-1.5 rounded-md hover:bg-accent items-start gap-0.5"
-                >
-                  <Text class="text-xs font-medium text-foreground line-clamp-1">{item().name}</Text>
-                  <Text class="text-[11px] text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>{item().rootPath}</Text>
-                </Button>
+                <View class="flex-row items-center">
+                  <Button
+                    testID={`recent-project-${index()}`}
+                    onPress={() => { close(); void switchProject(item().rootPath!); }}
+                    class="flex-1 min-w-0 px-2 py-1.5 rounded-md hover:bg-accent items-start gap-0.5"
+                  >
+                    <Text class="text-xs font-medium text-foreground line-clamp-1">{item().name}</Text>
+                    <Text class="text-[11px] text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>{item().rootPath}</Text>
+                  </Button>
+                  <ToolButton
+                    id={`open-recent-window-${index()}`}
+                    icon="externalWindow"
+                    label={tr(`在新窗口打开「${item().name}」`, `Open "${item().name}" in new window`)}
+                    onPress={() => { close(); void openProjectInNewWindow(item().rootPath!); }}
+                  />
+                </View>
               )}
             </Each>
           </If>
@@ -245,6 +316,12 @@ function ProjectMenu() {
           <TitleIcon name="plus" />
           <Text class="text-xs font-medium text-foreground">
             {tr("打开或新建项目…", "Open or Create Project…")}
+          </Text>
+        </Button>
+        <Button testID="new-window-btn" onPress={() => { close(); openNewWindow("home"); }} class="h-8 px-2 rounded-md hover:bg-accent flex-row items-center gap-2">
+          <TitleIcon name="externalWindow" />
+          <Text class="text-xs font-medium text-foreground">
+            {tr("新建窗口", "New Window")}
           </Text>
         </Button>
       </View>

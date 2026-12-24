@@ -6,6 +6,7 @@
 
 import { computed, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Tab, Tabs } from "nsh/base";
+import { Menu } from "nsh/desktop";
 import { WorkspaceApi } from "wiredeck-native";
 import { AppSelect } from "../editors/AppSelect";
 import { tr } from "../i18n";
@@ -16,6 +17,7 @@ import {
   checkExternalProjectChanges,
   createNewProjectAt,
   notify,
+  openProjectInNewWindow,
   openProjects,
   openTabs,
   pendingCloseAfterArchiveTabId,
@@ -100,6 +102,16 @@ export function ProjectHubModal() {
     if (!p) return;
     const ok = await switchProject(p);
     if (ok) {
+      openDirPath.set("");
+      closeModal();
+    }
+  };
+
+  const handleOpenNewWindowSubmit = async () => {
+    const p = openDirPath().trim();
+    if (!p) return;
+    const winId = await openProjectInNewWindow(p);
+    if (winId) {
       openDirPath.set("");
       closeModal();
     }
@@ -432,6 +444,16 @@ export function ProjectHubModal() {
                     {tr("加载目录", "Load Folder")}
                   </Text>
                 </Button>
+                <Button
+                  testID="open-project-new-window-btn"
+                  onPress={() => void handleOpenNewWindowSubmit()}
+                  class="h-8 px-2.5 rounded bg-secondary hover:bg-accent border border-border flex-row items-center gap-1.5 shrink-0"
+                >
+                  <TitleIcon name="externalWindow" size={14} />
+                  <Text class="text-xs font-medium text-secondary-foreground">
+                    {tr("新窗口打开", "New Window")}
+                  </Text>
+                </Button>
               </View>
             </View>
 
@@ -442,37 +464,80 @@ export function ProjectHubModal() {
               <Scroll class="flex-1">
                 <View class="gap-1.5">
                   <Each of={recentProjects()} key={(rp) => rp.rootPath ?? rp.id ?? ""}>
-                    {(rp) => (
-                      <Button
-                        onPress={() => {
-                          if (rp().rootPath) {
-                            void switchProject(rp().rootPath ?? "").then((ok) => {
-                              if (ok) closeModal();
-                            });
-                          }
+                    {(rp, idx) => (
+                      <View
+                        onContextMenu={(ev) => {
+                          const rootPath = rp().rootPath;
+                          if (!rootPath) return;
+                          void Menu.popup(
+                            [
+                              {
+                                label: tr("在当前窗口打开", "Open in current window"),
+                                onSelect: () => {
+                                  void switchProject(rootPath).then((ok) => {
+                                    if (ok) closeModal();
+                                  });
+                                },
+                              },
+                              {
+                                label: tr("在新窗口打开", "Open in new window"),
+                                onSelect: () => {
+                                  void openProjectInNewWindow(rootPath).then((winId) => {
+                                    if (winId) closeModal();
+                                  });
+                                },
+                              },
+                            ],
+                            ev.pagePosition,
+                          );
                         }}
                         class={
                           rp().rootPath === project()?.rootPath
-                            ? "p-2.5 rounded-md bg-primary/10 border border-primary/50 items-start gap-0.5"
-                            : "p-2.5 rounded-md bg-background border border-border hover:bg-accent/50 hover:border-primary/40 items-start gap-0.5"
+                            ? "flex-row items-center gap-1.5 rounded-md bg-primary/10 border border-primary/50 pr-1.5"
+                            : "flex-row items-center gap-1.5 rounded-md bg-background border border-border hover:bg-accent/50 hover:border-primary/40 pr-1.5"
                         }
                       >
-                        <View class="w-full flex-row items-center justify-between gap-2">
-                          <Text class="text-xs font-semibold text-foreground line-clamp-1">
-                            {rp().name}
-                          </Text>
-                          <If when={openProjects().some((p) => p.rootPath === rp().rootPath)}>
-                            <Text class="text-[10px] font-semibold text-primary shrink-0">
-                              {rp().rootPath === project()?.rootPath
-                                ? tr("当前项目", "Current")
-                                : tr("已打开", "Open")}
+                        <Button
+                          onPress={() => {
+                            if (rp().rootPath) {
+                              void switchProject(rp().rootPath ?? "").then((ok) => {
+                                if (ok) closeModal();
+                              });
+                            }
+                          }}
+                          class="flex-1 min-w-0 p-2.5 items-start gap-0.5"
+                        >
+                          <View class="w-full flex-row items-center justify-between gap-2">
+                            <Text class="text-xs font-semibold text-foreground line-clamp-1">
+                              {rp().name}
                             </Text>
-                          </If>
-                        </View>
-                        <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>
-                          {rp().rootPath}
-                        </Text>
-                      </Button>
+                            <If when={openProjects().some((p) => p.rootPath === rp().rootPath)}>
+                              <Text class="text-[10px] font-semibold text-primary shrink-0">
+                                {rp().rootPath === project()?.rootPath
+                                  ? tr("当前项目", "Current")
+                                  : tr("已打开", "Open")}
+                              </Text>
+                            </If>
+                          </View>
+                          <Text class="text-[11px] font-mono text-muted-foreground line-clamp-1" style={{ textOverflow: "ellipsis-middle" }}>
+                            {rp().rootPath}
+                          </Text>
+                        </Button>
+                        <Button
+                          testID={`hub-recent-window-${idx()}`}
+                          accessibilityLabel={tr(`在新窗口打开 ${rp().name}`, `Open ${rp().name} in new window`)}
+                          onPress={() => {
+                            if (rp().rootPath) {
+                              void openProjectInNewWindow(rp().rootPath ?? "").then((winId) => {
+                                if (winId) closeModal();
+                              });
+                            }
+                          }}
+                          class="size-7 rounded-md hover:bg-accent items-center justify-center shrink-0"
+                        >
+                          <TitleIcon name="externalWindow" size={14} />
+                        </Button>
+                      </View>
                     )}
                   </Each>
                 </View>
