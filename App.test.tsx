@@ -2414,6 +2414,7 @@ test("gRPC keeps service and method in one row, searches RPCs and switches betwe
   expect(app.texts()).toContain("GetOrder");
   expect(app.texts()).toContain("调用");
   expect(app.value("grpc-message")).toBe(original);
+  await app.type("grpc-address", "127.0.0.1:50052");
   await app.press("grpc-method-picker");
   await app.press("grpc-proto-switch");
   await app.press("grpc-proto-all");
@@ -2426,11 +2427,14 @@ test("gRPC keeps service and method in one row, searches RPCs and switches betwe
   await app.waitFor("grpc-method-popup");
   expect(app.shows("grpc-proto-switch")).toBe(false);
   expect(app.shows("grpc-proto-browse")).toBe(false);
-  expect(app.shows("grpc-address")).toBe(false);
+  expect(app.value("grpc-address")).toBe("127.0.0.1:50052");
   expect(app.shows("grpc-reload")).toBe(true);
   await app.keyboard.press("Escape");
   await app.press("grpc-source");
   await app.press("Proto 文件");
   await app.waitFor("grpc-generate-example");
+  await app.press("grpc-target");
+  await app.press("order_grpc");
+  expect(app.value("grpc-address")).toBe("");
   expect(app.texts()).toContain("WatchOrder");
 });

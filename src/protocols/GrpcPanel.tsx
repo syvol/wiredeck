@@ -55,7 +55,6 @@ export function GrpcPanel(props: GrpcPanelProps) {
   const isUnary = computed(() => (selectedMethod()?.callType || "unary") === "unary" && !isStreamingActive());
   const busy = () => isStreamingActive() || props.tab().loading;
   const hasServices = () => !!Object.keys(activeEnvironment()?.services ?? {}).length;
-  const direct = () => !hasServices() || /^https?:\/\//i.test(ep().path || "");
   const address = () => ep().path?.startsWith("/") || ep().path?.endsWith(".proto") ? "" : ep().path || "";
   function changeSource(changes: Partial<OpenTab["endpoint"]>) {
     const id = props.tab().id;
@@ -97,14 +96,6 @@ export function GrpcPanel(props: GrpcPanelProps) {
     }
     return list;
   });
-  const serviceTriggerLabel = computed(() => {
-    const explicitSvc = (props.tab().endpoint.service ?? "").trim();
-    const resolved = resolvedService();
-    if (explicitSvc) {
-      return resolved.fallback && resolved.url ? `${explicitSvc} → ${resolved.key}` : explicitSvc;
-    }
-    return resolved.key;
-  });
 
   return (
     <View class="flex-1 flex-col gap-2 overflow-hidden">
@@ -130,33 +121,34 @@ export function GrpcPanel(props: GrpcPanelProps) {
             </View>
           }
         />
-        <If when={!direct()} else={
-          <Input testID="grpc-address" disabled={busy()} value={address()} placeholder="host:port"
+        <View class={`h-8 flex-row items-center bg-card border border-input rounded-md shrink-0 ${compact() ? "w-32" : "w-56"}`}>
+          <Input testID="grpc-address" disabled={busy()} value={address()} placeholder={resolvedService().url || "host:port"}
             onChange={e => {
               updateTabDraft(props.tab().id, old => ({ ...old, path: e.value }));
             }}
-            onSubmit={() => void discoverGrpcForTab(props.tab().id)}
-            class={`h-8 px-2 text-xs font-mono bg-card text-foreground border border-input rounded-md ${compact() ? "w-24" : "w-44"}`} />
-        }>
-          <AppSelect testID="grpc-target" disabled={busy()}
-            value={ep().service?.trim() || resolvedService().key} options={serviceOptions()}
-            onChange={value => {
-              if (!value || value === ep().service) return;
-              if (reflection()) changeSource({ service: value });
-              else updateTabDraft(props.tab().id, e => ({ ...e, service: value }));
-            }}
-            popupClass="min-w-80"
-            trigger={
-              <View class={`h-8 px-2 flex-row items-center gap-1.5 rounded-md bg-card hover:bg-accent border border-input ${compact() ? "max-w-24" : "max-w-44"}`}>
-                <Text class="text-[11px] font-mono text-foreground shrink min-w-0 line-clamp-1">{serviceTriggerLabel()}</Text>
-                <TitleIcon name="chevron" size={12} />
-              </View>
-            }
-          />
-        </If>
+            onSubmit={() => { if (reflection()) void discoverGrpcForTab(props.tab().id); }}
+            class="flex-1 min-w-0 h-7 px-2 text-xs font-mono text-foreground" />
+          <If when={hasServices()}>
+            <AppSelect testID="grpc-target" disabled={busy()}
+              value={address().trim() ? null : ep().service?.trim() || resolvedService().key} options={serviceOptions()}
+              onChange={value => {
+                if (!value) return;
+                const changes = { service: value, path: address() ? "" : ep().path };
+                if (reflection()) changeSource(changes);
+                else updateTabDraft(props.tab().id, e => ({ ...e, ...changes }));
+              }}
+              popupClass="min-w-80"
+              trigger={
+                <View class="h-7 w-7 items-center justify-center rounded-md hover:bg-accent">
+                  <TitleIcon name="chevron" size={12} />
+                </View>
+              }
+            />
+          </If>
+        </View>
         <GrpcMethodPicker tab={props.tab} disabled={busy()} compact={compact()} />
         <Button testID="grpc-invoke-btn"
-          disabled={!isStreamingActive() && (props.tab().loading || !selectedMethod() || (direct() && !address().trim()))}
+          disabled={!isStreamingActive() && (props.tab().loading || !selectedMethod() || (!address().trim() && !resolvedService().url))}
           onPress={() => void executeActiveAction(props.tab().id)}
           class={`h-8 flex-row gap-1.5 px-3 rounded-md items-center justify-center shrink-0 disabled:opacity-45 ${isStreamingActive() ? "bg-destructive" : "bg-primary hover:bg-primary/90"}`}>
           <Text class="text-xs font-semibold text-primary-foreground">

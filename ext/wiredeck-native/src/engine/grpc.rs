@@ -881,7 +881,9 @@ fn resolve_grpc_target(
     vars: &BTreeMap<String, String>,
 ) -> String {
     let raw_path = interpolate(endpoint.path.trim(), vars);
-    if raw_path.starts_with("http://") || raw_path.starts_with("https://") {
+    // Legacy RPC paths and proto files use the environment. An explicit target
+    // must win even when malformed so we never silently call another server.
+    if !raw_path.is_empty() && !raw_path.starts_with('/') && !raw_path.ends_with(".proto") {
         return raw_path;
     }
     let svc_key = effective_service_key(endpoint, &project.folders);
@@ -1183,6 +1185,32 @@ fn decode_reflection_file_descriptors(resp_bytes: &[u8]) -> Vec<Vec<u8>> {
 mod tests {
     use super::*;
     use prost_types::{DescriptorProto, MethodDescriptorProto, ServiceDescriptorProto};
+
+    #[test]
+    fn grpc_manual_target_overrides_environment() {
+        let project = ProjectData {
+            environments: vec![crate::model::EnvironmentDoc {
+                id: "dev".into(),
+                services: BTreeMap::from([("orders".into(), "env:50051".into())]),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let resolve = |path: &str| {
+            let endpoint = EndpointDoc {
+                service: "orders".into(),
+                path: path.into(),
+                ..Default::default()
+            };
+            resolve_grpc_target(&endpoint, &project, "dev", &BTreeMap::new())
+        };
+        for path in ["", "/Order/Get", "order.proto"] {
+            assert_eq!(resolve(path), "env:50051");
+        }
+        for host in ["localhost:50052", "https://manual:8443", "manual:bad"] {
+            assert_eq!(resolve(host), host);
+        }
+    }
 
     fn reflection_frame(files: Vec<FileDescriptorProto>) -> Vec<u8> {
         // FileDescriptorResponse and FileDescriptorSet both encode files as field 1.
