@@ -40,6 +40,7 @@ export function GrpcMethodPicker(props: { tab: () => OpenTab; disabled: boolean;
   const local = () => ep().grpcSchemaMode !== "reflection";
   const discovery = () => props.tab().grpcDiscovery;
   const selected = computed(() => grpcMethodForTab(props.tab()));
+  const hasPresetRpc = () => Boolean(ep().grpcService && ep().grpcMethod);
   const file = () => ep().grpcProtoFile || "";
   const fileLabel = () => file() || (project() ? tr("全部项目文件", "All project files") : tr("选择 .proto 文件", "Choose .proto file"));
   const open = signal(false);
@@ -128,7 +129,7 @@ export function GrpcMethodPicker(props: { tab: () => OpenTab; disabled: boolean;
       trigger={
         <View testID="grpc-method-picker" accessibilityLabel={tr("选择服务和方法", "Select service and method")}
           class="h-8 flex-row items-center gap-1.5 px-2.5 min-w-0 rounded-md border border-input bg-card hover:border-primary/60">
-          <If when={!!selected()} else={
+          <If when={!!selected() || hasPresetRpc()} else={
             <Text class={discovery()?.error ? "flex-1 text-xs text-destructive line-clamp-1" : "flex-1 text-xs text-muted-foreground line-clamp-1"}>
               {discovery()?.pending ? tr("正在加载方法…", "Loading methods…")
                 : discovery()?.error ? tr("加载失败，点击重试", "Load failed · Retry")
@@ -143,7 +144,21 @@ export function GrpcMethodPicker(props: { tab: () => OpenTab; disabled: boolean;
             </If>
             <Text class="text-xs font-mono font-semibold text-foreground flex-1 min-w-0 line-clamp-1">{ep().grpcMethod}</Text>
             <If when={!props.compact}>
-              <Text class="text-[10px] font-medium text-primary bg-primary/10 px-1.5 py-0.5 rounded shrink-0">{callLabel(selected()?.callType)}</Text>
+              <If when={!selected() && !!discovery()?.pending} else={
+                <If when={!selected() && !!discovery()?.error} else={
+                  <Text class="text-[10px] font-medium text-primary bg-primary/10 px-1.5 py-0.5 rounded shrink-0">
+                    {callLabel(selected()?.callType || ep().grpcCallType)}
+                  </Text>
+                }>
+                  <Text class="text-[10px] font-medium text-destructive bg-destructive/10 px-1.5 py-0.5 rounded shrink-0">
+                    {tr("重试", "Retry")}
+                  </Text>
+                </If>
+              }>
+                <Text class="text-[10px] font-medium text-muted-foreground bg-muted px-1.5 py-0.5 rounded shrink-0">
+                  {tr("加载中…", "Loading…")}
+                </Text>
+              </If>
             </If>
           </If>
           <TitleIcon name="chevron" size={13} />

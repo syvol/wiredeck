@@ -50,10 +50,11 @@ export function GrpcPanel(props: GrpcPanelProps) {
   const ep = () => props.tab().endpoint;
   const reflection = () => ep().grpcSchemaMode === "reflection";
   const selectedMethod = computed(() => grpcMethodForTab(props.tab()));
+  const hasRpc = () => Boolean(selectedMethod() || (ep().grpcService && ep().grpcMethod));
   const isStreamingActive = computed(
     () => st()?.status === "active" || st()?.status === "connecting",
   );
-  const isUnary = computed(() => (selectedMethod()?.callType || "unary") === "unary" && !isStreamingActive());
+  const isUnary = computed(() => (selectedMethod()?.callType || ep().grpcCallType || "unary") === "unary" && !isStreamingActive());
   const busy = () => isStreamingActive() || props.tab().loading;
   const hasServices = () => !!Object.keys(activeEnvironment()?.services ?? {}).length;
   const address = () => ep().path?.startsWith("/") || ep().path?.endsWith(".proto") ? "" : ep().path || "";
@@ -149,7 +150,7 @@ export function GrpcPanel(props: GrpcPanelProps) {
         </View>
         <GrpcMethodPicker tab={props.tab} disabled={busy()} compact={compact()} />
         <Button testID="grpc-invoke-btn"
-          disabled={!isStreamingActive() && (props.tab().loading || !selectedMethod() || (!address().trim() && !resolvedService().url))}
+          disabled={!isStreamingActive() && (props.tab().loading || !hasRpc() || (!address().trim() && !resolvedService().url))}
           onPress={() => void executeActiveAction(props.tab().id)}
           class={`h-8 flex-row gap-1.5 px-3 rounded-md items-center justify-center shrink-0 disabled:opacity-45 ${isStreamingActive() ? "bg-destructive" : "bg-primary hover:bg-primary/90"}`}>
           <Text class="text-xs font-semibold text-primary-foreground">

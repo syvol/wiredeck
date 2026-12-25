@@ -1617,6 +1617,7 @@ export function createScratchpadTab(
   initialDoc?: EndpointDoc,
 ): string {
   if (isHome()) showScratchpads();
+  const owner = current();
   const id = `scratch:${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   const ep: EndpointDoc = initialDoc
     ? { ...deepClone(initialDoc), relPath: "" }
@@ -1677,17 +1678,31 @@ export function createScratchpadTab(
     endpoint: ep,
     loading: false,
     error: "",
-    resolvedUrl: computeResolvedUrl(ep),
-    diagnostics: computeBodyDiagnostics(ep),
+    resolvedUrl: computeResolvedUrl(ep, owner),
+    diagnostics: computeBodyDiagnostics(ep, owner),
     grpcServices: [],
   };
 
   batch(() => {
-    const owner = current();
     owner.openTabs.update((prev) => [...prev, tab]);
     owner.activeTabId.set(id);
     syncOwnerLayout(owner);
   });
+
+  if (ep.kind === "grpc") {
+    const envServices =
+      owner.project()?.environments?.find((e) => e.id === owner.activeEnvId())?.services ?? {};
+    const hasReflectionTarget =
+      Boolean(ep.path?.trim() && !ep.path.startsWith("/") && !ep.path.endsWith(".proto")) ||
+      Object.keys(envServices).length > 0;
+    const shouldDiscover =
+      ep.grpcSchemaMode === "reflection"
+        ? hasReflectionTarget
+        : Boolean(ep.grpcProtoFile || owner.project());
+    if (shouldDiscover) {
+      void discoverGrpcForTab(id, owner);
+    }
+  }
   return id;
 }
 
@@ -3681,7 +3696,31 @@ export async function executeActiveAction(tabId: string) {
     const status = streamStates()[tabId]?.status;
     if (status === "active" || status === "connecting") return stopStream(tabId);
     if (tab.loading) return;
-    const method = grpcMethodForTab(tab);
+    let method = grpcMethodForTab(tab);
+    if (!method && tab.endpoint.grpcService && tab.endpoint.grpcMethod) {
+      await discoverGrpcForTab(tabId);
+      const refreshed = openTabs().find((t) => t.id === tabId);
+      if (!refreshed) return;
+      method = grpcMethodForTab(refreshed);
+      if (!method) {
+        if (refreshed.grpcDiscovery?.error) {
+          notify(
+            tr(
+              `gRPC 方法加载失败: ${refreshed.grpcDiscovery.error}`,
+              `Failed to load gRPC method: ${refreshed.grpcDiscovery.error}`,
+            ),
+            "error",
+          );
+          return;
+        }
+        if ((refreshed.endpoint.grpcCallType || "unary") === "unary") {
+          await sendGrpcUnaryForTab(tabId);
+        } else {
+          await startStreamForTab(tabId);
+        }
+        return;
+      }
+    }
     if (!method) {
       notify(tr("请先选择 gRPC 方法", "Select a gRPC method first"), "warn");
       return;
@@ -4553,8 +4592,10 @@ export function replayHistoryEntry(
     const resolvedUrl = computeResolvedUrl(nextEp, owner);
     const diagnostics = computeBodyDiagnostics(nextEp, owner);
 
+    const existing = requestByPath(owner, match.relPath ?? "");
+    const targetId = existing?.id ?? tabId;
+
     batch(() => {
-      const existing = requestByPath(owner, match.relPath ?? "");
       if (existing) {
         owner.openTabs.update((tabs) =>
           tabs.map((t) =>
@@ -4593,7 +4634,6 @@ export function replayHistoryEntry(
         owner.openTabs.update((prev) => [...prev, tab]);
       }
 
-      const targetId = existing?.id ?? tabId;
       if (owner === current()) activateTab(targetId, owner);
       else {
         owner.activeTabId.set(targetId);
@@ -4607,9 +4647,9 @@ export function replayHistoryEntry(
         }));
       } else {
         owner.unaryResults.update((prev) => {
-          if (!(tabId in prev)) return prev;
+          if (!(targetId in prev)) return prev;
           const next = { ...prev };
-          delete next[tabId];
+          delete next[targetId];
           return next;
         });
       }
@@ -4617,7 +4657,7 @@ export function replayHistoryEntry(
       if (replay.aiTelemetry) {
         owner.streamStates.update((prev) => ({
           ...prev,
-          [tabId]: {
+          [targetId]: {
             ...defaultStreamState(),
             status: "closed",
             aiTelemetry: replay.aiTelemetry!,
@@ -4627,9 +4667,9 @@ export function replayHistoryEntry(
     });
 
     if (nextEp.kind === "grpc") {
-      void discoverGrpcForTab(tabId, owner);
+      void discoverGrpcForTab(targetId, owner);
     }
-    return tabId;
+    return targetId;
   }
 
   const scratchEp: EndpointDoc = deepClone(

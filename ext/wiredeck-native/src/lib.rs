@@ -153,6 +153,182 @@ impl nsh_core::fake::Fake for TestSupportFake {
                 });
                 Ok(nsh_core::JsonValue::String(format!("http://127.0.0.1:{port}")))
             }
+            "startGrpcReflectionServer" => {
+                use bytes::Bytes;
+                use http::{Response, StatusCode};
+                use http_body_util::{BodyExt, Full};
+                use hyper::service::service_fn;
+                use hyper_util::rt::{TokioExecutor, TokioIo};
+                use prost::Message;
+                use prost_types::FileDescriptorSet;
+
+                let proto_src = r#"
+                    syntax = "proto3";
+                    package order.v1;
+                    service OrderService {
+                        rpc GetOrder(.order.v1.OrderRequest) returns (.order.v1.OrderReply);
+                        rpc WatchOrder(.order.v1.OrderRequest) returns (stream .order.v1.OrderEvent);
+                    }
+                    message OrderRequest {
+                        string order_id = 1;
+                    }
+                    message OrderReply {
+                        string order_id = 1;
+                        string status = 2;
+                    }
+                    message OrderEvent {
+                        string order_id = 1;
+                        string status = 2;
+                    }
+                "#;
+                let file = protox::file::File::from_source("order/v1/order.proto", proto_src)
+                    .map_err(|e| e.to_string())?;
+                let fds = FileDescriptorSet {
+                    file: vec![file.file_descriptor_proto().clone()],
+                };
+                let fds_bytes = fds.encode_to_vec();
+                let pool = prost_reflect::DescriptorPool::from_file_descriptor_set(fds)
+                    .map_err(|e| e.to_string())?;
+                let req_desc = pool
+                    .get_message_by_name("order.v1.OrderRequest")
+                    .ok_or_else(|| "missing OrderRequest".to_owned())?;
+                let reply_desc = pool
+                    .get_message_by_name("order.v1.OrderReply")
+                    .ok_or_else(|| "missing OrderReply".to_owned())?;
+
+                let std_listener =
+                    std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+                std_listener
+                    .set_nonblocking(true)
+                    .map_err(|e| e.to_string())?;
+                let port = std_listener.local_addr().map_err(|e| e.to_string())?.port();
+
+                engine::runtime_handle().spawn(async move {
+                    let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
+                        return;
+                    };
+                    loop {
+                        let Ok((stream, _)) = listener.accept().await else {
+                            break;
+                        };
+                        let fds_bytes = fds_bytes.clone();
+                        let req_desc = req_desc.clone();
+                        let reply_desc = reply_desc.clone();
+                        tokio::spawn(async move {
+                            let io = TokioIo::new(stream);
+                            let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+                                .serve_connection(
+                                    io,
+                                    service_fn(move |req: http::Request<hyper::body::Incoming>| {
+                                        let fds_bytes = fds_bytes.clone();
+                                        let req_desc = req_desc.clone();
+                                        let reply_desc = reply_desc.clone();
+                                        async move {
+                                            let path = req.uri().path().to_owned();
+                                            let body = req
+                                                .into_body()
+                                                .collect()
+                                                .await
+                                                .map(|c| c.to_bytes())
+                                                .unwrap_or_default();
+                                            if path.ends_with("/ServerReflectionInfo") {
+                                                fn field(number: u8, data: &[u8]) -> Vec<u8> {
+                                                    let mut out = vec![(number << 3) | 2];
+                                                    prost::encoding::encode_varint(
+                                                        data.len() as u64,
+                                                        &mut out,
+                                                    );
+                                                    out.extend_from_slice(data);
+                                                    out
+                                                }
+                                                let frames =
+                                                    engine::grpc::unwrap_grpc_frames(&body);
+                                                let mut responses = Vec::new();
+                                                for request in frames {
+                                                    let response =
+                                                        match request.first().map(|b| b >> 3) {
+                                                            Some(7) => field(
+                                                                6,
+                                                                &field(
+                                                                    1,
+                                                                    &field(
+                                                                        1,
+                                                                        b"order.v1.OrderService",
+                                                                    ),
+                                                                ),
+                                                            ),
+                                                            Some(4) | Some(3) => {
+                                                                field(4, &fds_bytes)
+                                                            }
+                                                            _ => field(7, &[8, 5]),
+                                                        };
+                                                    responses.extend_from_slice(
+                                                        &engine::grpc::wrap_grpc_frame(&response),
+                                                    );
+                                                }
+                                                return Ok::<_, std::convert::Infallible>(
+                                                    Response::builder()
+                                                        .status(StatusCode::OK)
+                                                        .header(
+                                                            "content-type",
+                                                            "application/grpc+proto",
+                                                        )
+                                                        .header("grpc-status", "0")
+                                                        .body(Full::new(Bytes::from(responses)))
+                                                        .unwrap(),
+                                                );
+                                            }
+                                            let frames = engine::grpc::unwrap_grpc_frames(&body);
+                                            let order_id = frames
+                                                .first()
+                                                .and_then(|f| {
+                                                    engine::grpc::decode_proto_to_json(
+                                                        &req_desc, f,
+                                                    )
+                                                    .ok()
+                                                })
+                                                .and_then(|s| {
+                                                    serde_json::from_str::<serde_json::Value>(&s)
+                                                        .ok()
+                                                })
+                                                .and_then(|v| {
+                                                    v.get("orderId")
+                                                        .or_else(|| v.get("order_id"))
+                                                        .and_then(|x| x.as_str())
+                                                        .map(str::to_owned)
+                                                })
+                                                .unwrap_or_else(|| "ORD_DEFAULT".to_owned());
+                                            let reply_json = serde_json::json!({
+                                                "order_id": order_id,
+                                                "status": "REFLECTED_OK"
+                                            })
+                                            .to_string();
+                                            let pb = engine::grpc::encode_json_to_proto(
+                                                &reply_desc,
+                                                &reply_json,
+                                            )
+                                            .unwrap_or_default();
+                                            let frame = engine::grpc::wrap_grpc_frame(&pb);
+                                            Ok::<_, std::convert::Infallible>(
+                                                Response::builder()
+                                                    .status(StatusCode::OK)
+                                                    .header(
+                                                        "content-type",
+                                                        "application/grpc+proto",
+                                                    )
+                                                    .header("grpc-status", "0")
+                                                    .body(Full::new(frame))
+                                                    .unwrap(),
+                                            )
+                                        }
+                                    }),
+                                )
+                                .await;
+                        });
+                    }
+                });
+                Ok(nsh_core::JsonValue::String(format!("127.0.0.1:{port}")))
+            }
             "seedHistory" => {
                 let raw = args
                     .first()
@@ -3847,5 +4023,47 @@ paths:
         assert_eq!(legacy_unary.headers.len(), 1);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn history_replay_reconstructs_legacy_grpc_reflection_target_and_rpc() {
+        let entry = HistoryEntry {
+            id: "legacy-grpc-1".to_owned(),
+            project_id: String::new(),
+            asset_rel_path: String::new(),
+            protocol: ProtocolKind::Grpc,
+            method_or_rpc: "order.v1.OrderService/GetOrder".to_owned(),
+            target_url: "http://127.0.0.1:8080/order.v1.OrderService/GetOrder".to_owned(),
+            env_name: "local".to_owned(),
+            status_code: 0,
+            status_text: "OK".to_owned(),
+            duration_ms: 15,
+            ttft_ms: 5,
+            request_json: serde_json::json!({
+                "body": r#"{"order_id":"ORD_42"}"#
+            })
+            .to_string(),
+            response_json: serde_json::json!({
+                "status_code": 0,
+                "status_text": "OK",
+                "body": r#"{"orderId":"ORD_42","status":"REFLECTED_OK"}"#
+            })
+            .to_string(),
+            created_at: storage::now_ms(),
+        };
+
+        let replay = engine::http::reconstruct_history_replay(
+            &ProjectData::default(),
+            "local",
+            &entry,
+        );
+        assert_eq!(replay.endpoint.grpc_schema_mode, "reflection");
+        assert_eq!(replay.endpoint.path, "127.0.0.1:8080");
+        assert_eq!(replay.endpoint.grpc_service, "order.v1.OrderService");
+        assert_eq!(replay.endpoint.grpc_method, "GetOrder");
+        assert_eq!(replay.endpoint.body, r#"{"order_id":"ORD_42"}"#);
+        let unary = replay.unary_result.expect("replayed gRPC UnaryResult");
+        assert_eq!(unary.status_code, 0);
+        assert!(unary.body.contains("REFLECTED_OK"));
     }
 }

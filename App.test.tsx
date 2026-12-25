@@ -2451,3 +2451,133 @@ test("gRPC keeps service and method in one row, searches RPCs and switches betwe
   expect(app.value("grpc-address")).toBe("");
   expect(app.texts()).toContain("WatchOrder");
 });
+
+test("replays gRPC server reflection history and auto-discovers service and method without manual click", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1280, height: 800 });
+  await waitForDemoProject(app);
+
+  const grpcAddr = (await app.fake(
+    "wiredeck-native/test-support",
+    "startGrpcReflectionServer",
+    [],
+  )) as string;
+  expect(grpcAddr).toContain("127.0.0.1:");
+
+  // Seed an offline reflection history entry before live invocations so it lands at index 2 after 2 live calls
+  await app.fake("wiredeck-native/test-support", "seedHistory", [
+    JSON.stringify({
+      id: "offline-grpc-replay-1",
+      project_id: "",
+      asset_rel_path: "",
+      protocol: "grpc",
+      method_or_rpc: "order.v1.OrderService/GetOrder",
+      target_url: "http://127.0.0.1:1/order.v1.OrderService/GetOrder",
+      env_name: "local",
+      status_code: 0,
+      status_text: "OK",
+      duration_ms: 12,
+      ttft_ms: 4,
+      request_json: JSON.stringify({
+        body: '{"order_id":"ORD_OFFLINE"}',
+        endpoint: {
+          kind: "grpc",
+          name: "Scratchpad GRPC",
+          method: "GRPC",
+          path: "127.0.0.1:1",
+          grpc_schema_mode: "reflection",
+          grpc_service: "order.v1.OrderService",
+          grpc_method: "GetOrder",
+          grpc_call_type: "unary",
+          body: '{"order_id":"ORD_OFFLINE"}',
+          headers: [],
+        },
+      }),
+      response_json: JSON.stringify({
+        status_code: 0,
+        status_text: "OK",
+        body: '{"orderId":"ORD_OFFLINE","status":"OFFLINE_SNAPSHOT"}',
+      }),
+      created_at: Date.now(),
+    }),
+  ]);
+  await app.wait(25);
+
+  // 1. Open a gRPC scratchpad tab, switch to Server Reflection, invoke GetOrder
+  await app.press("sidebar-create-menu-btn");
+  await app.waitUntil(() => app.shows("new-scratchpad-btn"), { timeout: 3000 });
+  await app.press("new-scratchpad-btn");
+  await app.waitFor("scratchpad-pick-grpc");
+  await app.press("scratchpad-pick-grpc");
+  await app.waitFor("grpc-request-bar");
+
+  await app.press("grpc-source");
+  await app.press("服务端反射");
+  await app.clear("grpc-address");
+  await app.type("grpc-address", grpcAddr);
+  await app.press("grpc-method-picker");
+  await app.waitFor("grpc-rpc-order.v1.OrderService/GetOrder", { timeout: 5000 });
+  await app.press("grpc-rpc-order.v1.OrderService/GetOrder");
+  await app.waitUntil(() => !app.shows("grpc-method-popup"), { timeout: 3000 });
+  await app.waitFor("grpc-generate-example");
+
+  await app.clear("grpc-message");
+  await app.type("grpc-message", '{"order_id":"ORD_REPLAY_88"}');
+  await app.press("grpc-invoke-btn");
+  await app.waitUntil(
+    () =>
+      app.texts().join("\n").includes("grpc-status: 0 (OK)") &&
+      app.texts().join("\n").includes("REFLECTED_OK") &&
+      app.texts().join("\n").includes("ORD_REPLAY_88"),
+    { timeout: 5000 },
+  );
+
+  // 2. Close the scratchpad tab so state is completely gone
+  await app.press("close-active-tab-btn");
+  await app.waitFor("text:放弃并关闭", { timeout: 3000 });
+  await app.press("text:放弃并关闭");
+  await app.waitUntil(() => !app.shows("grpc-method-picker"), { timeout: 3000 });
+
+  // 3. Replay from History sidebar WITHOUT clicking grpc-method-picker
+  await app.press("nav-history");
+  await app.waitUntil(() => app.shows("history-replay-btn-0"), { timeout: 3000 });
+  await app.press("history-replay-btn-0");
+  await app.waitFor("grpc-method-picker", { timeout: 3000 });
+
+  // Immediately displays recorded service/method and auto-discovers via reflection
+  await app.waitUntil(
+    () =>
+      app.texts().includes("order.v1.OrderService") &&
+      app.texts().includes("GetOrder") &&
+      !app.texts().includes("选择服务 / 方法"),
+    { timeout: 3000 },
+  );
+  await app.waitFor("grpc-generate-example", { timeout: 5000 });
+  expect(app.value("grpc-address")).toBe(grpcAddr);
+  expect(app.value("grpc-message")).toContain("ORD_REPLAY_88");
+  expect(app.texts().join("\n")).toContain("grpc-status: 0 (OK)");
+  expect(app.texts().join("\n")).toContain("REFLECTED_OK");
+
+  // Can re-invoke directly without ever opening grpc-method-picker
+  await app.clear("grpc-message");
+  await app.type("grpc-message", '{"order_id":"ORD_REPLAY_99"}');
+  await app.press("grpc-invoke-btn");
+  await app.waitUntil(
+    () => app.texts().join("\n").includes("ORD_REPLAY_99"),
+    { timeout: 5000 },
+  );
+
+  // 4. Offline reflection server replay still shows the recorded service & method
+  await app.waitUntil(() => app.shows("history-replay-btn-2"), { timeout: 3000 });
+  await app.press("history-replay-btn-2");
+  await app.waitUntil(
+    () =>
+      app.value("grpc-address") === "127.0.0.1:1" &&
+      app.texts().includes("order.v1.OrderService") &&
+      app.texts().includes("GetOrder") &&
+      app.texts().join("\n").includes("OFFLINE_SNAPSHOT") &&
+      !app.texts().includes("选择服务 / 方法"),
+    { timeout: 3000 },
+  );
+
+  await app.press("清空");
+});

@@ -973,6 +973,27 @@ fn reconstruct_history_endpoint(
                     ep.grpc_method = method.to_owned();
                 }
             }
+            if base_ep.is_none() {
+                if ep.path.is_empty() && !entry.target_url.trim().is_empty() {
+                    let raw = entry.target_url.trim();
+                    ep.path = match Url::parse(raw) {
+                        Ok(u) if u.host_str().is_some() => {
+                            let host = u.host_str().unwrap_or("");
+                            if u.scheme() == "https" {
+                                let port = u.port_or_known_default().unwrap_or(443);
+                                format!("https://{host}:{port}")
+                            } else {
+                                let port = u.port_or_known_default().unwrap_or(50051);
+                                format!("{host}:{port}")
+                            }
+                        }
+                        _ => raw.to_owned(),
+                    };
+                }
+                if ep.grpc_schema_mode.is_empty() && ep.grpc_proto_file.is_empty() {
+                    ep.grpc_schema_mode = "reflection".to_owned();
+                }
+            }
             if let Some(b) = req_val.and_then(|v| v.get("body")).and_then(Value::as_str) {
                 ep.body = b.to_owned();
             } else if !entry.request_json.trim().is_empty() {
