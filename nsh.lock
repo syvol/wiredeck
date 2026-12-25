@@ -3,7 +3,7 @@
   "packages": [
     {
       "name": "wiredeck-native",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "path": "ext/wiredeck-native",
       "module": "wiredeck-native"
     }
